@@ -1,0 +1,56 @@
+# Maestro E2E Test Flow — "I Love Notes" Phase 1 MVP
+# Run with: maestro test e2e/phase1-mvp.yaml
+appId: com.ilovenotes.app
+---
+- launchApp:
+    clearState: true
+
+# 1. Verify Library screen loads with seeded Welcome Notebook
+- assertVisible: "All Notes"
+- assertVisible: "Welcome to I Love Notes"
+
+# 2. Create a new notebook from thumb-zone FAB (phone) or header CTA (tablet)
+- tapOn:
+    id: "fab-new-notebook"
+    optional: true
+- tapOn:
+    id: "header-new-notebook-btn"
+    optional: true
+- tapOn:
+    id: "new-notebook-title-input"
+- inputText: "Lecture 01"
+- tapOn:
+    id: "confirm-create-notebook"
+
+# 3. Verify Editor loads and draw a stroke on the Skia canvas
+- assertVisible: "Lecture 01"
+- assertVisible:
+    id: "editor-canvas"
+- swipe:
+    start: "25%,45%"
+    end: "75%,55%"
+    duration: 400
+
+# 4. Verify Undo & Redo
+- tapOn:
+    id: "editor-undo-btn"
+- tapOn:
+    id: "editor-redo-btn"
+
+# 5. Add a second page
+- tapOn:
+    id: "editor-add-page-btn"
+- assertVisible: "2 / 2"
+
+# 6. Open Page & Export sheet and trigger vector PDF export
+- tapOn:
+    id: "editor-options-btn"
+- assertVisible: "Page & Export"
+- tapOn:
+    id: "export-pdf-button"
+
+# 7. Navigate back to Library and verify persistence
+- tapOn:
+    id: "editor-back-btn"
+    optional: true
+- assertVisible: "Lecture 01"
