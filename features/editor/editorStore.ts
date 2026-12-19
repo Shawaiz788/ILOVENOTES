@@ -1,15 +1,16 @@
 /**
  * Editor Zustand store for "I Love Notes".
- * Manages active drawing tool, per-tool ink settings, favorite pen presets,
- * page list, lazy-loaded page strokes, per-page HistoryManager stacks, and
- * debounced + crash-safe atomic autosave.
+ * Coordinates multi-page stroke & object caches (images, tables), active tool & ink settings,
+ * lasso selection & cross-page clipboard, per-page undo/redo history, and crash-safe autosave.
  */
 
 import { create } from 'zustand';
 import { notesDb } from '../../data/db/database';
 import { createId } from '../../data/models/id';
 import type {
+  CanvasObject,
   FavoritePenPreset,
+  ImageObjectPayload,
   Notebook,
   PageContent,
   PageMetadata,
@@ -17,10 +18,15 @@ import type {
   PaperTemplateId,
   PenToolType,
   Stroke,
+  TableObjectPayload,
   ToolType,
 } from '../../data/models/types';
 import { loadPageContent, savePageContentAtomic } from '../../data/storage/pageStorage';
 import { HistoryManager } from '../../engine/history/HistoryManager';
+import {
+  cloneSelectionWithOffset,
+  recolorSelectedStrokes,
+} from '../../engine/ink/lasso';
 import { HIGHLIGHTER_SWATCHES, PEN_COLOR_SWATCHES } from '../../ui/theme/tokens';
 
 export type SaveStatus = 'saved' | 'saving' | 'dirty';
@@ -30,22 +36,25 @@ interface ToolInkSetting {
   width: number;
 }
 
+export interface ActiveLassoState {
+  pageId: string;
+  strokeIds: string[];
+  objectIds: string[];
+}
+
+export interface EditorClipboard {
+  strokes: Stroke[];
+  objects: CanvasObject[];
+}
+
 const DEFAULT_TOOL_SETTINGS: Record<PenToolType, ToolInkSetting> = {
-  fountain: { color: PEN_COLOR_SWATCHES[0], width: 3.2 },
-  ballpoint: { color: PEN_COLOR_SWATCHES[1], width: 2.6 },
-  brush: { color: PEN_COLOR_SWATCHES[2], width: 6.5 },
-  pencil: { color: '#3F434D', width: 2.4 },
+  fountain: { color: PEN_COLOR_SWATCHES[0], width: 2.8 },
+  ballpoint: { color: PEN_COLOR_SWATCHES[1], width: 2.4 },
+  brush: { color: PEN_COLOR_SWATCHES[2], width: 6.0 },
+  pencil: { color: '#3F434D', width: 2.2 },
   highlighter: { color: HIGHLIGHTER_SWATCHES[0], width: 22 },
 };
 
-const DEFAULT_FAVORITE_PENS: FavoritePenPreset[] = [
-  { id: 'fav_black', label: 'Ink Black', tool: 'fountain', color: '#1A1B20', width: 3.0 },
-  { id: 'fav_rose', label: 'Heart Rose', tool: 'fountain', color: '#E2556E', width: 3.5 },
-  { id: 'fav_blue', label: 'Study Blue', tool: 'ballpoint', color: '#2D4B8E', width: 2.6 },
-  { id: 'fav_yellow', label: 'Sunny Glow', tool: 'highlighter', color: '#FFE26A', width: 22 },
-];
-
-// Keep per-page HistoryManagers & autosave timers outside Zustand serialization
 const historyByPage = new Map<string, HistoryManager>();
 const dirtyPageIds = new Set<string>();
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -57,63 +66,6 @@ function getHistory(pageId: string): HistoryManager {
     historyByPage.set(pageId, mgr);
   }
   return mgr;
-}
-
-interface EditorState {
-  notebook: Notebook | null;
-  pages: PageMetadata[];
-  currentPageIndex: number;
-  strokesByPageId: Record<string, Stroke[]>;
-  loadedPageIds: Record<string, boolean>;
-  isLoadingNotebook: boolean;
-  saveStatus: SaveStatus;
-  zoomPercent: number;
-
-  // Tool state
-  activeTool: ToolType;
-  lastPenTool: PenToolType;
-  toolSettings: Record<PenToolType, ToolInkSetting>;
-  recentColors: string[];
-  favoritePens: FavoritePenPreset[];
-  eraserRadius: number;
-  eraserHighlighterOnly: boolean;
-
-  // History flags for reactive UI buttons
-  canUndo: boolean;
-  canRedo: boolean;
-
-  // Actions
-  openNotebook: (notebookId: string) => Promise<void>;
-  closeEditor: () => Promise<void>;
-  selectPage: (index: number) => Promise<void>;
-  setActiveTool: (tool: ToolType) => void;
-  setActiveColor: (color: string) => void;
-  setActiveWidth: (width: number) => void;
-  setEraserRadius: (radius: number) => void;
-  setEraserHighlighterOnly: (only: boolean) => void;
-  applyFavoritePen: (preset: FavoritePenPreset) => void;
-  saveCurrentAsFavoritePen: () => void;
-  setZoomPercent: (percent: number) => void;
-
-  commitStroke: (stroke: Stroke) => void;
-  previewErase: (nextStrokes: Stroke[]) => void;
-  commitEraseBatch: (before: Stroke[], after: Stroke[]) => void;
-  undo: () => void;
-  redo: () => void;
-  clearCurrentPage: () => void;
-
-  addPageAfterCurrent: () => Promise<void>;
-  duplicateCurrentPage: () => Promise<void>;
-  deletePage: (pageId: string) => Promise<void>;
-  movePage: (fromIndex: number, toIndex: number) => Promise<void>;
-  rotateCurrentPage: () => Promise<void>;
-  updateCurrentPagePaper: (patch: {
-    templateId?: PaperTemplateId;
-    background?: PaperBackgroundId;
-  }) => Promise<void>;
-
-  flushSaveNow: () => Promise<void>;
-  loadAllPagesForExport: () => Promise<Record<string, PageContent>>;
 }
 
 function getActivePenKey(tool: ToolType, fallback: PenToolType): PenToolType {
@@ -129,14 +81,114 @@ function getActivePenKey(tool: ToolType, fallback: PenToolType): PenToolType {
   return fallback;
 }
 
+interface EditorState {
+  notebook: Notebook | null;
+  pages: PageMetadata[];
+  currentPageIndex: number;
+  strokesByPageId: Record<string, Stroke[]>;
+  objectsByPageId: Record<string, CanvasObject[]>;
+  loadedPageIds: Record<string, boolean>;
+  isLoadingNotebook: boolean;
+  saveStatus: SaveStatus;
+  zoomPercent: number;
+
+  // Tool state
+  activeTool: ToolType;
+  lastPenTool: PenToolType;
+  toolSettings: Record<PenToolType, ToolInkSetting>;
+  recentColors: string[];
+  eraserRadius: number;
+  eraserHighlighterOnly: boolean;
+
+  // Lasso selection, object selection & global clipboard
+  lassoSelection: ActiveLassoState | null;
+  selectedObjectId: string | null;
+  clipboard: EditorClipboard | null;
+
+  // History flags
+  canUndo: boolean;
+  canRedo: boolean;
+
+  // Actions
+  openNotebook: (notebookId: string) => Promise<void>;
+  closeEditor: () => Promise<void>;
+  ensurePageLoaded: (pageId: string) => Promise<void>;
+  selectPage: (index: number) => Promise<void>;
+  setCurrentPageIndexPassive: (index: number) => void;
+  setActiveTool: (tool: ToolType) => void;
+  setActiveColor: (color: string) => void;
+  setActiveWidth: (width: number) => void;
+  setEraserRadius: (radius: number) => void;
+  setEraserHighlighterOnly: (only: boolean) => void;
+  applyFavoritePen: (preset: FavoritePenPreset) => void;
+  setZoomPercent: (percent: number) => void;
+
+  // Stroke mutations (page-addressed so multi-page vertical/horizontal writing works seamlessly!)
+  commitStrokeOnPage: (pageId: string, stroke: Stroke) => void;
+  previewEraseOnPage: (pageId: string, nextStrokes: Stroke[]) => void;
+  commitEraseBatchOnPage: (pageId: string, before: Stroke[], after: Stroke[]) => void;
+  commitScribbleEraseOnPage: (pageId: string, erasedIds: string[]) => void;
+
+  // Lasso selection & object manipulation
+  setLassoSelection: (sel: ActiveLassoState | null) => void;
+  clearSelection: () => void;
+  setSelectedObjectId: (id: string | null) => void;
+  previewPageState: (pageId: string, strokes: Stroke[], objects: CanvasObject[]) => void;
+  commitPageState: (
+    pageId: string,
+    beforeStrokes: Stroke[],
+    beforeObjects: CanvasObject[],
+    afterStrokes: Stroke[],
+    afterObjects: CanvasObject[],
+    label?: string,
+  ) => void;
+  duplicateLassoSelection: () => void;
+  copyLassoSelection: () => void;
+  pasteClipboard: () => void;
+  recolorLassoSelection: (color: string) => void;
+  deleteLassoSelection: () => void;
+
+  // Images & Tables
+  addImageObject: (uri: string, aspectRatio: number) => void;
+  addTableObject: (config: {
+    rows: number;
+    cols: number;
+    headerRow: boolean;
+    borderColor: string;
+    headerFill: string;
+  }) => void;
+  updateTableCell: (pageId: string, objectId: string, row: number, col: number, text: string) => void;
+  updateTableStructure: (
+    pageId: string,
+    objectId: string,
+    action: 'add_row' | 'remove_row' | 'add_col' | 'remove_col',
+  ) => void;
+  deleteObject: (pageId: string, objectId: string) => void;
+
+  undo: () => void;
+  redo: () => void;
+  clearCurrentPage: () => void;
+
+  addPageAfterCurrent: () => Promise<PageMetadata | null>;
+  appendNewPage: () => Promise<PageMetadata | null>;
+  duplicateCurrentPage: () => Promise<void>;
+  deletePage: (pageId: string) => Promise<void>;
+  movePage: (fromIndex: number, toIndex: number) => Promise<void>;
+  rotateCurrentPage: () => Promise<void>;
+  updateCurrentPagePaper: (patch: {
+    templateId?: PaperTemplateId;
+    background?: PaperBackgroundId;
+  }) => Promise<void>;
+
+  flushSaveNow: () => Promise<void>;
+  loadAllPagesForExport: () => Promise<Record<string, PageContent>>;
+}
+
 export const useEditorStore = create<EditorState>((set, get) => {
   const scheduleAutosave = (pageId: string) => {
     dirtyPageIds.add(pageId);
     set({ saveStatus: 'dirty' });
-
-    if (autosaveTimer) {
-      clearTimeout(autosaveTimer);
-    }
+    if (autosaveTimer) clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(() => {
       void get().flushSaveNow();
     }, 600);
@@ -156,6 +208,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     pages: [],
     currentPageIndex: 0,
     strokesByPageId: {},
+    objectsByPageId: {},
     loadedPageIds: {},
     isLoadingNotebook: false,
     saveStatus: 'saved',
@@ -170,9 +223,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       PEN_COLOR_SWATCHES[2],
       PEN_COLOR_SWATCHES[3],
     ],
-    favoritePens: DEFAULT_FAVORITE_PENS,
     eraserRadius: 18,
     eraserHighlighterOnly: false,
+
+    lassoSelection: null,
+    selectedObjectId: null,
+    clipboard: null,
 
     canUndo: false,
     canRedo: false,
@@ -185,7 +241,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
         pages: [],
         currentPageIndex: 0,
         strokesByPageId: {},
+        objectsByPageId: {},
         loadedPageIds: {},
+        lassoSelection: null,
+        selectedObjectId: null,
         canUndo: false,
         canRedo: false,
         zoomPercent: 100,
@@ -204,19 +263,32 @@ export const useEditorStore = create<EditorState>((set, get) => {
           pages = [created];
         }
 
-        const firstPage = pages[0]!;
-        const content = await loadPageContent(firstPage.id);
+        // Eagerly load first 3 pages so vertical/horizontal scroll is immediately fluid
+        const initialPages = pages.slice(0, 3);
+        const strokesMap: Record<string, Stroke[]> = {};
+        const objectsMap: Record<string, CanvasObject[]> = {};
+        const loadedMap: Record<string, boolean> = {};
+
+        await Promise.all(
+          initialPages.map(async (p) => {
+            const content = await loadPageContent(p.id);
+            strokesMap[p.id] = content.strokes;
+            objectsMap[p.id] = content.objects;
+            loadedMap[p.id] = true;
+          }),
+        );
 
         set({
           notebook: nb,
           pages,
           currentPageIndex: 0,
-          strokesByPageId: { [firstPage.id]: content.strokes },
-          loadedPageIds: { [firstPage.id]: true },
+          strokesByPageId: strokesMap,
+          objectsByPageId: objectsMap,
+          loadedPageIds: loadedMap,
           isLoadingNotebook: false,
           saveStatus: 'saved',
         });
-        syncHistoryFlags(firstPage.id);
+        syncHistoryFlags(pages[0]!.id);
       } catch {
         set({ isLoadingNotebook: false });
       }
@@ -227,21 +299,41 @@ export const useEditorStore = create<EditorState>((set, get) => {
       historyByPage.clear();
     },
 
-    selectPage: async (index) => {
-      const { pages, loadedPageIds } = get();
-      if (index < 0 || index >= pages.length) return;
+    ensurePageLoaded: async (pageId) => {
+      if (get().loadedPageIds[pageId]) return;
+      const content = await loadPageContent(pageId);
+      set((state) => ({
+        strokesByPageId: { ...state.strokesByPageId, [pageId]: content.strokes },
+        objectsByPageId: { ...state.objectsByPageId, [pageId]: content.objects },
+        loadedPageIds: { ...state.loadedPageIds, [pageId]: true },
+      }));
+    },
 
+    selectPage: async (index) => {
+      const { pages } = get();
+      if (index < 0 || index >= pages.length) return;
       await get().flushSaveNow();
       const target = pages[index]!;
-      set({ currentPageIndex: index, zoomPercent: 100 });
+      set({ currentPageIndex: index, lassoSelection: null, selectedObjectId: null });
+      await get().ensurePageLoaded(target.id);
+      // Preload neighbors for smooth vertical/horizontal scrolling
+      const next = pages[index + 1];
+      const prev = pages[index - 1];
+      if (next) void get().ensurePageLoaded(next.id);
+      if (prev) void get().ensurePageLoaded(prev.id);
+      syncHistoryFlags(target.id);
+    },
 
-      if (!loadedPageIds[target.id]) {
-        const content = await loadPageContent(target.id);
-        set((state) => ({
-          strokesByPageId: { ...state.strokesByPageId, [target.id]: content.strokes },
-          loadedPageIds: { ...state.loadedPageIds, [target.id]: true },
-        }));
-      }
+    setCurrentPageIndexPassive: (index) => {
+      const { pages, currentPageIndex } = get();
+      if (index < 0 || index >= pages.length || index === currentPageIndex) return;
+      const target = pages[index]!;
+      set({ currentPageIndex: index });
+      void get().ensurePageLoaded(target.id);
+      const next = pages[index + 1];
+      const prev = pages[index - 1];
+      if (next) void get().ensurePageLoaded(next.id);
+      if (prev) void get().ensurePageLoaded(prev.id);
       syncHistoryFlags(target.id);
     },
 
@@ -249,6 +341,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set((state) => ({
         activeTool: tool,
         lastPenTool: getActivePenKey(tool, state.lastPenTool),
+        lassoSelection: tool === 'lasso' ? state.lassoSelection : null,
+        selectedObjectId: tool === 'lasso' || tool === 'pan' ? state.selectedObjectId : null,
       })),
 
     setActiveColor: (color) =>
@@ -282,129 +376,423 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set((state) => ({
         activeTool: preset.tool,
         lastPenTool: preset.tool,
+        lassoSelection: null,
+        selectedObjectId: null,
         toolSettings: {
           ...state.toolSettings,
           [preset.tool]: { color: preset.color, width: preset.width },
         },
       })),
 
-    saveCurrentAsFavoritePen: () =>
-      set((state) => {
-        const key = getActivePenKey(state.activeTool, state.lastPenTool);
-        const current = state.toolSettings[key];
-        const nextPreset: FavoritePenPreset = {
-          id: createId('fav'),
-          label: `${key[0]!.toUpperCase()}${key.slice(1)} ${current.width.toFixed(1)}`,
-          tool: key,
-          color: current.color,
-          width: current.width,
-        };
-        return {
-          favoritePens: [nextPreset, ...state.favoritePens].slice(0, 6),
-        };
-      }),
-
     setZoomPercent: (zoomPercent) => set({ zoomPercent }),
 
-    commitStroke: (stroke) => {
-      const { pages, currentPageIndex, strokesByPageId } = get();
-      const page = pages[currentPageIndex];
-      if (!page) return;
-
-      const current = strokesByPageId[page.id] ?? [];
+    commitStrokeOnPage: (pageId, stroke) => {
+      const { pages, strokesByPageId } = get();
+      const idx = pages.findIndex((p) => p.id === pageId);
+      const current = strokesByPageId[pageId] ?? [];
       const next = [...current, stroke];
-      getHistory(page.id).push({ type: 'add_stroke', stroke });
+      getHistory(pageId).push({ type: 'add_stroke', stroke });
 
       set((state) => ({
-        strokesByPageId: { ...state.strokesByPageId, [page.id]: next },
+        currentPageIndex: idx >= 0 ? idx : state.currentPageIndex,
+        strokesByPageId: { ...state.strokesByPageId, [pageId]: next },
         pages: state.pages.map((p) =>
-          p.id === page.id ? { ...p, strokeCount: next.length } : p,
+          p.id === pageId ? { ...p, strokeCount: next.length } : p,
         ),
       }));
-      syncHistoryFlags(page.id);
-      scheduleAutosave(page.id);
+      syncHistoryFlags(pageId);
+      scheduleAutosave(pageId);
     },
 
-    previewErase: (nextStrokes) => {
-      const { pages, currentPageIndex } = get();
-      const page = pages[currentPageIndex];
-      if (!page) return;
+    previewEraseOnPage: (pageId, nextStrokes) => {
       set((state) => ({
-        strokesByPageId: { ...state.strokesByPageId, [page.id]: nextStrokes },
+        strokesByPageId: { ...state.strokesByPageId, [pageId]: nextStrokes },
       }));
     },
 
-    commitEraseBatch: (before, after) => {
-      const { pages, currentPageIndex } = get();
-      const page = pages[currentPageIndex];
-      if (!page) return;
-
-      getHistory(page.id).push({
+    commitEraseBatchOnPage: (pageId, before, after) => {
+      getHistory(pageId).push({
         type: 'replace_strokes',
         before,
         after,
         label: 'Erase',
       });
-
       set((state) => ({
-        strokesByPageId: { ...state.strokesByPageId, [page.id]: after },
+        strokesByPageId: { ...state.strokesByPageId, [pageId]: after },
         pages: state.pages.map((p) =>
-          p.id === page.id ? { ...p, strokeCount: after.length } : p,
+          p.id === pageId ? { ...p, strokeCount: after.length } : p,
         ),
       }));
-      syncHistoryFlags(page.id);
-      scheduleAutosave(page.id);
+      syncHistoryFlags(pageId);
+      scheduleAutosave(pageId);
+    },
+
+    commitScribbleEraseOnPage: (pageId, erasedIds) => {
+      if (erasedIds.length === 0) return;
+      const before = get().strokesByPageId[pageId] ?? [];
+      const idSet = new Set(erasedIds);
+      const after = before.filter((s) => !idSet.has(s.id));
+      if (after.length === before.length) return;
+
+      getHistory(pageId).push({
+        type: 'replace_strokes',
+        before,
+        after,
+        label: 'Scribble Erase',
+      });
+
+      set((state) => ({
+        strokesByPageId: { ...state.strokesByPageId, [pageId]: after },
+        pages: state.pages.map((p) =>
+          p.id === pageId ? { ...p, strokeCount: after.length } : p,
+        ),
+      }));
+      syncHistoryFlags(pageId);
+      scheduleAutosave(pageId);
+    },
+
+    setLassoSelection: (lassoSelection) => set({ lassoSelection }),
+    clearSelection: () => set({ lassoSelection: null, selectedObjectId: null }),
+    setSelectedObjectId: (selectedObjectId) => set({ selectedObjectId }),
+
+    previewPageState: (pageId, strokes, objects) => {
+      set((state) => ({
+        strokesByPageId: { ...state.strokesByPageId, [pageId]: strokes },
+        objectsByPageId: { ...state.objectsByPageId, [pageId]: objects },
+      }));
+    },
+
+    commitPageState: (pageId, beforeStrokes, beforeObjects, afterStrokes, afterObjects, label) => {
+      getHistory(pageId).push({
+        type: 'replace_page_state',
+        beforeStrokes,
+        beforeObjects,
+        afterStrokes,
+        afterObjects,
+        label,
+      });
+      set((state) => ({
+        strokesByPageId: { ...state.strokesByPageId, [pageId]: afterStrokes },
+        objectsByPageId: { ...state.objectsByPageId, [pageId]: afterObjects },
+        pages: state.pages.map((p) =>
+          p.id === pageId ? { ...p, strokeCount: afterStrokes.length } : p,
+        ),
+      }));
+      syncHistoryFlags(pageId);
+      scheduleAutosave(pageId);
+    },
+
+    duplicateLassoSelection: () => {
+      const { lassoSelection, strokesByPageId, objectsByPageId } = get();
+      if (!lassoSelection) return;
+      const { pageId, strokeIds, objectIds } = lassoSelection;
+      const beforeStrokes = strokesByPageId[pageId] ?? [];
+      const beforeObjects = objectsByPageId[pageId] ?? [];
+
+      const { clonedStrokes, clonedObjects } = cloneSelectionWithOffset(
+        beforeStrokes,
+        beforeObjects,
+        strokeIds,
+        objectIds,
+        24,
+        24,
+        createId,
+      );
+
+      const afterStrokes = [...beforeStrokes, ...clonedStrokes];
+      const afterObjects = [...beforeObjects, ...clonedObjects];
+      get().commitPageState(pageId, beforeStrokes, beforeObjects, afterStrokes, afterObjects, 'Duplicate');
+      set({
+        lassoSelection: {
+          pageId,
+          strokeIds: clonedStrokes.map((s) => s.id),
+          objectIds: clonedObjects.map((o) => o.id),
+        },
+      });
+    },
+
+    copyLassoSelection: () => {
+      const { lassoSelection, strokesByPageId, objectsByPageId } = get();
+      if (!lassoSelection) return;
+      const { pageId, strokeIds, objectIds } = lassoSelection;
+      const sSet = new Set(strokeIds);
+      const oSet = new Set(objectIds);
+      const copiedStrokes = (strokesByPageId[pageId] ?? []).filter((s) => sSet.has(s.id));
+      const copiedObjects = (objectsByPageId[pageId] ?? []).filter((o) => oSet.has(o.id));
+      set({ clipboard: { strokes: copiedStrokes, objects: copiedObjects } });
+    },
+
+    pasteClipboard: () => {
+      const { clipboard, pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
+      const page = pages[currentPageIndex];
+      if (!clipboard || !page) return;
+      const beforeStrokes = strokesByPageId[page.id] ?? [];
+      const beforeObjects = objectsByPageId[page.id] ?? [];
+
+      const { clonedStrokes, clonedObjects } = cloneSelectionWithOffset(
+        clipboard.strokes,
+        clipboard.objects,
+        clipboard.strokes.map((s) => s.id),
+        clipboard.objects.map((o) => o.id),
+        20,
+        20,
+        createId,
+      );
+
+      const afterStrokes = [...beforeStrokes, ...clonedStrokes];
+      const afterObjects = [...beforeObjects, ...clonedObjects];
+      get().commitPageState(page.id, beforeStrokes, beforeObjects, afterStrokes, afterObjects, 'Paste');
+      set({
+        activeTool: 'lasso',
+        lassoSelection: {
+          pageId: page.id,
+          strokeIds: clonedStrokes.map((s) => s.id),
+          objectIds: clonedObjects.map((o) => o.id),
+        },
+      });
+    },
+
+    recolorLassoSelection: (color) => {
+      const { lassoSelection, strokesByPageId, objectsByPageId } = get();
+      if (!lassoSelection || lassoSelection.strokeIds.length === 0) return;
+      const { pageId, strokeIds } = lassoSelection;
+      const beforeStrokes = strokesByPageId[pageId] ?? [];
+      const beforeObjects = objectsByPageId[pageId] ?? [];
+      const afterStrokes = recolorSelectedStrokes(beforeStrokes, strokeIds, color);
+      get().commitPageState(pageId, beforeStrokes, beforeObjects, afterStrokes, beforeObjects, 'Recolor');
+    },
+
+    deleteLassoSelection: () => {
+      const { lassoSelection, strokesByPageId, objectsByPageId } = get();
+      if (!lassoSelection) return;
+      const { pageId, strokeIds, objectIds } = lassoSelection;
+      const beforeStrokes = strokesByPageId[pageId] ?? [];
+      const beforeObjects = objectsByPageId[pageId] ?? [];
+      const sSet = new Set(strokeIds);
+      const oSet = new Set(objectIds);
+      const afterStrokes = beforeStrokes.filter((s) => !sSet.has(s.id));
+      const afterObjects = beforeObjects.filter((o) => !oSet.has(o.id));
+      get().commitPageState(pageId, beforeStrokes, beforeObjects, afterStrokes, afterObjects, 'Delete');
+      set({ lassoSelection: null, selectedObjectId: null });
+    },
+
+    addImageObject: (uri, aspectRatio) => {
+      const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
+      const page = pages[currentPageIndex];
+      if (!page) return;
+      const safeRatio = aspectRatio > 0.1 && aspectRatio < 10 ? aspectRatio : 1.33;
+      const width = Math.min(page.width * 0.56, 320);
+      const height = width / safeRatio;
+      const obj: CanvasObject = {
+        id: createId('obj'),
+        type: 'image',
+        transform: {
+          x: (page.width - width) * 0.5,
+          y: Math.max(84, (page.height - height) * 0.32),
+          width,
+          height,
+          rotation: 0,
+        },
+        payload: {
+          uri,
+          aspectRatio: safeRatio,
+        } satisfies ImageObjectPayload as unknown as Record<string, unknown>,
+      };
+
+      const beforeStrokes = strokesByPageId[page.id] ?? [];
+      const beforeObjects = objectsByPageId[page.id] ?? [];
+      get().commitPageState(
+        page.id,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        [...beforeObjects, obj],
+        'Insert Image',
+      );
+      set({
+        activeTool: 'lasso',
+        selectedObjectId: obj.id,
+        lassoSelection: { pageId: page.id, strokeIds: [], objectIds: [obj.id] },
+      });
+    },
+
+    addTableObject: ({ rows, cols, headerRow, borderColor, headerFill }) => {
+      const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
+      const page = pages[currentPageIndex];
+      if (!page) return;
+      const safeRows = Math.max(2, Math.min(12, rows));
+      const safeCols = Math.max(2, Math.min(8, cols));
+      const width = Math.min(page.width - 80, Math.max(280, safeCols * 96));
+      const height = Math.max(100, safeRows * 38);
+      const cells = Array.from({ length: safeRows }, () =>
+        Array.from({ length: safeCols }, () => ''),
+      );
+
+      const obj: CanvasObject = {
+        id: createId('obj'),
+        type: 'table',
+        transform: {
+          x: (page.width - width) * 0.5,
+          y: 110,
+          width,
+          height,
+          rotation: 0,
+        },
+        payload: {
+          rows: safeRows,
+          cols: safeCols,
+          headerRow,
+          borderColor,
+          headerFill,
+          cells,
+        } satisfies TableObjectPayload as unknown as Record<string, unknown>,
+      };
+
+      const beforeStrokes = strokesByPageId[page.id] ?? [];
+      const beforeObjects = objectsByPageId[page.id] ?? [];
+      get().commitPageState(
+        page.id,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        [...beforeObjects, obj],
+        'Insert Table',
+      );
+      set({
+        selectedObjectId: obj.id,
+        lassoSelection: { pageId: page.id, strokeIds: [], objectIds: [obj.id] },
+      });
+    },
+
+    updateTableCell: (pageId, objectId, row, col, text) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const afterObjects = beforeObjects.map((obj) => {
+        if (obj.id !== objectId || obj.type !== 'table') return obj;
+        const payload = obj.payload as unknown as TableObjectPayload;
+        const nextCells = payload.cells.map((r, rIdx) =>
+          rIdx === row ? r.map((c, cIdx) => (cIdx === col ? text : c)) : r.slice(),
+        );
+        return {
+          ...obj,
+          payload: { ...payload, cells: nextCells } as unknown as Record<string, unknown>,
+        };
+      });
+      get().commitPageState(pageId, beforeStrokes, beforeObjects, beforeStrokes, afterObjects, 'Edit Table');
+    },
+
+    updateTableStructure: (pageId, objectId, action) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const afterObjects = beforeObjects.map((obj) => {
+        if (obj.id !== objectId || obj.type !== 'table') return obj;
+        const payload = obj.payload as unknown as TableObjectPayload;
+        let rows = payload.rows;
+        let cols = payload.cols;
+        let cells = payload.cells.map((r) => r.slice());
+        let nextW = obj.transform.width;
+        let nextH = obj.transform.height;
+
+        if (action === 'add_row' && rows < 15) {
+          const rowH = nextH / rows;
+          rows += 1;
+          cells.push(Array.from({ length: cols }, () => ''));
+          nextH += rowH;
+        } else if (action === 'remove_row' && rows > 2) {
+          const rowH = nextH / rows;
+          rows -= 1;
+          cells = cells.slice(0, rows);
+          nextH = Math.max(76, nextH - rowH);
+        } else if (action === 'add_col' && cols < 10) {
+          const colW = nextW / cols;
+          cols += 1;
+          cells = cells.map((r) => [...r, '']);
+          nextW = Math.min(540, nextW + colW);
+        } else if (action === 'remove_col' && cols > 2) {
+          const colW = nextW / cols;
+          cols -= 1;
+          cells = cells.map((r) => r.slice(0, cols));
+          nextW = Math.max(140, nextW - colW);
+        }
+
+        return {
+          ...obj,
+          transform: { ...obj.transform, width: nextW, height: nextH },
+          payload: { ...payload, rows, cols, cells } as unknown as Record<string, unknown>,
+        };
+      });
+      get().commitPageState(pageId, beforeStrokes, beforeObjects, beforeStrokes, afterObjects, 'Resize Table');
+    },
+
+    deleteObject: (pageId, objectId) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const afterObjects = beforeObjects.filter((o) => o.id !== objectId);
+      get().commitPageState(pageId, beforeStrokes, beforeObjects, beforeStrokes, afterObjects, 'Delete Object');
+      set({ selectedObjectId: null, lassoSelection: null });
     },
 
     undo: () => {
-      const { pages, currentPageIndex, strokesByPageId } = get();
+      const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
       const page = pages[currentPageIndex];
       if (!page) return;
-
-      const current = strokesByPageId[page.id] ?? [];
-      const { strokes: next, didUndo } = getHistory(page.id).undo(current);
-      if (!didUndo) return;
+      const currStrokes = strokesByPageId[page.id] ?? [];
+      const currObjects = objectsByPageId[page.id] ?? [];
+      const res = getHistory(page.id).undo(currStrokes, currObjects);
+      if (!res.didUndo) return;
 
       set((state) => ({
-        strokesByPageId: { ...state.strokesByPageId, [page.id]: next },
+        strokesByPageId: { ...state.strokesByPageId, [page.id]: res.strokes },
+        objectsByPageId: { ...state.objectsByPageId, [page.id]: res.objects },
         pages: state.pages.map((p) =>
-          p.id === page.id ? { ...p, strokeCount: next.length } : p,
+          p.id === page.id ? { ...p, strokeCount: res.strokes.length } : p,
         ),
+        lassoSelection: null,
       }));
       syncHistoryFlags(page.id);
       scheduleAutosave(page.id);
     },
 
     redo: () => {
-      const { pages, currentPageIndex, strokesByPageId } = get();
+      const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
       const page = pages[currentPageIndex];
       if (!page) return;
-
-      const current = strokesByPageId[page.id] ?? [];
-      const { strokes: next, didRedo } = getHistory(page.id).redo(current);
-      if (!didRedo) return;
+      const currStrokes = strokesByPageId[page.id] ?? [];
+      const currObjects = objectsByPageId[page.id] ?? [];
+      const res = getHistory(page.id).redo(currStrokes, currObjects);
+      if (!res.didRedo) return;
 
       set((state) => ({
-        strokesByPageId: { ...state.strokesByPageId, [page.id]: next },
+        strokesByPageId: { ...state.strokesByPageId, [page.id]: res.strokes },
+        objectsByPageId: { ...state.objectsByPageId, [page.id]: res.objects },
         pages: state.pages.map((p) =>
-          p.id === page.id ? { ...p, strokeCount: next.length } : p,
+          p.id === page.id ? { ...p, strokeCount: res.strokes.length } : p,
         ),
+        lassoSelection: null,
       }));
       syncHistoryFlags(page.id);
       scheduleAutosave(page.id);
     },
 
     clearCurrentPage: () => {
-      const { pages, currentPageIndex, strokesByPageId } = get();
+      const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
       const page = pages[currentPageIndex];
       if (!page) return;
-      const current = strokesByPageId[page.id] ?? [];
-      if (current.length === 0) return;
+      const currStrokes = strokesByPageId[page.id] ?? [];
+      const currObjects = objectsByPageId[page.id] ?? [];
+      if (currStrokes.length === 0 && currObjects.length === 0) return;
 
-      getHistory(page.id).push({ type: 'clear_page', previousStrokes: current });
+      getHistory(page.id).push({
+        type: 'clear_page',
+        previousStrokes: currStrokes,
+        previousObjects: currObjects,
+      });
       set((state) => ({
         strokesByPageId: { ...state.strokesByPageId, [page.id]: [] },
+        objectsByPageId: { ...state.objectsByPageId, [page.id]: [] },
         pages: state.pages.map((p) => (p.id === page.id ? { ...p, strokeCount: 0 } : p)),
+        lassoSelection: null,
+        selectedObjectId: null,
       }));
       syncHistoryFlags(page.id);
       scheduleAutosave(page.id);
@@ -412,7 +800,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     addPageAfterCurrent: async () => {
       const { notebook, currentPageIndex, pages } = get();
-      if (!notebook) return;
+      if (!notebook) return null;
       await get().flushSaveNow();
 
       const currentPage = pages[currentPageIndex];
@@ -429,9 +817,38 @@ export const useEditorStore = create<EditorState>((set, get) => {
         pages: refreshed,
         currentPageIndex: nextIdx >= 0 ? nextIdx : refreshed.length - 1,
         strokesByPageId: { ...state.strokesByPageId, [added.id]: [] },
+        objectsByPageId: { ...state.objectsByPageId, [added.id]: [] },
         loadedPageIds: { ...state.loadedPageIds, [added.id]: true },
+        lassoSelection: null,
       }));
       syncHistoryFlags(added.id);
+      return added;
+    },
+
+    appendNewPage: async () => {
+      const { notebook, pages } = get();
+      if (!notebook) return null;
+      await get().flushSaveNow();
+
+      const lastPage = pages[pages.length - 1];
+      const added = await notesDb.addPage(notebook.id, {
+        afterIndex: pages.length - 1,
+        templateId: lastPage?.templateId ?? notebook.defaultTemplateId,
+        background: lastPage?.background ?? notebook.defaultPaperBackground,
+        paperSize: lastPage?.paperSize ?? notebook.paperSize,
+      });
+
+      const refreshed = await notesDb.listPages(notebook.id);
+      set((state) => ({
+        pages: refreshed,
+        currentPageIndex: refreshed.length - 1,
+        strokesByPageId: { ...state.strokesByPageId, [added.id]: [] },
+        objectsByPageId: { ...state.objectsByPageId, [added.id]: [] },
+        loadedPageIds: { ...state.loadedPageIds, [added.id]: true },
+        lassoSelection: null,
+      }));
+      syncHistoryFlags(added.id);
+      return added;
     },
 
     duplicateCurrentPage: async () => {
@@ -451,6 +868,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         pages: refreshed,
         currentPageIndex: nextIdx >= 0 ? nextIdx : currentPageIndex,
         strokesByPageId: { ...state.strokesByPageId, [copy.id]: content.strokes },
+        objectsByPageId: { ...state.objectsByPageId, [copy.id]: content.objects },
         loadedPageIds: { ...state.loadedPageIds, [copy.id]: true },
       }));
       syncHistoryFlags(copy.id);
@@ -466,22 +884,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const refreshed = await notesDb.listPages(notebook.id);
       const nextIdx = Math.min(currentPageIndex, Math.max(refreshed.length - 1, 0));
       const target = refreshed[nextIdx];
-      let targetStrokes: Stroke[] | undefined;
       if (target && !get().loadedPageIds[target.id]) {
-        targetStrokes = (await loadPageContent(target.id)).strokes;
+        await get().ensurePageLoaded(target.id);
       }
 
-      set((state) => ({
+      set({
         pages: refreshed,
         currentPageIndex: nextIdx,
-        strokesByPageId:
-          target && targetStrokes
-            ? { ...state.strokesByPageId, [target.id]: targetStrokes }
-            : state.strokesByPageId,
-        loadedPageIds: target
-          ? { ...state.loadedPageIds, [target.id]: true }
-          : state.loadedPageIds,
-      }));
+        lassoSelection: null,
+      });
       syncHistoryFlags(target?.id);
     },
 
@@ -495,9 +906,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (!moved) return;
       reordered.splice(toIndex, 0, moved);
 
-      const orderedIds = reordered.map((p) => p.id);
-      await notesDb.reorderPages(notebook.id, orderedIds);
-
+      await notesDb.reorderPages(notebook.id, reordered.map((p) => p.id));
       const activeId = pages[currentPageIndex]?.id;
       const nextActiveIdx = reordered.findIndex((p) => p.id === activeId);
 
@@ -511,7 +920,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const { pages, currentPageIndex } = get();
       const page = pages[currentPageIndex];
       if (!page) return;
-      const nextRotation = (((page.rotation + 90) % 360) as 0 | 90 | 180 | 270);
+      const nextRotation = ((page.rotation + 90) % 360) as 0 | 90 | 180 | 270;
       await notesDb.updatePageMeta(page.id, { rotation: nextRotation });
       set((state) => ({
         pages: state.pages.map((p) =>
@@ -544,21 +953,21 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set({ saveStatus: 'saving' });
 
       try {
-        const { strokesByPageId } = get();
+        const { strokesByPageId, objectsByPageId } = get();
         for (const pageId of toFlush) {
           const strokes = strokesByPageId[pageId] ?? [];
+          const objects = objectsByPageId[pageId] ?? [];
           await savePageContentAtomic({
             version: 1,
             pageId,
             strokes,
-            objects: [],
+            objects,
             updatedAt: Date.now(),
           });
           await notesDb.updatePageMeta(pageId, { strokeCount: strokes.length });
         }
         set({ saveStatus: dirtyPageIds.size > 0 ? 'dirty' : 'saved' });
       } catch {
-        // Re-mark dirty so next flush retries
         for (const id of toFlush) dirtyPageIds.add(id);
         set({ saveStatus: 'dirty' });
       }
@@ -566,7 +975,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     loadAllPagesForExport: async () => {
       await get().flushSaveNow();
-      const { pages, strokesByPageId, loadedPageIds } = get();
+      const { pages, strokesByPageId, objectsByPageId, loadedPageIds } = get();
       const result: Record<string, PageContent> = {};
 
       for (const page of pages) {
@@ -575,7 +984,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
             version: 1,
             pageId: page.id,
             strokes: strokesByPageId[page.id] ?? [],
-            objects: [],
+            objects: objectsByPageId[page.id] ?? [],
             updatedAt: page.updatedAt,
           };
         } else {

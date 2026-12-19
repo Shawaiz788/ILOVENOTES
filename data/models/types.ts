@@ -12,6 +12,7 @@ export type ToolType =
   | 'highlighter'
   | 'eraser_stroke'
   | 'eraser_pixel'
+  | 'lasso'
   | 'pan';
 
 export type PenToolType = 'fountain' | 'ballpoint' | 'brush' | 'pencil' | 'highlighter';
@@ -81,7 +82,30 @@ export interface Stroke {
  * Forward-compatible canvas object placeholder for Phase 2+
  * (text boxes, images, stickers, shapes, hyperlinks).
  */
-export type CanvasObjectType = 'text' | 'image' | 'sticker' | 'shape' | 'link';
+export type CanvasObjectType = 'text' | 'image' | 'sticker' | 'shape' | 'link' | 'table';
+
+export interface ImageObjectPayload {
+  uri: string;
+  aspectRatio: number;
+  caption?: string;
+}
+
+export interface TableObjectPayload {
+  rows: number;
+  cols: number;
+  headerRow: boolean;
+  borderColor: string;
+  headerFill: string;
+  cells: string[][];
+}
+
+export type FavoriteDockPosition =
+  | 'top-left'
+  | 'top-right'
+  | 'mid-left'
+  | 'mid-right'
+  | 'bottom-left'
+  | 'bottom-right';
 
 export interface CanvasObject {
   id: string;

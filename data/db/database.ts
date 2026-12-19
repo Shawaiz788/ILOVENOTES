@@ -110,6 +110,10 @@ export interface NotesDatabase {
 
   // Search
   search(query: string): Promise<SearchHit[]>;
+
+  // Key-Value Settings (app_meta)
+  getSetting(key: string): Promise<string | null>;
+  setSetting(key: string, value: string): Promise<void>;
 }
 
 // ============================================================================
@@ -969,6 +973,24 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       updatedAt: r.updated_at,
     }));
   }
+
+  async getSetting(key: string): Promise<string | null> {
+    const db = await this.ensureDb();
+    const row = await db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_meta WHERE key = ?',
+      key,
+    );
+    return row?.value ?? null;
+  }
+
+  async setSetting(key: string, value: string): Promise<void> {
+    const db = await this.ensureDb();
+    await db.runAsync(
+      'INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)',
+      key,
+      value,
+    );
+  }
 }
 
 // ============================================================================
@@ -1392,6 +1414,27 @@ class WebNotesDatabase implements NotesDatabase {
         snippet: 'Notebook title match',
         updatedAt: n.updatedAt,
       }));
+  }
+
+  async getSetting(key: string): Promise<string | null> {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        return window.localStorage.getItem(`iln_meta_${key}`);
+      }
+    } catch {
+      // Ignore
+    }
+    return null;
+  }
+
+  async setSetting(key: string, value: string): Promise<void> {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(`iln_meta_${key}`, value);
+      }
+    } catch {
+      // Ignore
+    }
   }
 }
 

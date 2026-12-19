@@ -1,15 +1,17 @@
 /**
  * Adaptive Notebook Editor Screen for "I Love Notes".
  *
- * Responsive layout driven by `useLayout()`:
- * - Tablets (medium/expanded): floating top toolbar + collapsible left thumbnail side panel
- * - Phones & Split View (compact): compact top header + thumb-zone bottom toolbar +
- *   slide-up page thumbnails sheet
- * Includes crash-safe autosave flush on app background/exit, keyboard shortcuts,
- * multi-finger undo/redo, palm rejection status badge, and celebratory PDF export feedback.
+ * Integrates:
+ * - Multi-page Vertical / Horizontal / Single-Page Skia canvas with fixed focal-point zoom
+ * - Slide/pull past last page to add new page seamlessly
+ * - CollaNote-style floating Favorite Pens Dock (globally persisted position & presets)
+ * - Lasso Selection Action Bar (Copy, Paste, Duplicate, Recolor, Edit Table, Delete)
+ * - Insert Image (Photos / Camera) & Insert/Edit Tables
+ * - Tap-outside-to-dismiss toolbar with nib symbols & HSV Color Picker
+ * - Crash-safe autosave flush & Vector PDF export
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,21 +21,33 @@ import {
   Text,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  ArrowLeftRight,
+  ArrowUpDown,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
+  ClipboardPaste,
+  CopyPlus,
+  Edit3,
   FileDown,
   Grid2x2,
   MoreHorizontal,
+  Palette,
   Plus,
   Redo2,
   Sparkles,
+  Square,
+  Trash2,
   Undo2,
+  X,
   ZoomIn,
 } from 'lucide-react-native';
+import { persistPickedImage } from '../../data/storage/mediaStorage';
 import { SkiaPageCanvas, type SkiaPageCanvasHandle } from '../../engine/rendering/SkiaPageCanvas';
 import { useKeyboardShortcuts } from '../../native/keyboardShortcuts';
 import { IconButton } from '../../ui/components/IconButton';
@@ -41,19 +55,22 @@ import { useLayout } from '../../ui/responsive/useLayout';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
+  PEN_COLOR_SWATCHES,
   radii,
   spacing,
   touchTarget,
   typography,
 } from '../../ui/theme/tokens';
-import { hapticSelection, hapticSuccess } from '../../ui/utils/haptics';
+import { hapticImpact, hapticSelection, hapticSuccess } from '../../ui/utils/haptics';
 import { useLibraryStore } from '../library/libraryStore';
 import { exportNotebookToPdf } from '../pdf/pdfExporter';
 import { useSettingsStore } from '../settings/settingsStore';
 import { useEditorStore } from './editorStore';
 import { EditorToolbar } from './EditorToolbar';
+import { FavoritePensDock } from './FavoritePensDock';
 import { PageOptionsSheet } from './PageOptionsSheet';
 import { PageThumbnailsPanel } from './PageThumbnailsPanel';
+import { EditTableModal, InsertTableModal } from './TableModals';
 
 interface EditorScreenProps {
   notebookId: string;
@@ -71,6 +88,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     pages,
     currentPageIndex,
     strokesByPageId,
+    objectsByPageId,
     isLoadingNotebook,
     saveStatus,
     zoomPercent,
@@ -79,18 +97,38 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     toolSettings,
     eraserRadius,
     eraserHighlighterOnly,
+    lassoSelection,
+    clipboard,
     canUndo,
     canRedo,
     openNotebook,
     closeEditor,
     selectPage,
+    setCurrentPageIndexPassive,
+    applyFavoritePen,
     setZoomPercent,
-    commitStroke,
-    previewErase,
-    commitEraseBatch,
+    commitStrokeOnPage,
+    previewEraseOnPage,
+    commitEraseBatchOnPage,
+    commitScribbleEraseOnPage,
+    setLassoSelection,
+    clearSelection,
+    previewPageState,
+    commitPageState,
+    duplicateLassoSelection,
+    copyLassoSelection,
+    pasteClipboard,
+    recolorLassoSelection,
+    deleteLassoSelection,
+    addImageObject,
+    addTableObject,
+    updateTableCell,
+    updateTableStructure,
+    deleteObject,
     undo,
     redo,
     addPageAfterCurrent,
+    appendNewPage,
     duplicateCurrentPage,
     deletePage,
     movePage,
@@ -103,14 +141,29 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const {
     stylusOnlyMode,
     autoDetectStylus,
+    strokeSmoothingEnabled,
+    holdToSmoothEnabled,
+    scribbleToEraseEnabled,
     highlighterStraightAssist,
+    defaultViewMode,
+    favoritePens,
+    favoriteDockPosition,
+    showFavoriteDock,
     setStylusOnlyMode,
+    setDefaultViewMode,
+    addFavoritePen,
+    removeFavoritePen,
+    setFavoriteDockPosition,
+    setShowFavoriteDock,
   } = useSettingsStore();
 
   const refreshLibrary = useLibraryStore((s) => s.refresh);
 
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [insertTableOpen, setInsertTableOpen] = useState(false);
+  const [editingTableId, setEditingTableId] = useState<string | null>(null);
+  const [lassoRecolorOpen, setLassoRecolorOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -118,7 +171,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 2800);
+    }, 2600);
   }, []);
 
   useEffect(() => {
@@ -128,7 +181,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     };
   }, [notebookId, openNotebook, closeEditor, refreshLibrary]);
 
-  // Crash-safe flush whenever the app moves to background/inactive
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') {
@@ -157,6 +209,102 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     }
   }, [notebook, isExporting, loadAllPagesForExport, pages, showToast]);
 
+  const handlePickImageFromSource = useCallback(
+    async (source: 'library' | 'camera') => {
+      try {
+        if (source === 'camera') {
+          const perm = await ImagePicker.requestCameraPermissionsAsync();
+          if (!perm.granted) {
+            Alert.alert('Camera Permission', 'Please allow camera access in Settings to take a photo.');
+            return;
+          }
+          const result = await ImagePicker.launchCameraAsync({
+            mediaTypes: ['images'],
+            quality: 0.85,
+          });
+          if (!result.canceled && result.assets[0]) {
+            const asset = result.assets[0];
+            const savedUri = await persistPickedImage(asset.uri);
+            const ratio = asset.width && asset.height ? asset.width / asset.height : 1.33;
+            addImageObject(savedUri, ratio);
+            showToast('Image inserted — drag to move or resize');
+          }
+          return;
+        }
+
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert('Photos Permission', 'Please allow photo library access in Settings.');
+          return;
+        }
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.85,
+        });
+        if (!result.canceled && result.assets[0]) {
+          const asset = result.assets[0];
+          const savedUri = await persistPickedImage(asset.uri);
+          const ratio = asset.width && asset.height ? asset.width / asset.height : 1.33;
+          addImageObject(savedUri, ratio);
+          showToast('Image inserted — drag to move or resize');
+        }
+      } catch (err) {
+        Alert.alert(
+          'Could Not Insert Image',
+          err instanceof Error ? err.message : 'Please try again.',
+        );
+      }
+    },
+    [addImageObject, showToast],
+  );
+
+  const handleInsertImagePrompt = useCallback(() => {
+    Alert.alert('Insert Image', 'Choose where to pick your image from:', [
+      {
+        text: 'Photo Library',
+        onPress: () => {
+          void handlePickImageFromSource('library');
+        },
+      },
+      {
+        text: 'Take Photo',
+        onPress: () => {
+          void handlePickImageFromSource('camera');
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }, [handlePickImageFromSource]);
+
+  const handlePullAddPage = useCallback(async () => {
+    const added = await appendNewPage();
+    if (added) {
+      const nextIdx = useEditorStore.getState().pages.length - 1;
+      setTimeout(() => {
+        canvasRef.current?.scrollToPage(nextIdx);
+      }, 60);
+      showToast(`Added Page ${nextIdx + 1}`);
+    }
+  }, [appendNewPage, showToast]);
+
+  const handleCycleViewMode = () => {
+    void hapticSelection();
+    const next =
+      defaultViewMode === 'vertical'
+        ? 'horizontal'
+        : defaultViewMode === 'horizontal'
+          ? 'single'
+          : 'vertical';
+    setDefaultViewMode(next);
+    showToast(
+      next === 'vertical'
+        ? 'Vertical scroll — pull past last page to add'
+        : next === 'horizontal'
+          ? 'Horizontal pages — swipe left to add'
+          : 'Single page focus mode',
+    );
+  };
+
   useKeyboardShortcuts({
     onUndo: undo,
     onRedo: redo,
@@ -175,7 +323,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   };
 
   const currentPage = pages[currentPageIndex] ?? null;
-  const currentStrokes = currentPage ? strokesByPageId[currentPage.id] ?? [] : [];
 
   const activePenKey =
     activeTool === 'fountain' ||
@@ -188,7 +335,32 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const activeColor = toolSettings[activePenKey].color;
   const activeWidth = toolSettings[activePenKey].width;
 
-  const canvasBackdrop = palette.mode === 'dark' ? '#0D0E12' : '#E7E3DA';
+  // Check if a table object is inside current lasso selection so we can show "Edit Table"
+  const selectedTableObj = useMemo(() => {
+    if (!lassoSelection) return null;
+    const objs = objectsByPageId[lassoSelection.pageId] ?? [];
+    for (const oid of lassoSelection.objectIds) {
+      const found = objs.find((o) => o.id === oid && o.type === 'table');
+      if (found) return found;
+    }
+    return null;
+  }, [lassoSelection, objectsByPageId]);
+
+  const editingTableObj = useMemo(() => {
+    if (!editingTableId || !currentPage) return null;
+    const pageId = lassoSelection?.pageId ?? currentPage.id;
+    return (objectsByPageId[pageId] ?? []).find((o) => o.id === editingTableId) ?? null;
+  }, [editingTableId, currentPage, lassoSelection, objectsByPageId]);
+
+  // Refined studio desk backdrop so both White & Cream papers pop cleanly
+  const canvasBackdrop = palette.mode === 'dark' ? '#0F1116' : '#E2DDD4';
+
+  const ViewModeIcon =
+    defaultViewMode === 'vertical'
+      ? ArrowUpDown
+      : defaultViewMode === 'horizontal'
+        ? ArrowLeftRight
+        : Square;
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bgCanvas }]}>
@@ -217,7 +389,12 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           <IconButton
             testID="editor-thumbnails-btn"
             active={thumbnailsOpen}
-            icon={<Grid2x2 size={20} color={thumbnailsOpen ? palette.accent : palette.textSecondary} />}
+            icon={
+              <Grid2x2
+                size={20}
+                color={thumbnailsOpen ? palette.accent : palette.textSecondary}
+              />
+            }
             onPress={() => setThumbnailsOpen((v) => !v)}
             accessibilityLabel="Toggle page thumbnails"
           />
@@ -245,13 +422,19 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   : saveStatus === 'saving'
                     ? 'Saving...'
                     : 'Unsaved'}
-                {stylusOnlyMode ? ' · Stylus only' : ''}
+                {stylusOnlyMode ? ' · Stylus' : ''}
               </Text>
             </View>
           </View>
         </View>
 
         <View style={styles.headerRight}>
+          <IconButton
+            testID="editor-viewmode-btn"
+            icon={<ViewModeIcon size={18} color={palette.textSecondary} />}
+            onPress={handleCycleViewMode}
+            accessibilityLabel={`Page view mode: ${defaultViewMode} (tap to switch)`}
+          />
           <IconButton
             testID="editor-undo-btn"
             disabled={!canUndo}
@@ -286,9 +469,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         </View>
       </View>
 
-      {/* Main Workspace: Optional Side Panel + GPU Canvas */}
+      {/* Main Workspace */}
       <View style={styles.workspace}>
-        {/* Tablet Thumbnail Side Panel */}
         {layout.showThumbnailSidePanel ? (
           <PageThumbnailsPanel
             visible={thumbnailsOpen}
@@ -297,10 +479,15 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             pages={pages}
             currentPageIndex={currentPageIndex}
             onSelectPage={(idx) => {
-              void selectPage(idx);
+              void selectPage(idx).then(() => canvasRef.current?.scrollToPage(idx));
             }}
             onAddPage={() => {
-              void addPageAfterCurrent();
+              void addPageAfterCurrent().then((added) => {
+                if (added) {
+                  const idx = useEditorStore.getState().currentPageIndex;
+                  setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
+                }
+              });
             }}
             onDuplicatePage={(idx) => {
               void selectPage(idx).then(() => duplicateCurrentPage());
@@ -315,7 +502,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           />
         ) : null}
 
-        {/* Canvas Container */}
         <View style={styles.canvasWrap}>
           {isLoadingNotebook || !currentPage ? (
             <View style={[styles.loadingCanvas, { backgroundColor: canvasBackdrop }]}>
@@ -325,32 +511,240 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             <>
               <SkiaPageCanvas
                 ref={canvasRef}
-                page={currentPage}
-                strokes={currentStrokes}
+                pages={pages}
+                currentPageIndex={currentPageIndex}
+                viewMode={defaultViewMode}
+                strokesByPageId={strokesByPageId}
+                objectsByPageId={objectsByPageId}
                 tool={activeTool}
                 color={activeColor}
                 strokeWidth={activeWidth}
                 eraserRadius={eraserRadius}
                 eraserHighlighterOnly={eraserHighlighterOnly}
+                strokeSmoothingEnabled={strokeSmoothingEnabled}
+                holdToSmoothEnabled={holdToSmoothEnabled}
+                scribbleToEraseEnabled={scribbleToEraseEnabled}
                 highlighterStraightAssist={highlighterStraightAssist}
                 stylusOnlyMode={stylusOnlyMode}
                 autoDetectStylus={autoDetectStylus}
-                onCommitStroke={commitStroke}
-                onLiveErasePreview={previewErase}
-                onCommitEraseBatch={commitEraseBatch}
+                lassoSelection={lassoSelection}
+                onSelectLasso={(sel) => {
+                  setLassoSelection(sel);
+                  setLassoRecolorOpen(false);
+                }}
+                onCommitStroke={commitStrokeOnPage}
+                onLiveErasePreview={previewEraseOnPage}
+                onCommitEraseBatch={commitEraseBatchOnPage}
+                onScribbleErase={(pid, ids) => {
+                  commitScribbleEraseOnPage(pid, ids);
+                  showToast(`Scribble erased ${ids.length} stroke${ids.length > 1 ? 's' : ''}`);
+                }}
+                onPreviewPageState={previewPageState}
+                onCommitPageState={commitPageState}
+                onActivePageChange={setCurrentPageIndexPassive}
+                onPullAddPage={() => {
+                  void handlePullAddPage();
+                }}
+                onCanvasTapOutside={() => {
+                  setLassoRecolorOpen(false);
+                }}
                 onUndoShortcut={undo}
                 onRedoShortcut={redo}
                 onStylusDetected={() => showToast('Stylus detected — palm rejection active')}
+                onHoldSnapFeedback={(kind) => {
+                  const label =
+                    kind === 'line'
+                      ? 'Snapped to straight line'
+                      : kind === 'ellipse'
+                        ? 'Snapped to smooth ellipse'
+                        : kind === 'rectangle'
+                          ? 'Snapped to rectangle'
+                          : kind === 'triangle'
+                            ? 'Snapped to triangle'
+                            : 'Stroke smoothed';
+                  showToast(label);
+                }}
                 onZoomChange={setZoomPercent}
                 canvasBgColor={canvasBackdrop}
               />
 
               {/* Floating Top Toolbar on Tablets (>=600dp) */}
               {layout.editorToolbarMode === 'floating-top' ? (
-                <EditorToolbar mode="floating-top" />
+                <EditorToolbar
+                  mode="floating-top"
+                  onInsertImage={handleInsertImagePrompt}
+                  onInsertTable={() => setInsertTableOpen(true)}
+                />
               ) : null}
 
-              {/* Floating Bottom-Corner Page Stepper & Zoom Pill */}
+              {/* CollaNote-style Global Draggable Favorite Pens Dock */}
+              {showFavoriteDock ? (
+                <FavoritePensDock
+                  presets={favoritePens}
+                  position={favoriteDockPosition}
+                  activeTool={activeTool}
+                  activeColor={activeColor}
+                  activeWidth={activeWidth}
+                  toolbarAtBottom={layout.editorToolbarMode === 'bottom'}
+                  onSelectPreset={applyFavoritePen}
+                  onAddCurrent={() => {
+                    addFavoritePen(activePenKey, activeColor, activeWidth);
+                    showToast('Saved pen to global favorites');
+                  }}
+                  onRemovePreset={removeFavoritePen}
+                  onChangePosition={(pos) => {
+                    setFavoriteDockPosition(pos);
+                    showToast('Favorites dock position saved');
+                  }}
+                />
+              ) : null}
+
+              {/* Floating Lasso Selection Action Bar */}
+              {lassoSelection ? (
+                <View
+                  style={[
+                    styles.lassoBarWrap,
+                    { top: layout.editorToolbarMode === 'floating-top' ? 74 : spacing.sm },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.lassoBar,
+                      createSoftShadow(palette, 'md'),
+                      { backgroundColor: palette.bgSurface, borderColor: palette.accentBorder },
+                    ]}
+                  >
+                    <Pressable
+                      onPress={() => {
+                        void hapticSelection();
+                        copyLassoSelection();
+                        showToast('Copied selection to clipboard');
+                      }}
+                      style={styles.lassoBtn}
+                      accessibilityLabel="Copy selection"
+                    >
+                      <ClipboardCopy size={16} color={palette.textPrimary} />
+                      <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>Copy</Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        void hapticImpact('light');
+                        duplicateLassoSelection();
+                      }}
+                      style={styles.lassoBtn}
+                      accessibilityLabel="Duplicate selection"
+                    >
+                      <CopyPlus size={16} color={palette.textPrimary} />
+                      <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
+                        Duplicate
+                      </Text>
+                    </Pressable>
+
+                    {lassoSelection.strokeIds.length > 0 ? (
+                      <Pressable
+                        onPress={() => {
+                          void hapticSelection();
+                          setLassoRecolorOpen((v) => !v);
+                        }}
+                        style={styles.lassoBtn}
+                        accessibilityLabel="Recolor selected strokes"
+                      >
+                        <Palette size={16} color={palette.accent} />
+                        <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
+                          Color
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    {selectedTableObj ? (
+                      <Pressable
+                        onPress={() => {
+                          void hapticSelection();
+                          setEditingTableId(selectedTableObj.id);
+                        }}
+                        style={styles.lassoBtn}
+                        accessibilityLabel="Edit selected table cells"
+                      >
+                        <Edit3 size={16} color={palette.accent} />
+                        <Text style={[styles.lassoBtnText, { color: palette.accent }]}>
+                          Edit Table
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    <Pressable
+                      onPress={() => {
+                        void hapticImpact('medium');
+                        deleteLassoSelection();
+                      }}
+                      style={styles.lassoBtn}
+                      accessibilityLabel="Delete selection"
+                    >
+                      <Trash2 size={16} color={palette.danger} />
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => clearSelection()}
+                      style={styles.lassoBtn}
+                      accessibilityLabel="Clear selection"
+                    >
+                      <X size={16} color={palette.textSecondary} />
+                    </Pressable>
+                  </View>
+
+                  {lassoRecolorOpen ? (
+                    <View
+                      style={[
+                        styles.recolorStrip,
+                        createSoftShadow(palette, 'md'),
+                        { backgroundColor: palette.bgSurface, borderColor: palette.border },
+                      ]}
+                    >
+                      {PEN_COLOR_SWATCHES.map((hex) => (
+                        <Pressable
+                          key={hex}
+                          onPress={() => {
+                            void hapticSelection();
+                            recolorLassoSelection(hex);
+                            setLassoRecolorOpen(false);
+                          }}
+                          style={[
+                            styles.recolorDot,
+                            { backgroundColor: hex, borderColor: palette.border },
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              ) : activeTool === 'lasso' && clipboard ? (
+                <View
+                  style={[
+                    styles.lassoBarWrap,
+                    { top: layout.editorToolbarMode === 'floating-top' ? 74 : spacing.sm },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => {
+                      void hapticImpact('light');
+                      pasteClipboard();
+                    }}
+                    style={[
+                      styles.pastePill,
+                      createSoftShadow(palette, 'md'),
+                      { backgroundColor: palette.bgSurface, borderColor: palette.accentBorder },
+                    ]}
+                  >
+                    <ClipboardPaste size={16} color={palette.accent} />
+                    <Text style={[styles.lassoBtnText, { color: palette.accent }]}>
+                      Paste Selection
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {/* Bottom Page Stepper & Zoom Pill */}
               <View
                 pointerEvents="box-none"
                 style={[
@@ -363,7 +757,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   },
                 ]}
               >
-                {/* Page Switcher Pill */}
                 <View
                   style={[
                     styles.hudPill,
@@ -375,7 +768,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     disabled={currentPageIndex === 0}
                     onPress={() => {
                       void hapticSelection();
-                      void selectPage(currentPageIndex - 1);
+                      const prev = currentPageIndex - 1;
+                      void selectPage(prev).then(() => canvasRef.current?.scrollToPage(prev));
                     }}
                     accessibilityLabel="Previous page"
                     style={[styles.hudBtn, { opacity: currentPageIndex === 0 ? 0.3 : 1 }]}
@@ -395,7 +789,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     disabled={currentPageIndex >= pages.length - 1}
                     onPress={() => {
                       void hapticSelection();
-                      void selectPage(currentPageIndex + 1);
+                      const next = currentPageIndex + 1;
+                      void selectPage(next).then(() => canvasRef.current?.scrollToPage(next));
                     }}
                     accessibilityLabel="Next page"
                     style={[
@@ -410,7 +805,12 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     testID="editor-add-page-btn"
                     onPress={() => {
                       void hapticSelection();
-                      void addPageAfterCurrent();
+                      void addPageAfterCurrent().then((added) => {
+                        if (added) {
+                          const idx = useEditorStore.getState().currentPageIndex;
+                          setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
+                        }
+                      });
                     }}
                     accessibilityLabel="Add new page"
                     style={styles.hudBtn}
@@ -419,7 +819,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   </Pressable>
                 </View>
 
-                {/* Zoom Reset Pill */}
                 <Pressable
                   onPress={() => {
                     void hapticSelection();
@@ -442,7 +841,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             </>
           )}
 
-          {/* Celebratory Feedback Toast (Peak-End rule) */}
+          {/* Feedback Toast */}
           {toastMessage ? (
             <View
               pointerEvents="none"
@@ -452,7 +851,14 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 {
                   backgroundColor: palette.bgSurface,
                   borderColor: palette.accentBorder,
-                  top: layout.editorToolbarMode === 'floating-top' ? 76 : spacing.sm,
+                  top:
+                    layout.editorToolbarMode === 'floating-top'
+                      ? lassoSelection
+                        ? 130
+                        : 76
+                      : lassoSelection
+                        ? 64
+                        : spacing.sm,
                 },
               ]}
             >
@@ -470,11 +876,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       {/* Bottom Thumb-Zone Toolbar on Compact Screens (Phones & Split View) */}
       {layout.editorToolbarMode === 'bottom' ? (
         <View style={{ backgroundColor: canvasBackdrop }}>
-          <EditorToolbar mode="bottom" bottomInset={insets.bottom} />
+          <EditorToolbar
+            mode="bottom"
+            bottomInset={insets.bottom}
+            onInsertImage={handleInsertImagePrompt}
+            onInsertTable={() => setInsertTableOpen(true)}
+          />
         </View>
       ) : null}
 
-      {/* Compact Phone Slide-Up Thumbnails Sheet */}
+      {/* Phone Slide-Up Thumbnails Sheet */}
       {!layout.showThumbnailSidePanel ? (
         <PageThumbnailsPanel
           visible={thumbnailsOpen}
@@ -482,10 +893,15 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           pages={pages}
           currentPageIndex={currentPageIndex}
           onSelectPage={(idx) => {
-            void selectPage(idx);
+            void selectPage(idx).then(() => canvasRef.current?.scrollToPage(idx));
           }}
           onAddPage={() => {
-            void addPageAfterCurrent();
+            void addPageAfterCurrent().then((added) => {
+              if (added) {
+                const idx = useEditorStore.getState().currentPageIndex;
+                setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
+              }
+            });
           }}
           onDuplicatePage={(idx) => {
             void selectPage(idx).then(() => duplicateCurrentPage());
@@ -500,13 +916,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         />
       ) : null}
 
-      {/* Page Template / Tone / Rotate / Export PDF Sheet */}
+      {/* Page, View Mode & Export Sheet */}
       <PageOptionsSheet
         visible={optionsOpen}
         page={currentPage}
+        viewMode={defaultViewMode}
         stylusOnlyMode={stylusOnlyMode}
+        showFavoriteDock={showFavoriteDock}
         isExporting={isExporting}
         onClose={() => setOptionsOpen(false)}
+        onChangeViewMode={setDefaultViewMode}
         onChangeTemplate={(templateId) => {
           void updateCurrentPagePaper({ templateId });
         }}
@@ -523,9 +942,29 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           void addPageAfterCurrent();
         }}
         onToggleStylusOnly={setStylusOnlyMode}
+        onToggleFavoriteDock={setShowFavoriteDock}
         onExportPdf={() => {
           void handleExportPdf();
         }}
+      />
+
+      {/* Insert & Edit Table Modals */}
+      <InsertTableModal
+        visible={insertTableOpen}
+        onClose={() => setInsertTableOpen(false)}
+        onInsert={(cfg) => {
+          addTableObject(cfg);
+          showToast('Table inserted — drag with Lasso or tap Edit Table');
+        }}
+      />
+      <EditTableModal
+        visible={editingTableId !== null}
+        pageId={lassoSelection?.pageId ?? currentPage?.id ?? ''}
+        tableObject={editingTableObj}
+        onClose={() => setEditingTableId(null)}
+        onUpdateCell={updateTableCell}
+        onUpdateStructure={updateTableStructure}
+        onDelete={deleteObject}
       />
     </View>
   );
@@ -590,6 +1029,58 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  lassoBarWrap: {
+    position: 'absolute',
+    left: spacing.md,
+    right: spacing.md,
+    alignItems: 'center',
+    zIndex: 18,
+  },
+  lassoBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 2,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  lassoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 36,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radii.pill,
+  },
+  lassoBtnText: {
+    fontSize: typography.size.caption,
+    fontWeight: typography.weight.semibold,
+  },
+  pastePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  recolorStrip: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginTop: spacing.xs,
+    padding: spacing.xs,
+    borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  recolorDot: {
+    width: 26,
+    height: 26,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
   hudRow: {
     position: 'absolute',
     left: spacing.md,
@@ -643,6 +1134,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     borderWidth: 1,
     minHeight: touchTarget.minSize,
+    zIndex: 25,
   },
   toastText: {
     fontSize: typography.size.caption,

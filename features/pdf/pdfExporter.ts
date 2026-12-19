@@ -7,11 +7,28 @@
  * Highlighters) into a standards-compliant PDF document.
  */
 
-import { BlendMode, degrees, LineCapStyle, PDFDocument, rgb, type PDFPage } from 'pdf-lib';
+import {
+  BlendMode,
+  degrees,
+  LineCapStyle,
+  PDFDocument,
+  rgb,
+  StandardFonts,
+  type PDFFont,
+  type PDFPage,
+} from 'pdf-lib';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
-import type { Notebook, PageContent, PageMetadata, Stroke } from '../../data/models/types';
+import type {
+  CanvasObject,
+  ImageObjectPayload,
+  Notebook,
+  PageContent,
+  PageMetadata,
+  Stroke,
+  TableObjectPayload,
+} from '../../data/models/types';
 import {
   buildSmoothCenterlineSvgPath,
   buildVariableWidthOutline,
@@ -63,6 +80,7 @@ export async function buildNotebookPdfBytes(
   pdfDoc.setCreationDate(new Date());
 
   const sortedPages = pages.slice().sort((a, b) => a.pageIndex - b.pageIndex);
+  const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
 
   for (const pageMeta of sortedPages) {
     const pdfPage = pdfDoc.addPage([pageMeta.width, pageMeta.height]);
@@ -73,15 +91,120 @@ export async function buildNotebookPdfBytes(
     drawPaperTemplateToPdf(pdfPage, pageMeta);
 
     const content = contentsByPageId[pageMeta.id];
-    const strokes = content?.strokes ?? [];
+    const objects = content?.objects ?? [];
+    for (const obj of objects) {
+      if (obj.type === 'table') {
+        drawTableToPdf(pdfPage, obj, pageMeta, helvetica);
+      } else if (obj.type === 'image') {
+        await drawImageToPdf(pdfDoc, pdfPage, obj, pageMeta.height);
+      }
+    }
 
-    // Render highlighters first (underneath dark ink) or in chronological order
+    const strokes = content?.strokes ?? [];
     for (const stroke of strokes) {
       drawStrokeToPdf(pdfPage, stroke, pageMeta.height);
     }
   }
 
   return pdfDoc.save();
+}
+
+function drawTableToPdf(
+  pdfPage: PDFPage,
+  obj: CanvasObject,
+  pageMeta: PageMetadata,
+  font: PDFFont,
+): void {
+  const payload = obj.payload as unknown as TableObjectPayload;
+  if (!payload || !payload.rows || !payload.cols) return;
+
+  const { x, y, width, height } = obj.transform;
+  const pdfBottomY = pageMeta.height - (y + height);
+  const cellW = width / payload.cols;
+  const cellH = height / payload.rows;
+  const paper = PAPER_PALETTES[pageMeta.background] ?? PAPER_PALETTES.white;
+
+  pdfPage.drawRectangle({
+    x,
+    y: pdfBottomY,
+    width,
+    height,
+    color: parseHexToPdfRgb(paper.fill),
+    borderColor: parseHexToPdfRgb(payload.borderColor || '#8A94A6'),
+    borderWidth: 1,
+  });
+
+  if (payload.headerRow) {
+    pdfPage.drawRectangle({
+      x,
+      y: pdfBottomY + height - cellH,
+      width,
+      height: cellH,
+      color: parseHexToPdfRgb(payload.headerFill || '#FCE8EC'),
+      opacity: 0.7,
+    });
+  }
+
+  const borderRgb = parseHexToPdfRgb(payload.borderColor || '#8A94A6');
+  for (let r = 1; r < payload.rows; r++) {
+    const ly = pdfBottomY + height - r * cellH;
+    pdfPage.drawLine({
+      start: { x, y: ly },
+      end: { x: x + width, y: ly },
+      thickness: 0.85,
+      color: borderRgb,
+    });
+  }
+  for (let c = 1; c < payload.cols; c++) {
+    const lx = x + c * cellW;
+    pdfPage.drawLine({
+      start: { x: lx, y: pdfBottomY },
+      end: { x: lx, y: pdfBottomY + height },
+      thickness: 0.85,
+      color: borderRgb,
+    });
+  }
+
+  const inkRgb = parseHexToPdfRgb(paper.defaultInk);
+  payload.cells?.forEach((row, rIdx) => {
+    row.forEach((cellText, cIdx) => {
+      if (!cellText.trim()) return;
+      const tx = x + cIdx * cellW + 5;
+      const ty = pdfBottomY + height - (rIdx + 1) * cellH + cellH * 0.35;
+      pdfPage.drawText(cellText.slice(0, 48), {
+        x: tx,
+        y: ty,
+        size: 10,
+        font,
+        color: inkRgb,
+      });
+    });
+  });
+}
+
+async function drawImageToPdf(
+  pdfDoc: PDFDocument,
+  pdfPage: PDFPage,
+  obj: CanvasObject,
+  pageHeight: number,
+): Promise<void> {
+  const payload = obj.payload as unknown as ImageObjectPayload;
+  if (!payload?.uri || Platform.OS === 'web') return;
+  try {
+    const file = new File(payload.uri);
+    if (!file.exists) return;
+    const bytes = await file.bytes();
+    const isPng = payload.uri.toLowerCase().endsWith('.png');
+    const embedded = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
+    pdfPage.drawImage(embedded, {
+      x: obj.transform.x,
+      y: pageHeight - (obj.transform.y + obj.transform.height),
+      width: obj.transform.width,
+      height: obj.transform.height,
+    });
+  } catch {
+    // Skip unreadable/corrupt image gracefully during PDF export
+  }
 }
 
 function drawPaperTemplateToPdf(pdfPage: PDFPage, page: PageMetadata): void {

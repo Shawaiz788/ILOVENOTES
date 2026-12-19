@@ -1,7 +1,7 @@
 /**
- * Stroke geometry, Catmull-Rom / quadratic Bezier smoothing, pressure/velocity
- * modulation, variable-width outline ribbon generation, and Ramer-Douglas-Peucker
- * simplification for "I Love Notes".
+ * Stroke geometry, corner-preserving smoothing, Hold-to-Smooth / Shape Snapping,
+ * pressure/velocity modulation, variable-width outline ribbon generation, and
+ * Ramer-Douglas-Peucker simplification for "I Love Notes".
  *
  * Pure TypeScript (no native runtime dependencies) so it can be used identically
  * by the Skia renderer, the vector PDF exporter, and Jest unit tests.
@@ -22,48 +22,49 @@ export const TOOL_DEFAULTS: Record<
     opacity: number;
     blendMode: 'srcOver' | 'multiply';
     usesVariableWidth: boolean;
+    /** Gentle smoothing factor (keeps tight handwriting loops & cusps sharp!) */
     smoothingStrength: number;
   }
 > = {
   fountain: {
-    minWidthFactor: 0.45,
-    maxWidthFactor: 1.35,
+    minWidthFactor: 0.55,
+    maxWidthFactor: 1.28,
     opacity: 1,
     blendMode: 'srcOver',
     usesVariableWidth: true,
-    smoothingStrength: 0.65,
+    smoothingStrength: 0.22,
   },
   ballpoint: {
-    minWidthFactor: 0.9,
-    maxWidthFactor: 1.05,
+    minWidthFactor: 0.92,
+    maxWidthFactor: 1.04,
     opacity: 1,
     blendMode: 'srcOver',
     usesVariableWidth: false,
-    smoothingStrength: 0.5,
+    smoothingStrength: 0.18,
   },
   brush: {
-    minWidthFactor: 0.25,
-    maxWidthFactor: 1.75,
+    minWidthFactor: 0.35,
+    maxWidthFactor: 1.65,
     opacity: 0.96,
     blendMode: 'srcOver',
     usesVariableWidth: true,
-    smoothingStrength: 0.72,
+    smoothingStrength: 0.28,
   },
   pencil: {
-    minWidthFactor: 0.65,
-    maxWidthFactor: 1.15,
-    opacity: 0.72,
+    minWidthFactor: 0.72,
+    maxWidthFactor: 1.12,
+    opacity: 0.76,
     blendMode: 'srcOver',
     usesVariableWidth: true,
-    smoothingStrength: 0.35,
+    smoothingStrength: 0.14,
   },
   highlighter: {
     minWidthFactor: 1,
     maxWidthFactor: 1,
-    opacity: 0.36,
+    opacity: 0.34,
     blendMode: 'multiply',
     usesVariableWidth: false,
-    smoothingStrength: 0.6,
+    smoothingStrength: 0.25,
   },
 };
 
@@ -72,15 +73,9 @@ export function clamp(val: number, min: number, max: number): number {
 }
 
 export function distanceBetween(a: Point2D, b: Point2D): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  return Math.hypot(dx, dy);
+  return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
-/**
- * Computes the page-space bounding box of a set of stroke points,
- * padded by half the maximum stroke width for accurate culling & hit testing.
- */
 export function computeStrokeBBox(points: StrokePoint[], padding = 0): BoundingBox {
   if (points.length === 0) {
     return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
@@ -106,11 +101,6 @@ export function computeStrokeBBox(points: StrokePoint[], padding = 0): BoundingB
   };
 }
 
-/**
- * Simulates natural pen pressure on touchscreens (when native stylus pressure is
- * unavailable or constant 0/0.5). Slower deliberate strokes produce slightly thicker
- * ink; faster flicks taper naturally.
- */
 export function simulatePressureFromVelocity(
   prev: StrokePoint | null,
   curr: { x: number; y: number; t: number },
@@ -119,34 +109,52 @@ export function simulatePressureFromVelocity(
   if (!prev) return 0.55;
   const dt = Math.max(curr.t - prev.t, 1);
   const dist = distanceBetween(prev, curr);
-  const velocity = dist / dt; // page pts per ms
-  // Typical writing velocity is ~0.05 to ~1.5 pt/ms
-  const target = clamp(0.85 - velocity * 0.38, 0.22, 0.92);
-  // Exponential moving average prevents jittery width spikes
+  const velocity = dist / dt;
+  const target = clamp(0.84 - velocity * 0.34, 0.28, 0.92);
   return lastPressure * 0.72 + target * 0.28;
 }
 
 /**
- * Applies gentle moving-average smoothing to raw touch/stylus samples while
- * preserving endpoints and interpolating pressure/tilt.
+ * Corner-preserving anti-jitter smoothing.
+ * Unlike naive moving averages that shrink loops and trim sharp cusps (e, a, m, n, k),
+ * this attenuates smoothing wherever the turn angle is sharp so small handwriting
+ * keeps its exact size and crispness!
  */
 export function smoothStrokePoints(
   points: StrokePoint[],
-  strength = 0.55,
+  strength = 0.22,
 ): StrokePoint[] {
   if (points.length <= 2 || strength <= 0) {
     return points.slice();
   }
 
-  const alpha = clamp(strength, 0, 0.85);
+  const baseAlpha = clamp(strength, 0, 0.65);
   const result: StrokePoint[] = [points[0]!];
 
   for (let i = 1; i < points.length - 1; i++) {
     const prev = points[i - 1]!;
     const curr = points[i]!;
     const next = points[i + 1]!;
-    const avgX = (prev.x + curr.x * 2 + next.x) * 0.25;
-    const avgY = (prev.y + curr.y * 2 + next.y) * 0.25;
+
+    // Measure local turn sharpness using normalized dot product
+    const v1x = curr.x - prev.x;
+    const v1y = curr.y - prev.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const len1 = Math.hypot(v1x, v1y);
+    const len2 = Math.hypot(v2x, v2y);
+
+    let cornerPreserve = 1;
+    if (len1 > 0.01 && len2 > 0.01) {
+      const dot = clamp((v1x * v2x + v1y * v2y) / (len1 * len2), -1, 1);
+      // dot = 1 (straight) -> full gentle smoothing; dot <= 0.35 (sharp corner/loop) -> near-zero shrink!
+      cornerPreserve = clamp((dot - 0.15) / 0.85, 0.08, 1);
+    }
+
+    const alpha = baseAlpha * cornerPreserve;
+    // Heavy center weight (4x) prevents loop shrinkage
+    const avgX = (prev.x + curr.x * 4 + next.x) / 6;
+    const avgY = (prev.y + curr.y * 4 + next.y) / 6;
     const avgP = (prev.pressure + curr.pressure * 2 + next.pressure) * 0.25;
 
     result.push({
@@ -162,10 +170,6 @@ export function smoothStrokePoints(
   return result;
 }
 
-/**
- * Evaluates a Catmull-Rom spline segment between p1 and p2 using control neighbors
- * p0 and p3, returning smooth interpolated samples.
- */
 export function interpolateCatmullRom(
   points: StrokePoint[],
   subdivisionsPerSegment = 3,
@@ -186,7 +190,6 @@ export function interpolateCatmullRom(
     out.push(p1);
 
     const segDist = distanceBetween(p1, p2);
-    // Avoid over-subdividing micro movements
     const steps = segDist < 1.5 ? 1 : subdivisionsPerSegment;
 
     for (let step = 1; step < steps; step++) {
@@ -218,15 +221,15 @@ export function interpolateCatmullRom(
   return out;
 }
 
-/**
- * Builds a smooth quadratic Bezier midpoint SVG path string for uniform-width tools
- * (ballpoint, highlighter, fast preview layer).
- */
 export function buildSmoothCenterlineSvgPath(points: StrokePoint[]): string {
   if (points.length === 0) return '';
   const first = points[0]!;
   if (points.length === 1) {
     return `M ${fmt(first.x)} ${fmt(first.y)} L ${fmt(first.x + 0.05)} ${fmt(first.y + 0.05)}`;
+  }
+  if (points.length === 2) {
+    const second = points[1]!;
+    return `M ${fmt(first.x)} ${fmt(first.y)} L ${fmt(second.x)} ${fmt(second.y)}`;
   }
 
   let d = `M ${fmt(first.x)} ${fmt(first.y)}`;
@@ -243,10 +246,6 @@ export function buildSmoothCenterlineSvgPath(points: StrokePoint[]): string {
   return d;
 }
 
-/**
- * Computes a closed variable-width ribbon polygon (left edge forward, rounded end cap,
- * right edge backward, rounded start cap) for expressive Fountain / Brush / Pencil ink.
- */
 export function buildVariableWidthOutline(
   rawPoints: StrokePoint[],
   baseWidth: number,
@@ -256,30 +255,26 @@ export function buildVariableWidthOutline(
 
   const profile = TOOL_DEFAULTS[tool];
   const radiusFor = (p: StrokePoint, index: number, total: number): number => {
-    const pressure = clamp(p.pressure, 0.05, 1);
-    const tiltFactor = 1 + Math.min(Math.abs(p.tilt), 1.0) * 0.25;
-    // Gentle natural taper at start/end for fountain & brush strokes
+    const pressure = clamp(p.pressure, 0.08, 1);
+    const tiltFactor = 1 + Math.min(Math.abs(p.tilt), 1.0) * 0.22;
     let taper = 1;
-    if (total >= 4 && (tool === 'fountain' || tool === 'brush')) {
-      if (index === 0) taper = 0.65;
-      else if (index === total - 1) taper = 0.55;
-      else if (index === total - 2) taper = 0.8;
+    if (total >= 5 && (tool === 'fountain' || tool === 'brush')) {
+      if (index === 0) taper = 0.82;
+      else if (index === total - 1) taper = 0.78;
     }
     const factor =
       profile.minWidthFactor + (profile.maxWidthFactor - profile.minWidthFactor) * pressure;
-    return Math.max(0.35, baseWidth * factor * tiltFactor * taper * 0.5);
+    return Math.max(0.4, baseWidth * factor * tiltFactor * taper * 0.5);
   };
 
   if (rawPoints.length === 1) {
     const p = rawPoints[0]!;
-    const r = radiusFor(p, 0, 1);
-    return buildCirclePolygon(p, r, 10);
+    return buildCirclePolygon(p, radiusFor(p, 0, 1), 10);
   }
 
-  // Deduplicate overlapping consecutive samples to keep normals finite
   const pts: StrokePoint[] = [rawPoints[0]!];
   for (let i = 1; i < rawPoints.length; i++) {
-    if (distanceBetween(pts[pts.length - 1]!, rawPoints[i]!) >= 0.35) {
+    if (distanceBetween(pts[pts.length - 1]!, rawPoints[i]!) >= 0.25) {
       pts.push(rawPoints[i]!);
     }
   }
@@ -298,11 +293,19 @@ export function buildVariableWidthOutline(
 
     let dx = next.x - prev.x;
     let dy = next.y - prev.y;
-    const len = Math.hypot(dx, dy) || 1;
-    dx /= len;
-    dy /= len;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.001) {
+      // Hairpin turn fallback: use incoming segment vector
+      dx = curr.x - prev.x;
+      dy = curr.y - prev.y;
+      const inLen = Math.hypot(dx, dy) || 1;
+      dx /= inLen;
+      dy /= inLen;
+    } else {
+      dx /= len;
+      dy /= len;
+    }
 
-    // Perpendicular normal
     const nx = -dy;
     const ny = dx;
     const r = radiusFor(curr, i, pts.length);
@@ -311,14 +314,12 @@ export function buildVariableWidthOutline(
     rightEdge.push({ x: curr.x - nx * r, y: curr.y - ny * r });
   }
 
-  // Build rounded end cap at stroke end
   const lastPt = pts[pts.length - 1]!;
   const prevLast = pts[pts.length - 2]!;
   const endAngle = Math.atan2(lastPt.y - prevLast.y, lastPt.x - prevLast.x);
   const endRadius = radiusFor(lastPt, pts.length - 1, pts.length);
   const endCap = buildArcPoints(lastPt, endRadius, endAngle + Math.PI / 2, endAngle - Math.PI / 2, 4);
 
-  // Build rounded start cap at stroke start
   const firstPt = pts[0]!;
   const nextFirst = pts[1]!;
   const startAngle = Math.atan2(nextFirst.y - firstPt.y, nextFirst.x - firstPt.x);
@@ -334,10 +335,6 @@ export function buildVariableWidthOutline(
   return [...leftEdge, ...endCap, ...rightEdge.reverse(), ...startCap];
 }
 
-/**
- * Converts a closed variable-width outline polygon into a smooth SVG path string
- * usable by both Skia (`Skia.Path.MakeFromSVGString`) and `pdf-lib` (`drawSvgPath`).
- */
 export function outlineToSvgPath(outline: Point2D[]): string {
   if (outline.length < 3) return '';
   const first = outline[0]!;
@@ -355,10 +352,6 @@ export function outlineToSvgPath(outline: Point2D[]): string {
   return d;
 }
 
-/**
- * Snaps a stroke into a crisp straight line from start to end (with optional
- * horizontal/vertical 5-degree magnetic lock) — great for Highlighter straight assist.
- */
 export function snapToStraightLine(points: StrokePoint[]): StrokePoint[] {
   if (points.length < 2) return points.slice();
   const start = points[0]!;
@@ -369,9 +362,9 @@ export function snapToStraightLine(points: StrokePoint[]): StrokePoint[] {
 
   let snappedEndX = end.x;
   let snappedEndY = end.y;
-  if (angleDeg < 5 || angleDeg > 175) {
+  if (angleDeg < 6 || angleDeg > 174) {
     snappedEndY = start.y;
-  } else if (Math.abs(angleDeg - 90) < 5) {
+  } else if (Math.abs(angleDeg - 90) < 6) {
     snappedEndX = start.x;
   }
 
@@ -385,12 +378,169 @@ export function snapToStraightLine(points: StrokePoint[]): StrokePoint[] {
   ];
 }
 
+export type HoldSnapKind = 'line' | 'ellipse' | 'rectangle' | 'triangle' | 'smoothed_curve';
+
+export interface HoldSnapResult {
+  kind: HoldSnapKind;
+  points: StrokePoint[];
+}
+
 /**
- * Ramer-Douglas-Peucker simplification to trim redundant collinear points on commit
- * while preserving curve fidelity (critical for 10k+ stroke notebooks).
+ * Hold-to-Smooth & Shape Snapper:
+ * Triggered when the user holds the pen still at the end of a stroke (~450ms).
+ * Detects straight lines, circles/ellipses, triangles, and rectangles — otherwise
+ * cleanly smooths open arcs!
  */
-export function simplifyPoints(points: StrokePoint[], epsilon = 0.45): StrokePoint[] {
-  if (points.length <= 2) return points.slice();
+export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult {
+  if (points.length < 3) {
+    return { kind: 'line', points: snapToStraightLine(points) };
+  }
+
+  const start = points[0]!;
+  const end = points[points.length - 1]!;
+  let pathLength = 0;
+  for (let i = 1; i < points.length; i++) {
+    pathLength += distanceBetween(points[i - 1]!, points[i]!);
+  }
+  const directDist = distanceBetween(start, end);
+  const avgPressure =
+    points.reduce((acc, p) => acc + p.pressure, 0) / Math.max(points.length, 1);
+
+  // 1. Check for Straight Line
+  if (directDist > 16) {
+    let maxDev = 0;
+    for (let i = 1; i < points.length - 1; i++) {
+      const d = perpendicularDistance(points[i]!, start, end);
+      if (d > maxDev) maxDev = d;
+    }
+    if (maxDev <= Math.max(8, directDist * 0.08) && pathLength <= directDist * 1.18) {
+      const snapped = snapToStraightLine(points);
+      // Sample intermediate points so variable-width pens render evenly along the snapped line
+      const a = snapped[0]!;
+      const b = snapped[1]!;
+      const linePts: StrokePoint[] = [];
+      const segs = 12;
+      for (let s = 0; s <= segs; s++) {
+        const f = s / segs;
+        linePts.push({
+          x: a.x + (b.x - a.x) * f,
+          y: a.y + (b.y - a.y) * f,
+          pressure: avgPressure,
+          tilt: 0,
+          t: Math.round(a.t + (b.t - a.t) * f),
+        });
+      }
+      return { kind: 'line', points: linePts };
+    }
+  }
+
+  // 2. Check for Closed Shape (Ellipse/Circle, Triangle, Rectangle)
+  const bbox = computeStrokeBBox(points, 0);
+  const bw = bbox.maxX - bbox.minX;
+  const bh = bbox.maxY - bbox.minY;
+  const diag = Math.hypot(bw, bh);
+  const isClosed = diag > 24 && directDist <= Math.max(26, diag * 0.28);
+
+  if (isClosed && bw > 12 && bh > 12) {
+    const cx = (bbox.minX + bbox.maxX) * 0.5;
+    const cy = (bbox.minY + bbox.maxY) * 0.5;
+    const rx = bw * 0.5;
+    const ry = bh * 0.5;
+
+    // Measure fit error against an ellipse of (cx, cy, rx, ry)
+    let ellipseErrSum = 0;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i]!;
+      const nx = (p.x - cx) / rx;
+      const ny = (p.y - cy) / ry;
+      const rNorm = Math.hypot(nx, ny);
+      ellipseErrSum += Math.abs(rNorm - 1);
+    }
+    const meanEllipseErr = ellipseErrSum / points.length;
+
+    // Check simplified polygon corners for Triangle / Rectangle
+    const closedCopy = [...points, { ...start }];
+    const simplified = simplifyPoints(closedCopy, Math.max(diag * 0.065, 8));
+    // Strip duplicate closing vertex for vertex count
+    const vertices =
+      simplified.length > 2 &&
+      distanceBetween(simplified[0]!, simplified[simplified.length - 1]!) < 20
+        ? simplified.slice(0, -1)
+        : simplified;
+
+    if (vertices.length === 3 && meanEllipseErr > 0.12) {
+      return {
+        kind: 'triangle',
+        points: buildClosedPolygonStroke(vertices, avgPressure),
+      };
+    }
+
+    if (vertices.length === 4 && meanEllipseErr > 0.14) {
+      // Snap to clean axis-aligned rectangle if close to upright, else keep quad
+      const rectCorners: Point2D[] = [
+        { x: bbox.minX, y: bbox.minY },
+        { x: bbox.maxX, y: bbox.minY },
+        { x: bbox.maxX, y: bbox.maxY },
+        { x: bbox.minX, y: bbox.maxY },
+      ];
+      return {
+        kind: 'rectangle',
+        points: buildClosedPolygonStroke(rectCorners, avgPressure),
+      };
+    }
+
+    if (meanEllipseErr < 0.24) {
+      // Snap near-circles into perfect circles
+      const aspect = rx / ry;
+      const finalRx = aspect > 0.85 && aspect < 1.18 ? (rx + ry) * 0.5 : rx;
+      const finalRy = aspect > 0.85 && aspect < 1.18 ? finalRx : ry;
+      const steps = 48;
+      const ellipsePts: StrokePoint[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * Math.PI * 2;
+        ellipsePts.push({
+          x: cx + Math.cos(theta) * finalRx,
+          y: cy + Math.sin(theta) * finalRy,
+          pressure: avgPressure,
+          tilt: 0,
+          t: i * 8,
+        });
+      }
+      return { kind: 'ellipse', points: ellipsePts };
+    }
+  }
+
+  // 3. Fallback: gentle multi-pass curve smoothing (for open arcs & deliberate smoothing)
+  let smoothed = smoothStrokePoints(points, 0.5);
+  smoothed = smoothStrokePoints(smoothed, 0.45);
+  smoothed = interpolateCatmullRom(simplifyPoints(smoothed, 1.2), 3);
+  return { kind: 'smoothed_curve', points: smoothed };
+}
+
+function buildClosedPolygonStroke(corners: Point2D[], pressure: number): StrokePoint[] {
+  const out: StrokePoint[] = [];
+  const subs = 6;
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i]!;
+    const b = corners[(i + 1) % corners.length]!;
+    for (let s = 0; s < subs; s++) {
+      const f = s / subs;
+      out.push({
+        x: a.x + (b.x - a.x) * f,
+        y: a.y + (b.y - a.y) * f,
+        pressure,
+        tilt: 0,
+        t: (i * subs + s) * 10,
+      });
+    }
+  }
+  const first = corners[0]!;
+  out.push({ x: first.x, y: first.y, pressure, tilt: 0, t: corners.length * subs * 10 });
+  return out;
+}
+
+export function simplifyPoints(points: StrokePoint[], epsilon = 0.14): StrokePoint[] {
+  if (points.length <= 2 || epsilon <= 0) return points.slice();
 
   let maxDist = 0;
   let maxIndex = 0;

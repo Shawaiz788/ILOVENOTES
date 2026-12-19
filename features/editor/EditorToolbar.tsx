@@ -1,13 +1,17 @@
 /**
  * Adaptive Editor Toolbar for "I Love Notes".
- * - Compact screens (<600dp): ergonomic thumb-zone bottom bar + upward floating options popover.
- * - Medium / Expanded tablets (>=600dp): sleek floating top toolbar pill + downward popover.
- * Supports Fountain, Ballpoint, Brush, Pencil, Highlighter, Stroke/Precision Eraser,
- * Pan/Hand tool, customizable color swatches + favorites, thickness selector, and palm-rejection toggle.
+ *
+ * Key upgrades:
+ * - Tap ANY empty space outside a popover to dismiss it automatically!
+ * - Distinct stationery nib SVG symbols for Fountain, Ballpoint, Brush, Pencil, Highlighter, Lasso.
+ * - Full HSV Color Selector right inside Pen & Highlighter popovers.
+ * - Smoothing ON/OFF toggle, Hold-to-Smooth/Snap toggle, and Scribble-to-Erase toggle.
+ * - Direct toolbar buttons for Lasso, Insert Image, and Insert Table!
  */
 
 import React, { useState } from 'react';
 import {
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,20 +20,24 @@ import {
   View,
 } from 'react-native';
 import {
-  Brush,
   Eraser,
   Hand,
-  Highlighter,
+  ImagePlus,
   Minus,
-  PenTool,
-  Pencil,
+  Palette,
   Plus,
-  Sparkles,
   Star,
+  Table as TableIcon,
   Trash2,
 } from 'lucide-react-native';
 import type { PenToolType } from '../../data/models/types';
+import { ColorPickerPanel } from '../../ui/components/ColorPickerPanel';
 import { IconButton } from '../../ui/components/IconButton';
+import {
+  HighlighterNibIcon,
+  LassoLoopIcon,
+  PenToolSymbol,
+} from '../../ui/components/ToolIcons';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
@@ -47,6 +55,8 @@ import { useEditorStore } from './editorStore';
 interface EditorToolbarProps {
   mode: 'bottom' | 'floating-top';
   bottomInset?: number;
+  onInsertImage: () => void;
+  onInsertTable: () => void;
 }
 
 const PEN_STYLES: { id: PenToolType; label: string }[] = [
@@ -56,7 +66,7 @@ const PEN_STYLES: { id: PenToolType; label: string }[] = [
   { id: 'pencil', label: 'Pencil' },
 ];
 
-const PEN_WIDTH_PRESETS = [1.8, 3.0, 4.8, 7.5];
+const PEN_WIDTH_PRESETS = [1.6, 2.8, 4.5, 7.2];
 const HIGHLIGHTER_WIDTH_PRESETS = [14, 22, 32, 44];
 const ERASER_SIZE_PRESETS = [
   { label: 'Small', radius: 10 },
@@ -64,16 +74,21 @@ const ERASER_SIZE_PRESETS = [
   { label: 'Large', radius: 32 },
 ];
 
-export function EditorToolbar({ mode, bottomInset = 0 }: EditorToolbarProps) {
+export function EditorToolbar({
+  mode,
+  bottomInset = 0,
+  onInsertImage,
+  onInsertTable,
+}: EditorToolbarProps) {
   const { palette } = useTheme();
   const [popover, setPopover] = useState<'pen' | 'highlighter' | 'eraser' | null>(null);
+  const [showColorWheel, setShowColorWheel] = useState(false);
 
   const {
     activeTool,
     lastPenTool,
     toolSettings,
     recentColors,
-    favoritePens,
     eraserRadius,
     eraserHighlighterOnly,
     setActiveTool,
@@ -81,12 +96,20 @@ export function EditorToolbar({ mode, bottomInset = 0 }: EditorToolbarProps) {
     setActiveWidth,
     setEraserRadius,
     setEraserHighlighterOnly,
-    applyFavoritePen,
-    saveCurrentAsFavoritePen,
     clearCurrentPage,
   } = useEditorStore();
 
-  const { highlighterStraightAssist, setHighlighterStraightAssist } = useSettingsStore();
+  const {
+    strokeSmoothingEnabled,
+    holdToSmoothEnabled,
+    scribbleToEraseEnabled,
+    highlighterStraightAssist,
+    setStrokeSmoothingEnabled,
+    setHoldToSmoothEnabled,
+    setScribbleToEraseEnabled,
+    setHighlighterStraightAssist,
+    addFavoritePen,
+  } = useSettingsStore();
 
   const isPenActive =
     activeTool === 'fountain' ||
@@ -95,6 +118,7 @@ export function EditorToolbar({ mode, bottomInset = 0 }: EditorToolbarProps) {
     activeTool === 'pencil';
   const isHighlighterActive = activeTool === 'highlighter';
   const isEraserActive = activeTool === 'eraser_stroke' || activeTool === 'eraser_pixel';
+  const isLassoActive = activeTool === 'lasso';
   const isPanActive = activeTool === 'pan';
 
   const currentPenKey: PenToolType = isPenActive
@@ -111,6 +135,7 @@ export function EditorToolbar({ mode, bottomInset = 0 }: EditorToolbarProps) {
     void hapticSelection();
     if (isPenActive) {
       setPopover((prev) => (prev === 'pen' ? null : 'pen'));
+      setShowColorWheel(false);
     } else {
       setActiveTool(currentPenKey);
       setPopover(null);
@@ -121,6 +146,7 @@ export function EditorToolbar({ mode, bottomInset = 0 }: EditorToolbarProps) {
     void hapticSelection();
     if (isHighlighterActive) {
       setPopover((prev) => (prev === 'highlighter' ? null : 'highlighter'));
+      setShowColorWheel(false);
     } else {
       setActiveTool('highlighter');
       setPopover(null);
@@ -137,522 +163,671 @@ export function EditorToolbar({ mode, bottomInset = 0 }: EditorToolbarProps) {
     }
   };
 
-  const handleTapPan = () => {
-    void hapticSelection();
-    setActiveTool('pan');
-    setPopover(null);
-  };
-
   const quickSwatches = isHighlighterActive
-    ? HIGHLIGHTER_SWATCHES.slice(0, 4)
-    : recentColors.slice(0, 4);
-
+    ? HIGHLIGHTER_SWATCHES.slice(0, 3)
+    : recentColors.slice(0, 3);
   const activeColor = isHighlighterActive ? activeHiColor : activePenColor;
-  const activeWidth = isHighlighterActive ? activeHiWidth : activePenWidth;
 
-  const popoverCard = popover ? (
-    <View
-      style={[
-        styles.popover,
-        mode === 'bottom' ? styles.popoverAbove : styles.popoverBelow,
-        createSoftShadow(palette, 'lg'),
-        {
-          backgroundColor: palette.bgSurface,
-          borderColor: palette.border,
-        },
-      ]}
-    >
-      {popover === 'pen' ? (
-        <View>
-          {/* Pen types */}
-          <Text style={[styles.popLabel, { color: palette.textSecondary }]}>PEN TYPE</Text>
-          <View style={styles.pillRow}>
-            {PEN_STYLES.map((st) => {
-              const selected = activeTool === st.id;
-              return (
-                <Pressable
-                  key={st.id}
-                  onPress={() => {
-                    void hapticSelection();
-                    setActiveTool(st.id);
-                  }}
-                  style={[
-                    styles.pill,
-                    {
-                      backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                      borderColor: selected ? palette.accent : palette.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.pillText,
-                      {
-                        color: selected ? palette.accent : palette.textPrimary,
-                        fontWeight: selected
-                          ? typography.weight.semibold
-                          : typography.weight.regular,
-                      },
-                    ]}
-                  >
-                    {st.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+  return (
+    <>
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.wrapper,
+          mode === 'bottom'
+            ? { paddingBottom: Math.max(bottomInset, spacing.xs) }
+            : styles.wrapperFloatingTop,
+        ]}
+      >
+        <View
+          style={[
+            styles.bar,
+            mode === 'floating-top' ? styles.barFloating : styles.barBottom,
+            createSoftShadow(palette, 'md'),
+            {
+              backgroundColor: palette.bgSurface,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.barScroll}
+          >
+            {/* Primary writing & editing tools */}
+            <IconButton
+              testID="tool-pen"
+              active={isPenActive}
+              onPress={handleTapPen}
+              accessibilityLabel="Pen tool (tap again for nib & color options)"
+              icon={
+                <PenToolSymbol
+                  tool={currentPenKey}
+                  size={20}
+                  color={isPenActive ? palette.accent : palette.textPrimary}
+                  inkColor={activePenColor}
+                />
+              }
+            />
+            <IconButton
+              testID="tool-highlighter"
+              active={isHighlighterActive}
+              onPress={handleTapHighlighter}
+              accessibilityLabel="Highlighter tool (tap again for options)"
+              icon={
+                <HighlighterNibIcon
+                  size={20}
+                  color={isHighlighterActive ? palette.accent : palette.textPrimary}
+                  inkColor={activeHiColor}
+                />
+              }
+            />
+            <IconButton
+              testID="tool-eraser"
+              active={isEraserActive}
+              onPress={handleTapEraser}
+              accessibilityLabel="Eraser tool (tap again for options)"
+              icon={
+                <Eraser
+                  size={20}
+                  color={isEraserActive ? palette.accent : palette.textPrimary}
+                />
+              }
+            />
+            <IconButton
+              testID="tool-lasso"
+              active={isLassoActive}
+              onPress={() => {
+                setActiveTool('lasso');
+                setPopover(null);
+              }}
+              accessibilityLabel="Lasso selection tool"
+              icon={
+                <LassoLoopIcon
+                  size={20}
+                  color={isLassoActive ? palette.accent : palette.textPrimary}
+                />
+              }
+            />
 
-          {/* Colors */}
-          <Text style={[styles.popLabel, { color: palette.textSecondary, marginTop: spacing.md }]}>
-            INK COLOR
-          </Text>
-          <View style={styles.swatchGrid}>
-            {PEN_COLOR_SWATCHES.map((hex) => {
-              const selected = activePenColor === hex;
+            <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
+
+            {/* Insert objects: Image & Table + Hand Pan */}
+            <IconButton
+              testID="tool-image"
+              onPress={() => {
+                setPopover(null);
+                onInsertImage();
+              }}
+              accessibilityLabel="Insert image"
+              icon={<ImagePlus size={19} color={palette.textPrimary} />}
+            />
+            <IconButton
+              testID="tool-table"
+              onPress={() => {
+                setPopover(null);
+                onInsertTable();
+              }}
+              accessibilityLabel="Insert table"
+              icon={<TableIcon size={19} color={palette.textPrimary} />}
+            />
+            <IconButton
+              testID="tool-pan"
+              active={isPanActive}
+              onPress={() => {
+                setActiveTool('pan');
+                setPopover(null);
+              }}
+              accessibilityLabel="Hand pan tool"
+              icon={<Hand size={19} color={isPanActive ? palette.accent : palette.textPrimary} />}
+            />
+
+            <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
+
+            {/* Quick color dots + full color selector shortcut */}
+            {quickSwatches.map((hex) => {
+              const selected = (isPenActive || isHighlighterActive) && activeColor === hex;
               return (
                 <Pressable
                   key={hex}
                   onPress={() => {
                     void hapticSelection();
+                    if (!isPenActive && !isHighlighterActive) {
+                      setActiveTool(currentPenKey);
+                    }
                     setActiveColor(hex);
                   }}
-                  accessibilityLabel={`Select ink color ${hex}`}
-                  style={[
-                    styles.colorCircle,
-                    {
-                      backgroundColor: hex,
-                      borderColor: selected ? palette.accent : palette.border,
-                      borderWidth: selected ? 3 : 1,
-                    },
-                  ]}
-                />
-              );
-            })}
-          </View>
-
-          {/* Thickness */}
-          <View style={styles.widthHeader}>
-            <Text style={[styles.popLabel, { color: palette.textSecondary }]}>THICKNESS</Text>
-            <Text style={[styles.monoVal, { color: palette.textPrimary }]}>
-              {activePenWidth.toFixed(1)} pt
-            </Text>
-          </View>
-          <View style={styles.widthRow}>
-            <IconButton
-              icon={<Minus size={16} color={palette.textPrimary} />}
-              onPress={() => setActiveWidth(Math.max(1.0, Number((activePenWidth - 0.6).toFixed(1))))}
-              accessibilityLabel="Decrease pen thickness"
-            />
-            {PEN_WIDTH_PRESETS.map((w) => {
-              const selected = Math.abs(activePenWidth - w) < 0.35;
-              return (
-                <Pressable
-                  key={w}
-                  onPress={() => {
-                    void hapticSelection();
-                    setActiveWidth(w);
-                  }}
-                  style={[
-                    styles.widthDotBtn,
-                    {
-                      backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                      borderColor: selected ? palette.accent : palette.border,
-                    },
-                  ]}
+                  accessibilityLabel={`Quick color ${hex}`}
+                  style={styles.quickSwatchHit}
                 >
                   <View
-                    style={{
-                      width: Math.min(20, Math.max(4, w * 2.1)),
-                      height: Math.min(20, Math.max(4, w * 2.1)),
-                      borderRadius: radii.pill,
-                      backgroundColor: activePenColor,
-                    }}
+                    style={[
+                      styles.quickSwatchDot,
+                      {
+                        backgroundColor: hex,
+                        borderColor: selected ? palette.accent : palette.border,
+                        borderWidth: selected ? 2.5 : 1,
+                        transform: [{ scale: selected ? 1.15 : 1 }],
+                      },
+                    ]}
                   />
                 </Pressable>
               );
             })}
+
             <IconButton
-              icon={<Plus size={16} color={palette.textPrimary} />}
-              onPress={() => setActiveWidth(Math.min(16, Number((activePenWidth + 0.6).toFixed(1))))}
-              accessibilityLabel="Increase pen thickness"
-            />
-          </View>
-
-          {/* Favorite Pens */}
-          <View style={styles.widthHeader}>
-            <Text style={[styles.popLabel, { color: palette.textSecondary }]}>FAVORITE PENS</Text>
-            <Pressable
               onPress={() => {
-                void hapticImpact('light');
-                saveCurrentAsFavoritePen();
+                const target = isHighlighterActive ? 'highlighter' : 'pen';
+                if (!isPenActive && !isHighlighterActive) {
+                  setActiveTool(currentPenKey);
+                }
+                setPopover(target);
+                setShowColorWheel(true);
               }}
-              style={styles.saveFavBtn}
-            >
-              <Star size={13} color={palette.accent} />
-              <Text style={[styles.saveFavText, { color: palette.accent }]}>Save Current</Text>
-            </Pressable>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={styles.favRow}>
-              {favoritePens.map((fav) => (
-                <Pressable
-                  key={fav.id}
-                  onPress={() => {
-                    void hapticSelection();
-                    applyFavoritePen(fav);
-                    setPopover(null);
-                  }}
-                  style={[
-                    styles.favChip,
-                    { backgroundColor: palette.bgCanvas, borderColor: palette.border },
-                  ]}
-                >
-                  <View style={[styles.favDot, { backgroundColor: fav.color }]} />
-                  <Text style={[styles.favText, { color: palette.textPrimary }]}>{fav.label}</Text>
-                </Pressable>
-              ))}
-            </View>
+              accessibilityLabel="Open full color picker"
+              icon={<Palette size={19} color={palette.accent} />}
+            />
           </ScrollView>
-        </View>
-      ) : popover === 'highlighter' ? (
-        <View>
-          <Text style={[styles.popLabel, { color: palette.textSecondary }]}>HIGHLIGHTER COLOR</Text>
-          <View style={styles.swatchGrid}>
-            {HIGHLIGHTER_SWATCHES.map((hex) => {
-              const selected = activeHiColor === hex;
-              return (
-                <Pressable
-                  key={hex}
-                  onPress={() => {
-                    void hapticSelection();
-                    setActiveColor(hex);
-                  }}
-                  style={[
-                    styles.colorCircle,
-                    {
-                      backgroundColor: hex,
-                      borderColor: selected ? palette.accent : palette.border,
-                      borderWidth: selected ? 3 : 1,
-                    },
-                  ]}
-                />
-              );
-            })}
-          </View>
-
-          <View style={styles.widthHeader}>
-            <Text style={[styles.popLabel, { color: palette.textSecondary }]}>WIDTH</Text>
-            <Text style={[styles.monoVal, { color: palette.textPrimary }]}>
-              {Math.round(activeHiWidth)} pt
-            </Text>
-          </View>
-          <View style={styles.pillRow}>
-            {HIGHLIGHTER_WIDTH_PRESETS.map((w) => {
-              const selected = Math.abs(activeHiWidth - w) < 2;
-              return (
-                <Pressable
-                  key={w}
-                  onPress={() => {
-                    void hapticSelection();
-                    setActiveWidth(w);
-                  }}
-                  style={[
-                    styles.pill,
-                    {
-                      backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                      borderColor: selected ? palette.accent : palette.border,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.pillText, { color: selected ? palette.accent : palette.textPrimary }]}>
-                    {w}pt
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1, marginRight: spacing.sm }}>
-              <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                Draw in Straight Line
-              </Text>
-              <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
-                Snaps highlighter neatly to ruled text lines
-              </Text>
-            </View>
-            <Switch
-              value={highlighterStraightAssist}
-              onValueChange={setHighlighterStraightAssist}
-              trackColor={{ false: palette.bgSubtle, true: palette.accent }}
-            />
-          </View>
-        </View>
-      ) : (
-        <View>
-          <Text style={[styles.popLabel, { color: palette.textSecondary }]}>ERASER MODE</Text>
-          <View style={styles.pillRow}>
-            <Pressable
-              onPress={() => {
-                void hapticSelection();
-                setActiveTool('eraser_stroke');
-              }}
-              style={[
-                styles.pill,
-                {
-                  backgroundColor:
-                    activeTool === 'eraser_stroke' ? palette.accentSoft : palette.bgCanvas,
-                  borderColor:
-                    activeTool === 'eraser_stroke' ? palette.accent : palette.border,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.pillText,
-                  {
-                    color:
-                      activeTool === 'eraser_stroke' ? palette.accent : palette.textPrimary,
-                  },
-                ]}
-              >
-                Stroke Eraser
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                void hapticSelection();
-                setActiveTool('eraser_pixel');
-              }}
-              style={[
-                styles.pill,
-                {
-                  backgroundColor:
-                    activeTool === 'eraser_pixel' ? palette.accentSoft : palette.bgCanvas,
-                  borderColor:
-                    activeTool === 'eraser_pixel' ? palette.accent : palette.border,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.pillText,
-                  {
-                    color:
-                      activeTool === 'eraser_pixel' ? palette.accent : palette.textPrimary,
-                  },
-                ]}
-              >
-                Precision Eraser
-              </Text>
-            </Pressable>
-          </View>
-
-          <Text style={[styles.popLabel, { color: palette.textSecondary, marginTop: spacing.md }]}>
-            ERASER SIZE
-          </Text>
-          <View style={styles.pillRow}>
-            {ERASER_SIZE_PRESETS.map((sz) => {
-              const selected = eraserRadius === sz.radius;
-              return (
-                <Pressable
-                  key={sz.label}
-                  onPress={() => {
-                    void hapticSelection();
-                    setEraserRadius(sz.radius);
-                  }}
-                  style={[
-                    styles.pill,
-                    {
-                      backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                      borderColor: selected ? palette.accent : palette.border,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.pillText, { color: selected ? palette.accent : palette.textPrimary }]}>
-                    {sz.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={styles.switchRow}>
-            <Text style={[styles.switchTitle, { color: palette.textPrimary, flex: 1 }]}>
-              Erase Highlighter Only
-            </Text>
-            <Switch
-              value={eraserHighlighterOnly}
-              onValueChange={setEraserHighlighterOnly}
-              trackColor={{ false: palette.bgSubtle, true: palette.accent }}
-            />
-          </View>
-
-          <Pressable
-            onPress={() => {
-              void hapticImpact('medium');
-              clearCurrentPage();
-              setPopover(null);
-            }}
-            style={[
-              styles.clearPageBtn,
-              { backgroundColor: palette.dangerSoft, borderColor: palette.danger },
-            ]}
-          >
-            <Trash2 size={16} color={palette.danger} />
-            <Text style={[styles.clearPageText, { color: palette.danger }]}>Clear Page</Text>
-          </Pressable>
-        </View>
-      )}
-    </View>
-  ) : null;
-
-  const PenIcon =
-    currentPenKey === 'brush'
-      ? Brush
-      : currentPenKey === 'pencil'
-        ? Pencil
-        : PenTool;
-
-  return (
-    <View
-      pointerEvents="box-none"
-      style={[
-        styles.wrapper,
-        mode === 'bottom'
-          ? { paddingBottom: Math.max(bottomInset, spacing.xs) }
-          : styles.wrapperFloatingTop,
-      ]}
-    >
-      {mode === 'bottom' ? popoverCard : null}
-
-      <View
-        style={[
-          styles.bar,
-          mode === 'floating-top' ? styles.barFloating : styles.barBottom,
-          createSoftShadow(palette, 'md'),
-          {
-            backgroundColor: palette.bgSurface,
-            borderColor: palette.border,
-          },
-        ]}
-      >
-        {/* Primary tool buttons */}
-        <View style={styles.toolGroup}>
-          <IconButton
-            testID="tool-pen"
-            active={isPenActive}
-            onPress={handleTapPen}
-            accessibilityLabel="Pen tool (tap again for options)"
-            icon={
-              <PenIcon
-                size={20}
-                color={isPenActive ? palette.accent : palette.textPrimary}
-              />
-            }
-          />
-          <IconButton
-            testID="tool-highlighter"
-            active={isHighlighterActive}
-            onPress={handleTapHighlighter}
-            accessibilityLabel="Highlighter tool (tap again for options)"
-            icon={
-              <Highlighter
-                size={20}
-                color={isHighlighterActive ? palette.accent : palette.textPrimary}
-              />
-            }
-          />
-          <IconButton
-            testID="tool-eraser"
-            active={isEraserActive}
-            onPress={handleTapEraser}
-            accessibilityLabel="Eraser tool (tap again for options)"
-            icon={
-              <Eraser
-                size={20}
-                color={isEraserActive ? palette.accent : palette.textPrimary}
-              />
-            }
-          />
-          <IconButton
-            testID="tool-pan"
-            active={isPanActive}
-            onPress={handleTapPan}
-            accessibilityLabel="Hand pan tool"
-            icon={
-              <Hand
-                size={20}
-                color={isPanActive ? palette.accent : palette.textPrimary}
-              />
-            }
-          />
-        </View>
-
-        <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
-
-        {/* Quick color swatches + thickness badge */}
-        <View style={styles.swatchBar}>
-          {quickSwatches.map((hex) => {
-            const selected = (isPenActive || isHighlighterActive) && activeColor === hex;
-            return (
-              <Pressable
-                key={hex}
-                onPress={() => {
-                  void hapticSelection();
-                  if (!isPenActive && !isHighlighterActive) {
-                    setActiveTool(currentPenKey);
-                  }
-                  setActiveColor(hex);
-                }}
-                accessibilityLabel={`Quick color ${hex}`}
-                style={styles.quickSwatchHit}
-              >
-                <View
-                  style={[
-                    styles.quickSwatchDot,
-                    {
-                      backgroundColor: hex,
-                      borderColor: selected ? palette.accent : palette.border,
-                      borderWidth: selected ? 2.5 : 1,
-                      transform: [{ scale: selected ? 1.15 : 1 }],
-                    },
-                  ]}
-                />
-              </Pressable>
-            );
-          })}
-
-          <Pressable
-            onPress={() => {
-              void hapticSelection();
-              if (isEraserActive) {
-                setPopover((p) => (p === 'eraser' ? null : 'eraser'));
-              } else if (isHighlighterActive) {
-                setPopover((p) => (p === 'highlighter' ? null : 'highlighter'));
-              } else {
-                setPopover((p) => (p === 'pen' ? null : 'pen'));
-              }
-            }}
-            accessibilityLabel="Tool options and thickness"
-            style={[
-              styles.optionsTrigger,
-              {
-                backgroundColor: popover ? palette.accentSoft : palette.bgCanvas,
-                borderColor: popover ? palette.accentBorder : palette.border,
-              },
-            ]}
-          >
-            <Sparkles size={14} color={palette.accent} />
-            <Text style={[styles.optionsText, { color: palette.textPrimary }]}>
-              {isEraserActive ? `${eraserRadius}pt` : `${activeWidth.toFixed(0)}pt`}
-            </Text>
-          </Pressable>
         </View>
       </View>
 
-      {mode === 'floating-top' ? popoverCard : null}
-    </View>
+      {/* Transparent backdrop modal so tapping ANY outside space collapses the popover cleanly! */}
+      <Modal
+        visible={popover !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPopover(null)}
+      >
+        <Pressable
+          style={[
+            styles.popoverBackdrop,
+            mode === 'bottom' ? styles.popoverAlignBottom : styles.popoverAlignTop,
+          ]}
+          onPress={() => setPopover(null)}
+          accessibilityLabel="Tap outside to close tool menu"
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={[
+              styles.popoverCard,
+              createSoftShadow(palette, 'lg'),
+              {
+                backgroundColor: palette.bgSurface,
+                borderColor: palette.border,
+                marginBottom: mode === 'bottom' ? Math.max(bottomInset, 12) + 64 : 0,
+                marginTop: mode === 'floating-top' ? 124 : 0,
+              },
+            ]}
+          >
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {popover === 'pen' ? (
+                <View>
+                  <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
+                    PEN NIB STYLE
+                  </Text>
+                  <View style={styles.nibRow}>
+                    {PEN_STYLES.map((st) => {
+                      const selected = activeTool === st.id;
+                      return (
+                        <Pressable
+                          key={st.id}
+                          onPress={() => {
+                            void hapticSelection();
+                            setActiveTool(st.id);
+                          }}
+                          style={[
+                            styles.nibCard,
+                            {
+                              backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                              borderColor: selected ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
+                          <PenToolSymbol
+                            tool={st.id}
+                            size={22}
+                            color={selected ? palette.accent : palette.textPrimary}
+                            inkColor={activePenColor}
+                          />
+                          <Text
+                            style={[
+                              styles.nibText,
+                              {
+                                color: selected ? palette.accent : palette.textPrimary,
+                                fontWeight: selected
+                                  ? typography.weight.semibold
+                                  : typography.weight.regular,
+                              },
+                            ]}
+                          >
+                            {st.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {/* Swatches + Full HSV Color Picker toggle */}
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
+                      INK COLOR
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        void hapticSelection();
+                        setShowColorWheel((v) => !v);
+                      }}
+                      style={styles.inlineAction}
+                    >
+                      <Palette size={14} color={palette.accent} />
+                      <Text style={[styles.inlineActionText, { color: palette.accent }]}>
+                        {showColorWheel ? 'Hide Color Picker' : 'Custom Color Picker'}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.swatchGrid}>
+                    {PEN_COLOR_SWATCHES.map((hex) => {
+                      const selected = activePenColor.toLowerCase() === hex.toLowerCase();
+                      return (
+                        <Pressable
+                          key={hex}
+                          onPress={() => {
+                            void hapticSelection();
+                            setActiveColor(hex);
+                          }}
+                          style={[
+                            styles.colorCircle,
+                            {
+                              backgroundColor: hex,
+                              borderColor: selected ? palette.accent : palette.border,
+                              borderWidth: selected ? 3 : 1,
+                            },
+                          ]}
+                        />
+                      );
+                    })}
+                  </View>
+
+                  {showColorWheel ? (
+                    <ColorPickerPanel color={activePenColor} onChangeColor={setActiveColor} />
+                  ) : null}
+
+                  {/* Thickness */}
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
+                      THICKNESS
+                    </Text>
+                    <Text style={[styles.monoVal, { color: palette.textPrimary }]}>
+                      {activePenWidth.toFixed(1)} pt
+                    </Text>
+                  </View>
+                  <View style={styles.widthRow}>
+                    <IconButton
+                      icon={<Minus size={16} color={palette.textPrimary} />}
+                      onPress={() =>
+                        setActiveWidth(Math.max(0.8, Number((activePenWidth - 0.5).toFixed(1))))
+                      }
+                      accessibilityLabel="Decrease pen width"
+                    />
+                    {PEN_WIDTH_PRESETS.map((w) => {
+                      const selected = Math.abs(activePenWidth - w) < 0.35;
+                      return (
+                        <Pressable
+                          key={w}
+                          onPress={() => {
+                            void hapticSelection();
+                            setActiveWidth(w);
+                          }}
+                          style={[
+                            styles.widthDotBtn,
+                            {
+                              backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                              borderColor: selected ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
+                          <View
+                            style={{
+                              width: Math.min(20, Math.max(4, w * 2.1)),
+                              height: Math.min(20, Math.max(4, w * 2.1)),
+                              borderRadius: radii.pill,
+                              backgroundColor: activePenColor,
+                            }}
+                          />
+                        </Pressable>
+                      );
+                    })}
+                    <IconButton
+                      icon={<Plus size={16} color={palette.textPrimary} />}
+                      onPress={() =>
+                        setActiveWidth(Math.min(18, Number((activePenWidth + 0.5).toFixed(1))))
+                      }
+                      accessibilityLabel="Increase pen width"
+                    />
+                  </View>
+
+                  {/* Ink Engine Controls: Smoothing, Hold-to-Smooth, Scribble-to-Erase */}
+                  <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+                  <View style={styles.switchRow}>
+                    <View style={{ flex: 1, marginRight: spacing.sm }}>
+                      <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                        Stroke Smoothing
+                      </Text>
+                      <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
+                        Off keeps raw handwriting untouched; On gently removes jitter
+                      </Text>
+                    </View>
+                    <Switch
+                      value={strokeSmoothingEnabled}
+                      onValueChange={setStrokeSmoothingEnabled}
+                      trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+                    />
+                  </View>
+
+                  <View style={styles.switchRow}>
+                    <View style={{ flex: 1, marginRight: spacing.sm }}>
+                      <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                        Hold to Smooth / Snap
+                      </Text>
+                      <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
+                        Pause at the end of a stroke to smooth or snap shapes
+                      </Text>
+                    </View>
+                    <Switch
+                      value={holdToSmoothEnabled}
+                      onValueChange={setHoldToSmoothEnabled}
+                      trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+                    />
+                  </View>
+
+                  <View style={styles.switchRow}>
+                    <View style={{ flex: 1, marginRight: spacing.sm }}>
+                      <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                        Scribble to Erase
+                      </Text>
+                      <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
+                        Scratch back-and-forth over ink to erase it quickly
+                      </Text>
+                    </View>
+                    <Switch
+                      value={scribbleToEraseEnabled}
+                      onValueChange={setScribbleToEraseEnabled}
+                      trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+                    />
+                  </View>
+
+                  {/* Save to Global Favorite Pens Dock */}
+                  <Pressable
+                    onPress={() => {
+                      void hapticImpact('light');
+                      addFavoritePen(currentPenKey, activePenColor, activePenWidth);
+                      setPopover(null);
+                    }}
+                    style={[
+                      styles.saveFavWideBtn,
+                      { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder },
+                    ]}
+                  >
+                    <Star size={16} color={palette.accent} fill={palette.accent} />
+                    <Text style={[styles.saveFavWideText, { color: palette.accent }]}>
+                      Pin Pen to Global Favorites Dock
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : popover === 'highlighter' ? (
+                <View>
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
+                      HIGHLIGHTER COLOR
+                    </Text>
+                    <Pressable
+                      onPress={() => setShowColorWheel((v) => !v)}
+                      style={styles.inlineAction}
+                    >
+                      <Palette size={14} color={palette.accent} />
+                      <Text style={[styles.inlineActionText, { color: palette.accent }]}>
+                        {showColorWheel ? 'Hide Picker' : 'Color Picker'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <View style={styles.swatchGrid}>
+                    {HIGHLIGHTER_SWATCHES.map((hex) => {
+                      const selected = activeHiColor.toLowerCase() === hex.toLowerCase();
+                      return (
+                        <Pressable
+                          key={hex}
+                          onPress={() => {
+                            void hapticSelection();
+                            setActiveColor(hex);
+                          }}
+                          style={[
+                            styles.colorCircle,
+                            {
+                              backgroundColor: hex,
+                              borderColor: selected ? palette.accent : palette.border,
+                              borderWidth: selected ? 3 : 1,
+                            },
+                          ]}
+                        />
+                      );
+                    })}
+                  </View>
+
+                  {showColorWheel ? (
+                    <ColorPickerPanel color={activeHiColor} onChangeColor={setActiveColor} />
+                  ) : null}
+
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={[styles.popLabel, { color: palette.textSecondary }]}>WIDTH</Text>
+                    <Text style={[styles.monoVal, { color: palette.textPrimary }]}>
+                      {Math.round(activeHiWidth)} pt
+                    </Text>
+                  </View>
+                  <View style={styles.pillRow}>
+                    {HIGHLIGHTER_WIDTH_PRESETS.map((w) => {
+                      const selected = Math.abs(activeHiWidth - w) < 2;
+                      return (
+                        <Pressable
+                          key={w}
+                          onPress={() => {
+                            void hapticSelection();
+                            setActiveWidth(w);
+                          }}
+                          style={[
+                            styles.pill,
+                            {
+                              backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                              borderColor: selected ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.pillText,
+                              { color: selected ? palette.accent : palette.textPrimary },
+                            ]}
+                          >
+                            {w}pt
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.switchRow}>
+                    <View style={{ flex: 1, marginRight: spacing.sm }}>
+                      <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                        Straight-Line Assist
+                      </Text>
+                      <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
+                        Snaps highlighter neatly along ruled lines
+                      </Text>
+                    </View>
+                    <Switch
+                      value={highlighterStraightAssist}
+                      onValueChange={setHighlighterStraightAssist}
+                      trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+                    />
+                  </View>
+
+                  <Pressable
+                    onPress={() => {
+                      void hapticImpact('light');
+                      addFavoritePen('highlighter', activeHiColor, activeHiWidth);
+                      setPopover(null);
+                    }}
+                    style={[
+                      styles.saveFavWideBtn,
+                      { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder },
+                    ]}
+                  >
+                    <Star size={16} color={palette.accent} fill={palette.accent} />
+                    <Text style={[styles.saveFavWideText, { color: palette.accent }]}>
+                      Pin Highlighter to Favorites Dock
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View>
+                  <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
+                    ERASER MODE
+                  </Text>
+                  <View style={styles.pillRow}>
+                    <Pressable
+                      onPress={() => {
+                        void hapticSelection();
+                        setActiveTool('eraser_stroke');
+                      }}
+                      style={[
+                        styles.pill,
+                        {
+                          backgroundColor:
+                            activeTool === 'eraser_stroke' ? palette.accentSoft : palette.bgCanvas,
+                          borderColor:
+                            activeTool === 'eraser_stroke' ? palette.accent : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.pillText,
+                          {
+                            color:
+                              activeTool === 'eraser_stroke'
+                                ? palette.accent
+                                : palette.textPrimary,
+                          },
+                        ]}
+                      >
+                        Stroke Eraser
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        void hapticSelection();
+                        setActiveTool('eraser_pixel');
+                      }}
+                      style={[
+                        styles.pill,
+                        {
+                          backgroundColor:
+                            activeTool === 'eraser_pixel' ? palette.accentSoft : palette.bgCanvas,
+                          borderColor:
+                            activeTool === 'eraser_pixel' ? palette.accent : palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.pillText,
+                          {
+                            color:
+                              activeTool === 'eraser_pixel' ? palette.accent : palette.textPrimary,
+                          },
+                        ]}
+                      >
+                        Precision Eraser
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.popLabel,
+                      { color: palette.textSecondary, marginTop: spacing.md },
+                    ]}
+                  >
+                    ERASER SIZE
+                  </Text>
+                  <View style={styles.pillRow}>
+                    {ERASER_SIZE_PRESETS.map((sz) => {
+                      const selected = eraserRadius === sz.radius;
+                      return (
+                        <Pressable
+                          key={sz.label}
+                          onPress={() => {
+                            void hapticSelection();
+                            setEraserRadius(sz.radius);
+                          }}
+                          style={[
+                            styles.pill,
+                            {
+                              backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                              borderColor: selected ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.pillText,
+                              { color: selected ? palette.accent : palette.textPrimary },
+                            ]}
+                          >
+                            {sz.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.switchRow}>
+                    <Text style={[styles.switchTitle, { color: palette.textPrimary, flex: 1 }]}>
+                      Erase Highlighter Only
+                    </Text>
+                    <Switch
+                      value={eraserHighlighterOnly}
+                      onValueChange={setEraserHighlighterOnly}
+                      trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+                    />
+                  </View>
+
+                  <Pressable
+                    onPress={() => {
+                      void hapticImpact('medium');
+                      clearCurrentPage();
+                      setPopover(null);
+                    }}
+                    style={[
+                      styles.clearPageBtn,
+                      { backgroundColor: palette.dangerSoft, borderColor: palette.danger },
+                    ]}
+                  >
+                    <Trash2 size={16} color={palette.danger} />
+                    <Text style={[styles.clearPageText, { color: palette.danger }]}>Clear Page</Text>
+                  </Pressable>
+                </View>
+              )}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </>
   );
 }
 
@@ -668,74 +843,60 @@ const styles = StyleSheet.create({
     right: 0,
   },
   bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.xs,
     paddingVertical: spacing.xxs,
+    maxWidth: '96%',
   },
   barFloating: {
     borderRadius: radii.xl,
   },
   barBottom: {
     width: '96%',
-    maxWidth: 520,
+    maxWidth: 580,
     borderRadius: radii.xl,
-    justifyContent: 'space-between',
     marginTop: spacing.xs,
   },
-  toolGroup: {
+  barScroll: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
   },
   vertDivider: {
     width: StyleSheet.hairlineWidth,
-    height: 26,
-    marginHorizontal: spacing.xs,
-  },
-  swatchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    height: 24,
+    marginHorizontal: spacing.xxs,
   },
   quickSwatchHit: {
-    width: 34,
+    width: 32,
     height: touchTarget.minSize,
     alignItems: 'center',
     justifyContent: 'center',
   },
   quickSwatchDot: {
-    width: 20,
-    height: 20,
+    width: 19,
+    height: 19,
     borderRadius: radii.pill,
   },
-  optionsTrigger: {
-    minHeight: 36,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    flexDirection: 'row',
+  popoverBackdrop: {
+    flex: 1,
     alignItems: 'center',
-    gap: spacing.xxs,
-    marginLeft: spacing.xxs,
+    paddingHorizontal: spacing.md,
+    backgroundColor: 'rgba(18, 19, 24, 0.14)',
   },
-  optionsText: {
-    fontSize: typography.size.caption,
-    fontWeight: typography.weight.semibold,
-    fontVariant: ['tabular-nums'],
+  popoverAlignBottom: {
+    justifyContent: 'flex-end',
   },
-  popover: {
-    width: '92%',
-    maxWidth: 380,
+  popoverAlignTop: {
+    justifyContent: 'flex-start',
+  },
+  popoverCard: {
+    width: '100%',
+    maxWidth: 396,
+    maxHeight: '72%',
     borderRadius: radii.xl,
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.md,
-  },
-  popoverAbove: {
-    marginBottom: spacing.xs,
-  },
-  popoverBelow: {
-    marginTop: spacing.xs,
   },
   popLabel: {
     fontSize: typography.size.caption,
@@ -743,21 +904,39 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
     marginBottom: spacing.xs,
   },
-  pillRow: {
+  nibRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: spacing.xs,
   },
-  pill: {
-    minHeight: 38,
-    paddingHorizontal: spacing.sm,
+  nibCard: {
+    flex: 1,
+    minHeight: 62,
     borderRadius: radii.md,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingVertical: spacing.xs,
+    gap: 4,
   },
-  pillText: {
+  nibText: {
+    fontSize: 11,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  inlineAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+  },
+  inlineActionText: {
     fontSize: typography.size.caption,
+    fontWeight: typography.weight.semibold,
   },
   swatchGrid: {
     flexDirection: 'row',
@@ -765,16 +944,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   colorCircle: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
     borderRadius: radii.pill,
-  },
-  widthHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    marginBottom: spacing.xs,
   },
   monoVal: {
     fontSize: typography.size.caption,
@@ -794,42 +966,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  saveFavBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginTop: spacing.md,
   },
-  saveFavText: {
-    fontSize: typography.size.caption,
-    fontWeight: typography.weight.semibold,
-  },
-  favRow: {
+  pillRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.xs,
   },
-  favChip: {
-    minHeight: 36,
+  pill: {
+    minHeight: 38,
     paddingHorizontal: spacing.sm,
-    borderRadius: radii.pill,
+    borderRadius: radii.md,
     borderWidth: 1,
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    justifyContent: 'center',
   },
-  favDot: {
-    width: 12,
-    height: 12,
-    borderRadius: radii.pill,
-  },
-  favText: {
+  pillText: {
     fontSize: typography.size.caption,
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: spacing.md,
+    marginTop: spacing.sm,
   },
   switchTitle: {
     fontSize: typography.size.body,
@@ -837,6 +998,20 @@ const styles = StyleSheet.create({
   },
   switchSub: {
     fontSize: typography.size.caption,
+  },
+  saveFavWideBtn: {
+    minHeight: touchTarget.minSize,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.md,
+  },
+  saveFavWideText: {
+    fontSize: typography.size.caption,
+    fontWeight: typography.weight.semibold,
   },
   clearPageBtn: {
     minHeight: touchTarget.minSize,

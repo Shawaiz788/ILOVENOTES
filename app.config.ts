@@ -17,6 +17,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       UIApplicationSupportsMultipleScenes: true,
       UISupportsDocumentBrowser: true,
       LSSupportsOpeningDocumentsInPlace: true,
+      NSPhotoLibraryUsageDescription:
+        'I Love Notes accesses your photos so you can insert images directly onto your notebook pages.',
+      NSCameraUsageDescription:
+        'I Love Notes uses the camera so you can capture photos and notes directly onto your pages.',
     },
   },
   android: {
@@ -32,7 +36,19 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundler: 'metro',
     favicon: './assets/favicon.png',
   },
-  plugins: ['expo-router', 'expo-sqlite', 'expo-font', 'expo-sharing'],
+  plugins: [
+    'expo-router',
+    'expo-sqlite',
+    'expo-font',
+    'expo-sharing',
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'Allow I Love Notes to insert photos onto your notebook pages.',
+        cameraPermission: 'Allow I Love Notes to take photos for your notebook pages.',
+      },
+    ],
+  ],
   experiments: {
     typedRoutes: true,
   },

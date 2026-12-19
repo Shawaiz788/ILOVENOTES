@@ -11,7 +11,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-nat
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft } from 'lucide-react-native';
-import type { PaperBackgroundId } from '../../data/models/types';
+import type { PaperBackgroundId, ViewMode } from '../../data/models/types';
 import { HeartLogo } from '../../ui/components/HeartLogo';
 import { IconButton } from '../../ui/components/IconButton';
 import { useLayout } from '../../ui/responsive/useLayout';
@@ -34,6 +34,11 @@ const THEME_MODES: { id: ThemeMode; label: string }[] = [
 ];
 
 const PAPER_TONES: PaperBackgroundId[] = ['cream', 'white', 'dark'];
+const VIEW_MODES: { id: ViewMode; label: string }[] = [
+  { id: 'vertical', label: 'Vertical' },
+  { id: 'horizontal', label: 'Horizontal' },
+  { id: 'single', label: 'Single' },
+];
 
 export function SettingsScreen() {
   const router = useRouter();
@@ -46,14 +51,24 @@ export function SettingsScreen() {
     autoDetectStylus,
     leftHandedMode,
     hapticsEnabled,
+    strokeSmoothingEnabled,
+    holdToSmoothEnabled,
+    scribbleToEraseEnabled,
     highlighterStraightAssist,
     defaultPaperBackground,
+    defaultViewMode,
+    showFavoriteDock,
     setStylusOnlyMode,
     setAutoDetectStylus,
     setLeftHandedMode,
     setHapticsEnabled,
+    setStrokeSmoothingEnabled,
+    setHoldToSmoothEnabled,
+    setScribbleToEraseEnabled,
     setHighlighterStraightAssist,
     setDefaultPaperBackground,
+    setDefaultViewMode,
+    setShowFavoriteDock,
   } = useSettingsStore();
 
   return (
@@ -195,11 +210,49 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text
+              style={[
+                styles.rowTitle,
+                { color: palette.textPrimary, marginTop: spacing.lg, marginBottom: spacing.xs },
+              ]}
+            >
+              Page Scroll Direction
+            </Text>
+            <View style={styles.segmentedRow}>
+              {VIEW_MODES.map((vm) => {
+                const active = defaultViewMode === vm.id;
+                return (
+                  <Pressable
+                    key={vm.id}
+                    onPress={() => {
+                      void hapticSelection();
+                      setDefaultViewMode(vm.id);
+                    }}
+                    style={[
+                      styles.segment,
+                      {
+                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        { color: active ? palette.accent : palette.textPrimary },
+                      ]}
+                    >
+                      {vm.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
 
           {/* Writing & Stylus */}
           <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-            WRITING & PALM REJECTION
+            WRITING ENGINE & PALM REJECTION
           </Text>
           <View
             style={[
@@ -207,6 +260,34 @@ export function SettingsScreen() {
               { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
             ]}
           >
+            <ToggleRow
+              title="Stroke Smoothing"
+              subtitle="Turn off to keep 100% raw strokes; turn on for gentle anti-jitter"
+              value={strokeSmoothingEnabled}
+              onChange={setStrokeSmoothingEnabled}
+            />
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+            <ToggleRow
+              title="Hold to Smooth / Snap Shapes"
+              subtitle="Pause pen at end of stroke to smooth curves or snap lines/shapes"
+              value={holdToSmoothEnabled}
+              onChange={setHoldToSmoothEnabled}
+            />
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+            <ToggleRow
+              title="Scribble to Erase"
+              subtitle="Scratch back-and-forth over ink to erase it automatically"
+              value={scribbleToEraseEnabled}
+              onChange={setScribbleToEraseEnabled}
+            />
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+            <ToggleRow
+              title="Floating Favorite Pens Dock"
+              subtitle="Keep your saved quick-preset pens floating on every note"
+              value={showFavoriteDock}
+              onChange={setShowFavoriteDock}
+            />
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
             <ToggleRow
               title="Stylus Only Mode"
               subtitle="Ignore finger touches for drawing so fingers always pan and zoom"

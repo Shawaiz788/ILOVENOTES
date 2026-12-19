@@ -1,0 +1,363 @@
+/**
+ * CollaNote-style Floating Favorite Pens Dock for "I Love Notes".
+ *
+ * - Always visible on the notes canvas in the user's chosen corner/edge
+ *   (top-left, top-right, mid-left, mid-right, bottom-left, bottom-right).
+ * - Position AND favorite pen presets persist globally in SQLite across ALL notebooks!
+ * - Single tap selects tool + color + thickness instantly; `+` saves the current pen;
+ *   long-press removes a preset; dock-position button lets you pin to any corner/side.
+ */
+
+import React, { useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
+import { Move, Plus } from 'lucide-react-native';
+import type { FavoriteDockPosition, FavoritePenPreset } from '../../data/models/types';
+import { PenToolSymbol } from '../../ui/components/ToolIcons';
+import { useTheme } from '../../ui/theme/ThemeProvider';
+import {
+  createSoftShadow,
+  radii,
+  spacing,
+  typography,
+} from '../../ui/theme/tokens';
+import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
+
+interface FavoritePensDockProps {
+  presets: FavoritePenPreset[];
+  position: FavoriteDockPosition;
+  activeTool: string;
+  activeColor: string;
+  activeWidth: number;
+  toolbarAtBottom: boolean;
+  onSelectPreset: (preset: FavoritePenPreset) => void;
+  onAddCurrent: () => void;
+  onRemovePreset: (id: string) => void;
+  onChangePosition: (pos: FavoriteDockPosition) => void;
+}
+
+const POSITION_OPTIONS: { id: FavoriteDockPosition; label: string }[] = [
+  { id: 'top-left', label: 'Top Left' },
+  { id: 'top-right', label: 'Top Right' },
+  { id: 'mid-left', label: 'Left Side' },
+  { id: 'mid-right', label: 'Right Side' },
+  { id: 'bottom-left', label: 'Bottom Left' },
+  { id: 'bottom-right', label: 'Bottom Right' },
+];
+
+export function FavoritePensDock({
+  presets,
+  position,
+  activeTool,
+  activeColor,
+  activeWidth,
+  toolbarAtBottom,
+  onSelectPreset,
+  onAddCurrent,
+  onRemovePreset,
+  onChangePosition,
+}: FavoritePensDockProps) {
+  const { palette } = useTheme();
+  const [posMenuOpen, setPosMenuOpen] = useState(false);
+
+  const isVertical = position === 'mid-left' || position === 'mid-right';
+
+  const containerPositionStyle: ViewStyle = (() => {
+    const topOffset = toolbarAtBottom ? spacing.sm : 74;
+    const bottomOffset = toolbarAtBottom ? 60 : 68;
+    switch (position) {
+      case 'top-left':
+        return { top: topOffset, left: spacing.sm };
+      case 'top-right':
+        return { top: topOffset, right: spacing.sm };
+      case 'mid-left':
+        return { top: '30%', left: spacing.sm };
+      case 'mid-right':
+        return { top: '30%', right: spacing.sm };
+      case 'bottom-left':
+        return { bottom: bottomOffset, left: spacing.sm };
+      case 'bottom-right':
+        return { bottom: bottomOffset, right: spacing.sm };
+    }
+  })();
+
+  const handleLongPress = (preset: FavoritePenPreset) => {
+    void hapticImpact('medium');
+    Alert.alert('Remove Favorite Pen?', `Remove "${preset.label}" from your quick dock?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => onRemovePreset(preset.id),
+      },
+    ]);
+  };
+
+  return (
+    <>
+      {posMenuOpen ? (
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => setPosMenuOpen(false)}
+          accessibilityLabel="Close dock position picker"
+        />
+      ) : null}
+
+      <View
+        pointerEvents="box-none"
+        style={[styles.anchor, containerPositionStyle]}
+      >
+        <View
+          style={[
+            styles.dock,
+            isVertical ? styles.dockVertical : styles.dockHorizontal,
+            createSoftShadow(palette, 'md'),
+            {
+              backgroundColor: palette.bgSurface,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <ScrollView
+            horizontal={!isVertical}
+            showsHorizontalScrollIndicator={false}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={isVertical ? styles.listVertical : styles.listHorizontal}
+            style={isVertical ? styles.scrollVertLimit : styles.scrollHorizLimit}
+          >
+            {presets.map((preset) => {
+              const isSelected =
+                activeTool === preset.tool &&
+                activeColor.toLowerCase() === preset.color.toLowerCase() &&
+                Math.abs(activeWidth - preset.width) < 0.6;
+              return (
+                <Pressable
+                  key={preset.id}
+                  onPress={() => {
+                    void hapticSelection();
+                    onSelectPreset(preset);
+                  }}
+                  onLongPress={() => handleLongPress(preset)}
+                  accessibilityLabel={`Favorite pen ${preset.label}`}
+                  style={[
+                    styles.penBtn,
+                    {
+                      backgroundColor: isSelected ? palette.accentSoft : 'transparent',
+                      borderColor: isSelected ? palette.accent : 'transparent',
+                    },
+                  ]}
+                >
+                  <PenToolSymbol
+                    tool={preset.tool}
+                    size={19}
+                    color={palette.textPrimary}
+                    inkColor={preset.color}
+                  />
+                  <View
+                    style={[
+                      styles.sizeDot,
+                      {
+                        backgroundColor: preset.color,
+                        width: Math.min(10, Math.max(4, preset.width * 0.9)),
+                        height: Math.min(10, Math.max(4, preset.width * 0.9)),
+                      },
+                    ]}
+                  />
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <View
+            style={[
+              isVertical ? styles.horizDivider : styles.vertDivider,
+              { backgroundColor: palette.border },
+            ]}
+          />
+
+          <Pressable
+            onPress={() => {
+              void hapticImpact('light');
+              onAddCurrent();
+            }}
+            accessibilityLabel="Add current pen to favorites dock"
+            style={styles.actionBtn}
+          >
+            <Plus size={16} color={palette.accent} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              void hapticSelection();
+              setPosMenuOpen((v) => !v);
+            }}
+            accessibilityLabel="Move favorites dock corner"
+            style={[
+              styles.actionBtn,
+              posMenuOpen && { backgroundColor: palette.accentSoft },
+            ]}
+          >
+            <Move size={15} color={posMenuOpen ? palette.accent : palette.textSecondary} />
+          </Pressable>
+        </View>
+
+        {posMenuOpen ? (
+          <View
+            style={[
+              styles.posMenu,
+              createSoftShadow(palette, 'lg'),
+              {
+                backgroundColor: palette.bgSurface,
+                borderColor: palette.border,
+              },
+            ]}
+          >
+            <Text style={[styles.posTitle, { color: palette.textSecondary }]}>
+              DOCK POSITION (SAVED)
+            </Text>
+            <View style={styles.posGrid}>
+              {POSITION_OPTIONS.map((opt) => {
+                const active = opt.id === position;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => {
+                      void hapticSelection();
+                      onChangePosition(opt.id);
+                      setPosMenuOpen(false);
+                    }}
+                    style={[
+                      styles.posChip,
+                      {
+                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.posChipText,
+                        {
+                          color: active ? palette.accent : palette.textPrimary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+      </View>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  anchor: {
+    position: 'absolute',
+    zIndex: 15,
+  },
+  dock: {
+    borderRadius: radii.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 4,
+    alignItems: 'center',
+  },
+  dockVertical: {
+    flexDirection: 'column',
+  },
+  dockHorizontal: {
+    flexDirection: 'row',
+  },
+  scrollVertLimit: {
+    maxHeight: 232,
+  },
+  scrollHorizLimit: {
+    maxWidth: 232,
+  },
+  listVertical: {
+    flexDirection: 'column',
+    gap: 2,
+    alignItems: 'center',
+  },
+  listHorizontal: {
+    flexDirection: 'row',
+    gap: 2,
+    alignItems: 'center',
+  },
+  penBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.md,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  sizeDot: {
+    position: 'absolute',
+    bottom: 3,
+    right: 3,
+    borderRadius: radii.pill,
+  },
+  horizDivider: {
+    width: 24,
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 4,
+  },
+  vertDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 24,
+    marginHorizontal: 4,
+  },
+  actionBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  posMenu: {
+    marginTop: spacing.xs,
+    width: 210,
+    borderRadius: radii.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.sm,
+  },
+  posTitle: {
+    fontSize: 10,
+    fontWeight: typography.weight.semibold,
+    letterSpacing: 0.6,
+    marginBottom: spacing.xs,
+  },
+  posGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  posChip: {
+    width: '48%',
+    minHeight: 34,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  posChipText: {
+    fontSize: 11,
+  },
+});

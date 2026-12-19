@@ -1,8 +1,9 @@
 /**
- * Page & Export Options modal sheet for the Editor screen:
+ * Page, View Mode & Export Options modal sheet for the Editor screen:
+ * - Switch Vertical / Horizontal / Single-Page view modes
  * - Change current page template & paper tone
  * - Rotate page 90°, Duplicate page, Add page
- * - Toggle Stylus-Only (Palm Rejection) mode
+ * - Toggle Stylus-Only & Floating Favorite Pens Dock
  * - Export notebook to vector PDF
  */
 
@@ -28,6 +29,7 @@ import {
   type PageMetadata,
   type PaperBackgroundId,
   type PaperTemplateId,
+  type ViewMode,
 } from '../../data/models/types';
 import { AppButton } from '../../ui/components/AppButton';
 import { IconButton } from '../../ui/components/IconButton';
@@ -45,32 +47,45 @@ import { hapticSelection } from '../../ui/utils/haptics';
 interface PageOptionsSheetProps {
   visible: boolean;
   page: PageMetadata | null;
+  viewMode: ViewMode;
   stylusOnlyMode: boolean;
+  showFavoriteDock: boolean;
   isExporting: boolean;
   onClose: () => void;
+  onChangeViewMode: (mode: ViewMode) => void;
   onChangeTemplate: (templateId: PaperTemplateId) => void;
   onChangeBackground: (bg: PaperBackgroundId) => void;
   onRotatePage: () => void;
   onDuplicatePage: () => void;
   onAddPage: () => void;
   onToggleStylusOnly: (val: boolean) => void;
+  onToggleFavoriteDock: (val: boolean) => void;
   onExportPdf: () => void;
 }
 
 const PAPER_BG_KEYS: PaperBackgroundId[] = ['cream', 'white', 'dark'];
+const VIEW_MODES: { id: ViewMode; label: string }[] = [
+  { id: 'vertical', label: 'Vertical' },
+  { id: 'horizontal', label: 'Horizontal' },
+  { id: 'single', label: 'Single' },
+];
 
 export function PageOptionsSheet({
   visible,
   page,
+  viewMode,
   stylusOnlyMode,
+  showFavoriteDock,
   isExporting,
   onClose,
+  onChangeViewMode,
   onChangeTemplate,
   onChangeBackground,
   onRotatePage,
   onDuplicatePage,
   onAddPage,
   onToggleStylusOnly,
+  onToggleFavoriteDock,
   onExportPdf,
 }: PageOptionsSheetProps) {
   const { palette } = useTheme();
@@ -91,7 +106,7 @@ export function PageOptionsSheet({
           ]}
         >
           <View style={[styles.header, { borderBottomColor: palette.borderSubtle }]}>
-            <Text style={[styles.title, { color: palette.textPrimary }]}>Page & Export</Text>
+            <Text style={[styles.title, { color: palette.textPrimary }]}>Page & View Options</Text>
             <IconButton
               icon={<X size={20} color={palette.textSecondary} />}
               onPress={onClose}
@@ -100,8 +115,52 @@ export function PageOptionsSheet({
           </View>
 
           <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+            {/* Scroll Direction / Page Layout Mode */}
+            <Text style={[styles.label, { color: palette.textSecondary }]}>
+              PAGE SCROLL DIRECTION
+            </Text>
+            <View style={styles.chipRow}>
+              {VIEW_MODES.map((vm) => {
+                const active = vm.id === viewMode;
+                return (
+                  <Pressable
+                    key={vm.id}
+                    onPress={() => {
+                      void hapticSelection();
+                      onChangeViewMode(vm.id);
+                    }}
+                    style={[
+                      styles.chip,
+                      {
+                        flex: 1,
+                        justifyContent: 'center',
+                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        {
+                          color: active ? palette.accent : palette.textPrimary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {vm.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
             {/* Paper template */}
-            <Text style={[styles.label, { color: palette.textSecondary }]}>PAPER TEMPLATE</Text>
+            <Text style={[styles.label, { color: palette.textSecondary, marginTop: spacing.md }]}>
+              PAPER TEMPLATE
+            </Text>
             <View style={styles.chipRow}>
               {PAPER_TEMPLATES.map((tpl) => {
                 const active = tpl.id === page.templateId;
@@ -211,6 +270,28 @@ export function PageOptionsSheet({
               />
             </View>
 
+            {/* Floating Favorites Dock toggle */}
+            <View
+              style={[
+                styles.switchCard,
+                { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+              ]}
+            >
+              <View style={{ flex: 1, marginRight: spacing.sm }}>
+                <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                  Floating Favorite Pens Dock
+                </Text>
+                <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
+                  Quick preset pens pinned to your chosen screen corner
+                </Text>
+              </View>
+              <Switch
+                value={showFavoriteDock}
+                onValueChange={onToggleFavoriteDock}
+                trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+              />
+            </View>
+
             {/* Palm rejection toggle */}
             <View
               style={[
@@ -223,7 +304,7 @@ export function PageOptionsSheet({
                   Stylus Only (Palm Rejection)
                 </Text>
                 <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
-                  Fingers pan and zoom while Apple Pencil / S Pen draws
+                  Fingers scroll and zoom while Apple Pencil / S Pen draws
                 </Text>
               </View>
               <Switch
@@ -317,7 +398,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   switchCard: {
-    marginTop: spacing.lg,
+    marginTop: spacing.sm,
     padding: spacing.md,
     borderRadius: radii.lg,
     borderWidth: StyleSheet.hairlineWidth,

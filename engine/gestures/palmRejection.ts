@@ -11,7 +11,7 @@
 import type { PenToolType, ToolType } from '../../data/models/types';
 
 export type PointerKind = 'touch' | 'stylus' | 'mouse' | 'other';
-export type PointerAction = 'draw' | 'erase' | 'pan' | 'ignore';
+export type PointerAction = 'draw' | 'erase' | 'lasso' | 'pan' | 'ignore';
 
 export interface PalmRejectionContext {
   pointerKind: PointerKind;
@@ -57,9 +57,14 @@ export function decidePointerAction(ctx: PalmRejectionContext): PointerAction {
     return 'pan';
   }
 
-  // Stylus and mouse always perform the active ink/eraser tool
-  if (ctx.pointerKind === 'stylus' || ctx.pointerKind === 'mouse') {
+  const resolveToolAction = (): PointerAction => {
+    if (ctx.tool === 'lasso') return 'lasso';
     return isEraserTool(ctx.tool) ? 'erase' : 'draw';
+  };
+
+  // Stylus and mouse always perform the active ink/eraser/lasso tool
+  if (ctx.pointerKind === 'stylus' || ctx.pointerKind === 'mouse') {
+    return resolveToolAction();
   }
 
   // Finger touch: reject drawing when stylus-only is enabled or stylus was auto-detected
@@ -67,12 +72,12 @@ export function decidePointerAction(ctx: PalmRejectionContext): PointerAction {
     if (ctx.stylusOnlyMode || (ctx.autoDetectStylus && ctx.hasDetectedStylus)) {
       return 'pan';
     }
-    return isEraserTool(ctx.tool) ? 'erase' : 'draw';
+    return resolveToolAction();
   }
 
   // Fallback for simulators/devices that emit OTHER (4)
   if (ctx.stylusOnlyMode) {
     return 'ignore';
   }
-  return isEraserTool(ctx.tool) ? 'erase' : 'draw';
+  return resolveToolAction();
 }

@@ -229,6 +229,7 @@ export interface PaperPalette {
   id: PaperBackgroundId;
   label: string;
   fill: string;
+  borderColor: string;
   lineColor: string;
   dotColor: string;
   marginColor: string;
@@ -240,27 +241,30 @@ export const PAPER_PALETTES: Record<PaperBackgroundId, PaperPalette> = {
     id: 'white',
     label: 'Crisp White',
     fill: '#FFFFFF',
-    lineColor: '#DCE4EE',
-    dotColor: '#B8C4D4',
-    marginColor: '#F1B5BF',
+    borderColor: '#D9DDE5',
+    lineColor: '#E2E9F2',
+    dotColor: '#B5C2D4',
+    marginColor: '#F0B6C0',
     defaultInk: '#1A1B20',
   },
   cream: {
     id: 'cream',
     label: 'Warm Cream',
-    fill: '#FAF6EE',
-    lineColor: '#E5DEC9',
-    dotColor: '#C5B99E',
-    marginColor: '#E9AEB6',
+    fill: '#FCF9F2',
+    borderColor: '#E1D9C8',
+    lineColor: '#E7DFCE',
+    dotColor: '#C5B89E',
+    marginColor: '#E6B0B8',
     defaultInk: '#25211E',
   },
   dark: {
     id: 'dark',
     label: 'Dark Paper',
-    fill: '#1E2027',
-    lineColor: '#313544',
-    dotColor: '#4A5066',
-    marginColor: '#6D3E4A',
+    fill: '#1C1F26',
+    borderColor: '#303545',
+    lineColor: '#2D3241',
+    dotColor: '#484F66',
+    marginColor: '#6E3F4D',
     defaultInk: '#F4F2EC',
   },
 };

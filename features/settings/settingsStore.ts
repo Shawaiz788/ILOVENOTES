@@ -1,80 +1,206 @@
 /**
- * Global application settings and feature-flag store for "I Love Notes".
- * Keeps Free/Pro limits and future Phase 2–5 capabilities centralized behind
- * a single typed module.
+ * Global application settings, favorite pens, dock position, and feature-flag
+ * store for "I Love Notes". Persisted automatically to SQLite `app_meta` so
+ * preferences and CollaNote-style favorite pens stay consistent across every notebook!
  */
 
 import { create } from 'zustand';
-import type { PaperBackgroundId, PaperSizeId, PaperTemplateId, ViewMode } from '../../data/models/types';
+import { notesDb } from '../../data/db/database';
+import { createId } from '../../data/models/id';
+import type {
+  FavoriteDockPosition,
+  FavoritePenPreset,
+  PaperBackgroundId,
+  PaperSizeId,
+  PaperTemplateId,
+  PenToolType,
+  ViewMode,
+} from '../../data/models/types';
 import type { ThemeMode } from '../../ui/theme/tokens';
 
+const SETTINGS_KEY = 'user_settings_v2';
+
+export const DEFAULT_FAVORITE_PENS: FavoritePenPreset[] = [
+  { id: 'fav_black', label: 'Ink Black', tool: 'fountain', color: '#1A1B20', width: 2.8 },
+  { id: 'fav_rose', label: 'Heart Rose', tool: 'fountain', color: '#E2556E', width: 3.2 },
+  { id: 'fav_blue', label: 'Study Blue', tool: 'ballpoint', color: '#2D4B8E', width: 2.4 },
+  { id: 'fav_yellow', label: 'Sunny Glow', tool: 'highlighter', color: '#FFE26A', width: 22 },
+];
+
 export interface FeatureFlags {
-  /** Free tier placeholder limits — monetization hooks in cleanly here */
   isPro: boolean;
   freeMaxNotebooks: number;
-  /** Phase 3–5 staged feature flags */
   enableHandwritingOcr: boolean;
   enableMathAssist: boolean;
   enableAiAssistant: boolean;
   enableCloudSync: boolean;
 }
 
-export interface SettingsState {
+interface PersistedSettingsPayload {
   themeMode: ThemeMode;
   stylusOnlyMode: boolean;
   autoDetectStylus: boolean;
   leftHandedMode: boolean;
   hapticsEnabled: boolean;
+  strokeSmoothingEnabled: boolean;
+  holdToSmoothEnabled: boolean;
+  scribbleToEraseEnabled: boolean;
   highlighterStraightAssist: boolean;
   defaultPaperSize: PaperSizeId;
   defaultTemplateId: PaperTemplateId;
   defaultPaperBackground: PaperBackgroundId;
   defaultViewMode: ViewMode;
+  favoritePens: FavoritePenPreset[];
+  favoriteDockPosition: FavoriteDockPosition;
+  showFavoriteDock: boolean;
+}
+
+export interface SettingsState extends PersistedSettingsPayload {
+  hydrated: boolean;
   featureFlags: FeatureFlags;
 
+  hydrateSettings: () => Promise<void>;
   setThemeMode: (mode: ThemeMode) => void;
   setStylusOnlyMode: (enabled: boolean) => void;
   setAutoDetectStylus: (enabled: boolean) => void;
   setLeftHandedMode: (enabled: boolean) => void;
   setHapticsEnabled: (enabled: boolean) => void;
+  setStrokeSmoothingEnabled: (enabled: boolean) => void;
+  setHoldToSmoothEnabled: (enabled: boolean) => void;
+  setScribbleToEraseEnabled: (enabled: boolean) => void;
   setHighlighterStraightAssist: (enabled: boolean) => void;
   setDefaultPaperBackground: (bg: PaperBackgroundId) => void;
   setDefaultPaperSize: (size: PaperSizeId) => void;
   setDefaultTemplateId: (template: PaperTemplateId) => void;
   setDefaultViewMode: (mode: ViewMode) => void;
+  addFavoritePen: (tool: PenToolType, color: string, width: number, label?: string) => void;
+  removeFavoritePen: (id: string) => void;
+  setFavoriteDockPosition: (pos: FavoriteDockPosition) => void;
+  setShowFavoriteDock: (show: boolean) => void;
   updateFeatureFlags: (patch: Partial<FeatureFlags>) => void;
 }
 
-export const useSettingsStore = create<SettingsState>((set) => ({
-  themeMode: 'system',
-  stylusOnlyMode: false,
-  autoDetectStylus: true,
-  leftHandedMode: false,
-  hapticsEnabled: true,
-  highlighterStraightAssist: true,
-  defaultPaperSize: 'a4',
-  defaultTemplateId: 'lined',
-  defaultPaperBackground: 'cream',
-  defaultViewMode: 'single',
-  featureFlags: {
-    isPro: false,
-    freeMaxNotebooks: 999, // Generous during MVP; enforce paywall in Phase 5
-    enableHandwritingOcr: false,
-    enableMathAssist: false,
-    enableAiAssistant: false,
-    enableCloudSync: false,
-  },
+function extractPersisted(state: SettingsState): PersistedSettingsPayload {
+  return {
+    themeMode: state.themeMode,
+    stylusOnlyMode: state.stylusOnlyMode,
+    autoDetectStylus: state.autoDetectStylus,
+    leftHandedMode: state.leftHandedMode,
+    hapticsEnabled: state.hapticsEnabled,
+    strokeSmoothingEnabled: state.strokeSmoothingEnabled,
+    holdToSmoothEnabled: state.holdToSmoothEnabled,
+    scribbleToEraseEnabled: state.scribbleToEraseEnabled,
+    highlighterStraightAssist: state.highlighterStraightAssist,
+    defaultPaperSize: state.defaultPaperSize,
+    defaultTemplateId: state.defaultTemplateId,
+    defaultPaperBackground: state.defaultPaperBackground,
+    defaultViewMode: state.defaultViewMode,
+    favoritePens: state.favoritePens,
+    favoriteDockPosition: state.favoriteDockPosition,
+    showFavoriteDock: state.showFavoriteDock,
+  };
+}
 
-  setThemeMode: (themeMode) => set({ themeMode }),
-  setStylusOnlyMode: (stylusOnlyMode) => set({ stylusOnlyMode }),
-  setAutoDetectStylus: (autoDetectStylus) => set({ autoDetectStylus }),
-  setLeftHandedMode: (leftHandedMode) => set({ leftHandedMode }),
-  setHapticsEnabled: (hapticsEnabled) => set({ hapticsEnabled }),
-  setHighlighterStraightAssist: (highlighterStraightAssist) => set({ highlighterStraightAssist }),
-  setDefaultPaperBackground: (defaultPaperBackground) => set({ defaultPaperBackground }),
-  setDefaultPaperSize: (defaultPaperSize) => set({ defaultPaperSize }),
-  setDefaultTemplateId: (defaultTemplateId) => set({ defaultTemplateId }),
-  setDefaultViewMode: (defaultViewMode) => set({ defaultViewMode }),
-  updateFeatureFlags: (patch) =>
-    set((state) => ({ featureFlags: { ...state.featureFlags, ...patch } })),
-}));
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+function schedulePersist(state: SettingsState): void {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    void notesDb.setSetting(SETTINGS_KEY, JSON.stringify(extractPersisted(state))).catch(() => {});
+  }, 150);
+}
+
+export const useSettingsStore = create<SettingsState>((set, get) => {
+  const update = (patch: Partial<PersistedSettingsPayload>) => {
+    set(patch);
+    schedulePersist(get());
+  };
+
+  return {
+    hydrated: false,
+    themeMode: 'system',
+    stylusOnlyMode: false,
+    autoDetectStylus: true,
+    leftHandedMode: false,
+    hapticsEnabled: true,
+    strokeSmoothingEnabled: true,
+    holdToSmoothEnabled: true,
+    scribbleToEraseEnabled: true,
+    highlighterStraightAssist: true,
+    defaultPaperSize: 'a4',
+    defaultTemplateId: 'lined',
+    defaultPaperBackground: 'cream',
+    defaultViewMode: 'vertical',
+    favoritePens: DEFAULT_FAVORITE_PENS,
+    favoriteDockPosition: 'mid-left',
+    showFavoriteDock: true,
+    featureFlags: {
+      isPro: false,
+      freeMaxNotebooks: 999,
+      enableHandwritingOcr: false,
+      enableMathAssist: false,
+      enableAiAssistant: false,
+      enableCloudSync: false,
+    },
+
+    hydrateSettings: async () => {
+      if (get().hydrated) return;
+      try {
+        await notesDb.init();
+        const raw = await notesDb.getSetting(SETTINGS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<PersistedSettingsPayload>;
+          set({
+            ...parsed,
+            favoritePens:
+              Array.isArray(parsed.favoritePens) && parsed.favoritePens.length > 0
+                ? parsed.favoritePens
+                : DEFAULT_FAVORITE_PENS,
+            hydrated: true,
+          });
+          return;
+        }
+      } catch {
+        // Ignore corrupt settings payload and keep defaults
+      }
+      set({ hydrated: true });
+    },
+
+    setThemeMode: (themeMode) => update({ themeMode }),
+    setStylusOnlyMode: (stylusOnlyMode) => update({ stylusOnlyMode }),
+    setAutoDetectStylus: (autoDetectStylus) => update({ autoDetectStylus }),
+    setLeftHandedMode: (leftHandedMode) => update({ leftHandedMode }),
+    setHapticsEnabled: (hapticsEnabled) => update({ hapticsEnabled }),
+    setStrokeSmoothingEnabled: (strokeSmoothingEnabled) => update({ strokeSmoothingEnabled }),
+    setHoldToSmoothEnabled: (holdToSmoothEnabled) => update({ holdToSmoothEnabled }),
+    setScribbleToEraseEnabled: (scribbleToEraseEnabled) => update({ scribbleToEraseEnabled }),
+    setHighlighterStraightAssist: (highlighterStraightAssist) =>
+      update({ highlighterStraightAssist }),
+    setDefaultPaperBackground: (defaultPaperBackground) => update({ defaultPaperBackground }),
+    setDefaultPaperSize: (defaultPaperSize) => update({ defaultPaperSize }),
+    setDefaultTemplateId: (defaultTemplateId) => update({ defaultTemplateId }),
+    setDefaultViewMode: (defaultViewMode) => update({ defaultViewMode }),
+
+    addFavoritePen: (tool, color, width, label) => {
+      const current = get().favoritePens;
+      const preset: FavoritePenPreset = {
+        id: createId('fav'),
+        label: label ?? `${tool[0]!.toUpperCase()}${tool.slice(1)} ${width.toFixed(1)}`,
+        tool,
+        color,
+        width: Number(width.toFixed(1)),
+      };
+      update({ favoritePens: [preset, ...current].slice(0, 8) });
+    },
+
+    removeFavoritePen: (id) => {
+      const filtered = get().favoritePens.filter((p) => p.id !== id);
+      update({ favoritePens: filtered });
+    },
+
+    setFavoriteDockPosition: (favoriteDockPosition) => update({ favoriteDockPosition }),
+    setShowFavoriteDock: (showFavoriteDock) => update({ showFavoriteDock }),
+
+    updateFeatureFlags: (patch) =>
+      set((state) => ({ featureFlags: { ...state.featureFlags, ...patch } })),
+  };
+});

@@ -1,10 +1,14 @@
 /**
  * Deep command-pattern Undo/Redo history engine for "I Love Notes".
- * Operates on pure immutable stroke arrays so it is fast, deterministic,
- * and completely decoupled from React or Skia.
+ * Supports both vector strokes and canvas objects (images, tables, lasso transforms).
  */
 
-import type { Stroke } from '../../data/models/types';
+import type { CanvasObject, Stroke } from '../../data/models/types';
+
+export interface PageSnapshot {
+  strokes: Stroke[];
+  objects: CanvasObject[];
+}
 
 export type HistoryCommand =
   | {
@@ -13,7 +17,6 @@ export type HistoryCommand =
     }
   | {
       type: 'remove_strokes';
-      /** Preserves original array indices so undo restores exact z-order */
       removed: { index: number; stroke: Stroke }[];
     }
   | {
@@ -23,8 +26,17 @@ export type HistoryCommand =
       label?: string;
     }
   | {
+      type: 'replace_page_state';
+      beforeStrokes: Stroke[];
+      beforeObjects: CanvasObject[];
+      afterStrokes: Stroke[];
+      afterObjects: CanvasObject[];
+      label?: string;
+    }
+  | {
       type: 'clear_page';
       previousStrokes: Stroke[];
+      previousObjects?: CanvasObject[];
     };
 
 export class HistoryManager {
@@ -65,55 +77,71 @@ export class HistoryManager {
     this.redoStack = [];
   }
 
-  undo(currentStrokes: Stroke[]): { strokes: Stroke[]; didUndo: boolean } {
+  undo(
+    currentStrokes: Stroke[],
+    currentObjects: CanvasObject[] = [],
+  ): { strokes: Stroke[]; objects: CanvasObject[]; didUndo: boolean } {
     const command = this.undoStack.pop();
     if (!command) {
-      return { strokes: currentStrokes, didUndo: false };
+      return { strokes: currentStrokes, objects: currentObjects, didUndo: false };
     }
 
     this.redoStack.push(command);
-    return {
-      strokes: applyInverseCommand(currentStrokes, command),
-      didUndo: true,
-    };
+    const next = applyInverseCommand(currentStrokes, currentObjects, command);
+    return { ...next, didUndo: true };
   }
 
-  redo(currentStrokes: Stroke[]): { strokes: Stroke[]; didRedo: boolean } {
+  redo(
+    currentStrokes: Stroke[],
+    currentObjects: CanvasObject[] = [],
+  ): { strokes: Stroke[]; objects: CanvasObject[]; didRedo: boolean } {
     const command = this.redoStack.pop();
     if (!command) {
-      return { strokes: currentStrokes, didRedo: false };
+      return { strokes: currentStrokes, objects: currentObjects, didRedo: false };
     }
 
     this.undoStack.push(command);
-    return {
-      strokes: applyForwardCommand(currentStrokes, command),
-      didRedo: true,
-    };
+    const next = applyForwardCommand(currentStrokes, currentObjects, command);
+    return { ...next, didRedo: true };
   }
 }
 
-export function applyForwardCommand(strokes: Stroke[], command: HistoryCommand): Stroke[] {
+export function applyForwardCommand(
+  strokes: Stroke[],
+  objects: CanvasObject[],
+  command: HistoryCommand,
+): PageSnapshot {
   switch (command.type) {
     case 'add_stroke':
-      return [...strokes, command.stroke];
+      return { strokes: [...strokes, command.stroke], objects };
 
     case 'remove_strokes': {
       const ids = new Set(command.removed.map((item) => item.stroke.id));
-      return strokes.filter((s) => !ids.has(s.id));
+      return { strokes: strokes.filter((s) => !ids.has(s.id)), objects };
     }
 
     case 'replace_strokes':
-      return command.after.slice();
+      return { strokes: command.after.slice(), objects };
+
+    case 'replace_page_state':
+      return {
+        strokes: command.afterStrokes.slice(),
+        objects: command.afterObjects.slice(),
+      };
 
     case 'clear_page':
-      return [];
+      return { strokes: [], objects: [] };
   }
 }
 
-export function applyInverseCommand(strokes: Stroke[], command: HistoryCommand): Stroke[] {
+export function applyInverseCommand(
+  strokes: Stroke[],
+  objects: CanvasObject[],
+  command: HistoryCommand,
+): PageSnapshot {
   switch (command.type) {
     case 'add_stroke':
-      return strokes.filter((s) => s.id !== command.stroke.id);
+      return { strokes: strokes.filter((s) => s.id !== command.stroke.id), objects };
 
     case 'remove_strokes': {
       const next = strokes.slice();
@@ -122,13 +150,22 @@ export function applyInverseCommand(strokes: Stroke[], command: HistoryCommand):
         const insertAt = Math.min(Math.max(item.index, 0), next.length);
         next.splice(insertAt, 0, item.stroke);
       }
-      return next;
+      return { strokes: next, objects };
     }
 
     case 'replace_strokes':
-      return command.before.slice();
+      return { strokes: command.before.slice(), objects };
+
+    case 'replace_page_state':
+      return {
+        strokes: command.beforeStrokes.slice(),
+        objects: command.beforeObjects.slice(),
+      };
 
     case 'clear_page':
-      return command.previousStrokes.slice();
+      return {
+        strokes: command.previousStrokes.slice(),
+        objects: (command.previousObjects ?? objects).slice(),
+      };
   }
 }

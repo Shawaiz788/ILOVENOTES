@@ -1,10 +1,11 @@
 /**
- * Skia Picture builder for "I Love Notes".
+ * Skia Picture builders for "I Love Notes".
  *
- * Records a page's paper background, vector paper template (lined, grid, dotted,
- * Cornell, to-do), and ALL committed strokes into a single GPU-cached `SkPicture`.
- * Because committed strokes live in a cached Picture, drawing new ink on the live
- * overlay layer stays 60/120fps even with 10,000+ committed strokes on the page.
+ * Splits each page into two GPU-cached Pictures so images layer naturally
+ * UNDER ink strokes while tables & committed strokes stay crisp at 450% zoom:
+ * 1. `buildPaperPicture`: refined stationery paper background, subtle border,
+ *    header rule, and vector template rulings + Table objects.
+ * 2. `buildStrokesPicture`: all committed vector strokes on the page.
  */
 
 import {
@@ -16,7 +17,12 @@ import {
   type SkCanvas,
   type SkPicture,
 } from '@shopify/react-native-skia';
-import type { PageMetadata, Stroke } from '../../data/models/types';
+import type {
+  CanvasObject,
+  PageMetadata,
+  Stroke,
+  TableObjectPayload,
+} from '../../data/models/types';
 import { PAPER_PALETTES } from '../../ui/theme/tokens';
 import {
   buildSmoothCenterlineSvgPath,
@@ -25,7 +31,7 @@ import {
   TOOL_DEFAULTS,
 } from '../ink/smoothing';
 
-export function buildPagePicture(page: PageMetadata, strokes: Stroke[]): SkPicture {
+export function buildPaperPicture(page: PageMetadata, objects: CanvasObject[]): SkPicture {
   const recorder = Skia.PictureRecorder();
   const bounds = Skia.XYWHRect(0, 0, page.width, page.height);
   const canvas = recorder.beginRecording(bounds);
@@ -33,6 +39,45 @@ export function buildPagePicture(page: PageMetadata, strokes: Stroke[]): SkPictu
   drawPaperBackground(canvas, page);
   drawPaperTemplate(canvas, page);
 
+  // Draw vector tables cleanly onto the paper layer (underneath ink so users can write inside cells!)
+  for (const obj of objects) {
+    if (obj.type === 'table') {
+      drawTableObject(canvas, obj, page);
+    }
+  }
+
+  return recorder.finishRecordingAsPicture();
+}
+
+export function buildStrokesPicture(page: PageMetadata, strokes: Stroke[]): SkPicture {
+  const recorder = Skia.PictureRecorder();
+  const bounds = Skia.XYWHRect(0, 0, page.width, page.height);
+  const canvas = recorder.beginRecording(bounds);
+
+  for (let i = 0; i < strokes.length; i++) {
+    drawCommittedStroke(canvas, strokes[i]!);
+  }
+
+  return recorder.finishRecordingAsPicture();
+}
+
+/** Backwards-compatible single-picture helper */
+export function buildPagePicture(
+  page: PageMetadata,
+  strokes: Stroke[],
+  objects: CanvasObject[] = [],
+): SkPicture {
+  const recorder = Skia.PictureRecorder();
+  const bounds = Skia.XYWHRect(0, 0, page.width, page.height);
+  const canvas = recorder.beginRecording(bounds);
+
+  drawPaperBackground(canvas, page);
+  drawPaperTemplate(canvas, page);
+  for (const obj of objects) {
+    if (obj.type === 'table') {
+      drawTableObject(canvas, obj, page);
+    }
+  }
   for (let i = 0; i < strokes.length; i++) {
     drawCommittedStroke(canvas, strokes[i]!);
   }
@@ -46,6 +91,14 @@ function drawPaperBackground(canvas: SkCanvas, page: PageMetadata): void {
   bgPaint.setColor(Skia.Color(paper.fill));
   bgPaint.setStyle(PaintStyle.Fill);
   canvas.drawRect(Skia.XYWHRect(0, 0, page.width, page.height), bgPaint);
+
+  // Crisp subtle stationery sheet edge hairline
+  const borderPaint = Skia.Paint();
+  borderPaint.setColor(Skia.Color(paper.borderColor));
+  borderPaint.setStyle(PaintStyle.Stroke);
+  borderPaint.setStrokeWidth(0.9);
+  borderPaint.setAntiAlias(true);
+  canvas.drawRect(Skia.XYWHRect(0.45, 0.45, page.width - 0.9, page.height - 0.9), borderPaint);
 }
 
 function drawPaperTemplate(canvas: SkCanvas, page: PageMetadata): void {
@@ -58,13 +111,13 @@ function drawPaperTemplate(canvas: SkCanvas, page: PageMetadata): void {
   const linePaint = Skia.Paint();
   linePaint.setColor(Skia.Color(paper.lineColor));
   linePaint.setStyle(PaintStyle.Stroke);
-  linePaint.setStrokeWidth(0.8);
+  linePaint.setStrokeWidth(0.75);
   linePaint.setAntiAlias(true);
 
   const marginPaint = Skia.Paint();
   marginPaint.setColor(Skia.Color(paper.marginColor));
   marginPaint.setStyle(PaintStyle.Stroke);
-  marginPaint.setStrokeWidth(1.0);
+  marginPaint.setStrokeWidth(0.95);
   marginPaint.setAntiAlias(true);
 
   const dotPaint = Skia.Paint();
@@ -73,23 +126,29 @@ function drawPaperTemplate(canvas: SkCanvas, page: PageMetadata): void {
   dotPaint.setAntiAlias(true);
 
   const topHeader = 72;
-  const sideMargin = 40;
+  const sideMargin = 36;
 
   if (page.templateId === 'lined') {
-    for (let y = topHeader; y < height - 32; y += step) {
+    // Classic refined double header rule
+    canvas.drawLine(sideMargin, topHeader - 4, width - sideMargin, topHeader - 4, marginPaint);
+    canvas.drawLine(sideMargin, topHeader, width - sideMargin, topHeader, linePaint);
+
+    for (let y = topHeader + step; y < height - 32; y += step) {
       canvas.drawLine(sideMargin, y, width - sideMargin, y, linePaint);
     }
-    canvas.drawLine(sideMargin + 36, 0, sideMargin + 36, height, marginPaint);
+    canvas.drawLine(sideMargin + 38, 0, sideMargin + 38, height, marginPaint);
   } else if (page.templateId === 'grid') {
-    for (let x = step; x < width; x += step) {
-      canvas.drawLine(x, 0, x, height, linePaint);
+    const pad = step;
+    for (let x = pad; x <= width - pad; x += step) {
+      canvas.drawLine(x, pad, x, height - pad, linePaint);
     }
-    for (let y = step; y < height; y += step) {
-      canvas.drawLine(0, y, width, y, linePaint);
+    for (let y = pad; y <= height - pad; y += step) {
+      canvas.drawLine(pad, y, width - pad, y, linePaint);
     }
   } else if (page.templateId === 'dotted') {
-    for (let x = step; x < width; x += step) {
-      for (let y = step; y < height; y += step) {
+    const pad = step;
+    for (let x = pad; x <= width - pad; x += step) {
+      for (let y = pad; y <= height - pad; y += step) {
         canvas.drawCircle(x, y, 1.15, dotPaint);
       }
     }
@@ -97,19 +156,68 @@ function drawPaperTemplate(canvas: SkCanvas, page: PageMetadata): void {
     const cueX = width * 0.28;
     const summaryTop = height - 120;
 
-    for (let y = topHeader; y < summaryTop; y += step) {
-      canvas.drawLine(cueX, y, width - 24, y, linePaint);
+    for (let y = topHeader + step; y < summaryTop; y += step) {
+      canvas.drawLine(cueX + 8, y, width - 28, y, linePaint);
     }
-    canvas.drawLine(24, topHeader, width - 24, topHeader, marginPaint);
+    canvas.drawLine(28, topHeader, width - 28, topHeader, marginPaint);
     canvas.drawLine(cueX, topHeader, cueX, summaryTop, marginPaint);
-    canvas.drawLine(24, summaryTop, width - 24, summaryTop, marginPaint);
+    canvas.drawLine(28, summaryTop, width - 28, summaryTop, marginPaint);
   } else if (page.templateId === 'todo') {
     const checkX = sideMargin + 8;
-    const boxSize = 12;
+    const boxSize = 13;
     for (let y = topHeader; y < height - 36; y += step * 1.25) {
-      canvas.drawRect(Skia.XYWHRect(checkX, y - boxSize - 1, boxSize, boxSize), marginPaint);
+      canvas.drawRRect(
+        Skia.RRectXY(Skia.XYWHRect(checkX, y - boxSize - 1, boxSize, boxSize), 3, 3),
+        marginPaint,
+      );
       canvas.drawLine(checkX + boxSize + 12, y, width - sideMargin, y, linePaint);
     }
+  }
+}
+
+function drawTableObject(canvas: SkCanvas, obj: CanvasObject, page: PageMetadata): void {
+  const payload = obj.payload as unknown as TableObjectPayload;
+  if (!payload || !payload.rows || !payload.cols) return;
+
+  const { x, y, width, height } = obj.transform;
+  const rows = Math.max(1, payload.rows);
+  const cols = Math.max(1, payload.cols);
+  const cellW = width / cols;
+  const cellH = height / rows;
+  const paper = PAPER_PALETTES[page.background] ?? PAPER_PALETTES.white;
+
+  // Soft base fill so table stands out cleanly over lined/grid paper
+  const fillPaint = Skia.Paint();
+  fillPaint.setStyle(PaintStyle.Fill);
+  fillPaint.setColor(Skia.Color(paper.fill));
+  fillPaint.setAlphaf(0.92);
+  canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x, y, width, height), 6, 6), fillPaint);
+
+  // Header row tint
+  if (payload.headerRow) {
+    const headerPaint = Skia.Paint();
+    headerPaint.setStyle(PaintStyle.Fill);
+    headerPaint.setColor(Skia.Color(payload.headerFill || '#FCE8EC'));
+    headerPaint.setAlphaf(page.background === 'dark' ? 0.25 : 0.72);
+    canvas.drawRect(Skia.XYWHRect(x, y, width, cellH), headerPaint);
+  }
+
+  // Outer border + inner grid lines
+  const gridPaint = Skia.Paint();
+  gridPaint.setStyle(PaintStyle.Stroke);
+  gridPaint.setColor(Skia.Color(payload.borderColor || '#8A94A6'));
+  gridPaint.setStrokeWidth(1.1);
+  gridPaint.setAntiAlias(true);
+
+  canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x, y, width, height), 6, 6), gridPaint);
+
+  for (let r = 1; r < rows; r++) {
+    const ly = y + r * cellH;
+    canvas.drawLine(x, ly, x + width, ly, gridPaint);
+  }
+  for (let c = 1; c < cols; c++) {
+    const lx = x + c * cellW;
+    canvas.drawLine(lx, y, lx, y + height, gridPaint);
   }
 }
 
