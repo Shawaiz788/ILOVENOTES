@@ -9,12 +9,22 @@ on:
 jobs:
   build-unsigned-ipa:
     name: Build Unsigned IPA (macOS)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Select Latest Xcode (Swift 6.2+ required by Expo SDK 58)
+        run: |
+          echo "Installed Xcode versions:"
+          ls -d /Applications/Xcode*.app || true
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Selecting $LATEST_XCODE"
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          swift --version
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -91,7 +101,7 @@ jobs:
         run: |
           if [ -f xcodebuild.log ]; then
             echo "=== XCODEBUILD ERRORS ==="
-            grep -n -E "(error:|fatal error:|BUILD FAILED)" xcodebuild.log | tail -n 80 || true
+            grep -n -C 3 -E "(error:|fatal error:|BUILD FAILED)" xcodebuild.log | tail -n 120 || true
           fi
 
       - name: Package Unsigned .ipa
