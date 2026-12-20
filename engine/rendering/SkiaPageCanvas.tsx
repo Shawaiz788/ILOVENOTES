@@ -15,6 +15,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -66,7 +67,7 @@ import type {
   ViewMode,
 } from '../../data/models/types';
 import type { ActiveLassoState, ActiveObjectSelection } from '../../features/editor/editorStore';
-import { PAPER_PALETTES, radii, spacing, typography } from '../../ui/theme/tokens';
+import { radii, spacing, typography } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 import {
   computeCameraBounds,
@@ -103,6 +104,10 @@ import {
   type Point2D,
 } from '../ink/smoothing';
 import { buildPaperPicture, buildStrokesPicture } from './skiaDrawing';
+import {
+  adaptStrokeColorForSmartDark,
+  getEffectivePaperPalette,
+} from './smartDarkMode';
 
 export interface SkiaCameraState {
   zoom: number;
@@ -165,6 +170,7 @@ export interface SkiaPageCanvasProps {
     viewport: { width: number; height: number },
   ) => void;
   canvasBgColor: string;
+  smartDarkMode?: boolean;
 }
 
 const MIN_ZOOM = 0.5;
@@ -210,6 +216,7 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
   selectedStrokeIds,
   selectedObjectIds,
   lassoPreviewTransform,
+  smartDarkMode,
 }: {
   page: PageMetadata;
   rect: PageWorldRect;
@@ -218,6 +225,7 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
   selectedStrokeIds: Set<string> | null;
   selectedObjectIds: Set<string> | null;
   lassoPreviewTransform: DerivedValue<Transforms3d>;
+  smartDarkMode: boolean;
 }) {
   const unselectedStrokes = useMemo(() => {
     if (!selectedStrokeIds || selectedStrokeIds.size === 0) return strokes;
@@ -240,16 +248,19 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
   }, [objects, selectedObjectIds]);
 
   const paperPicture = useMemo(
-    () => buildPaperPicture(page, unselectedObjects),
-    [page, unselectedObjects],
+    () => buildPaperPicture(page, unselectedObjects, smartDarkMode),
+    [page, unselectedObjects, smartDarkMode],
   );
   const unselectedStrokesPicture = useMemo(
-    () => buildStrokesPicture(page, unselectedStrokes),
-    [page, unselectedStrokes],
+    () => buildStrokesPicture(page, unselectedStrokes, smartDarkMode),
+    [page, unselectedStrokes, smartDarkMode],
   );
   const selectedStrokesPicture = useMemo(
-    () => (selectedStrokes.length > 0 ? buildStrokesPicture(page, selectedStrokes) : null),
-    [page, selectedStrokes],
+    () =>
+      selectedStrokes.length > 0
+        ? buildStrokesPicture(page, selectedStrokes, smartDarkMode)
+        : null,
+    [page, selectedStrokes, smartDarkMode],
   );
 
   const unselectedImages = useMemo(
@@ -344,6 +355,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onZoomChange,
       onCameraChange,
       canvasBgColor,
+      smartDarkMode = false,
     } = props;
 
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -363,7 +375,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         return { scale: 1 };
       }
       const padX = viewport.width < 600 ? 14 : 32;
-      const padY = viewport.width < 600 ? 24 : 76;
+      const padY = viewport.width < 600 ? 16 : 20;
       const availW = Math.max(viewport.width - padX * 2, 120);
       const availH = Math.max(viewport.height - padY * 2, 120);
       const scale = Math.min(availW / activePage.width, availH / activePage.height);
@@ -399,6 +411,18 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const lassoScale = useSharedValue(1);
     const lassoOriginX = useSharedValue(0);
     const lassoOriginY = useSharedValue(0);
+    // Defer resetting lasso preview offset until React commits updated strokes/objects
+    // so there is ZERO split-second flash back to the old position on drop.
+    const pendingLassoResetRef = useRef(false);
+
+    useLayoutEffect(() => {
+      if (pendingLassoResetRef.current) {
+        pendingLassoResetRef.current = false;
+        lassoDx.value = 0;
+        lassoDy.value = 0;
+        lassoScale.value = 1;
+      }
+    }, [strokesByPageId, objectsByPageId, lassoDx, lassoDy, lassoScale]);
 
     // Mirror layout dimensions to SharedValues for UI-thread worklet bounds
     useEffect(() => {
@@ -1290,8 +1314,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           lassoDragRef.current = null;
           const dx = drag.lastDx;
           const dy = drag.lastDy;
-          lassoDx.value = 0;
-          lassoDy.value = 0;
           if (Math.hypot(dx, dy) > 0.5) {
             const { strokes: movedS, objects: movedO } = translateSelection(
               drag.beforeStrokes,
@@ -1301,6 +1323,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
               dx,
               dy,
             );
+            // Hold live UI-thread offset until useLayoutEffect observes committed state!
+            pendingLassoResetRef.current = true;
             onCommitPageState(
               rect.pageId,
               drag.beforeStrokes,
@@ -1309,6 +1333,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
               movedO,
               'Move Selection',
             );
+          } else {
+            lassoDx.value = 0;
+            lassoDy.value = 0;
           }
           return;
         }
@@ -1317,7 +1344,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const drag = lassoDragRef.current;
           lassoDragRef.current = null;
           const sc = drag.lastScale;
-          lassoScale.value = 1;
           if (Math.abs(sc - 1) > 0.01) {
             const { strokes: scaledS, objects: scaledO } = scaleSelection(
               drag.beforeStrokes,
@@ -1328,6 +1354,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
               drag.originY,
               sc,
             );
+            pendingLassoResetRef.current = true;
             onCommitPageState(
               rect.pageId,
               drag.beforeStrokes,
@@ -1336,6 +1363,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
               scaledO,
               'Resize Selection',
             );
+          } else {
+            lassoScale.value = 1;
           }
           return;
         }
@@ -1665,7 +1694,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       for (const rect of visibleRects) {
         const pageMeta = pages[rect.pageIndex];
         if (!pageMeta) continue;
-        const paper = PAPER_PALETTES[pageMeta.background] ?? PAPER_PALETTES.white;
+        const paper = getEffectivePaperPalette(pageMeta.background, smartDarkMode);
         const objs = objectsByPageId[rect.pageId] ?? [];
         for (const obj of objs) {
           if (obj.type !== 'table') continue;
@@ -1684,7 +1713,15 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
       }
       return items;
-    }, [viewport.width, baseFit.scale, cameraSnapshot, visibleRects, pages, objectsByPageId]);
+    }, [
+      viewport.width,
+      baseFit.scale,
+      cameraSnapshot,
+      visibleRects,
+      pages,
+      objectsByPageId,
+      smartDarkMode,
+    ]);
 
     // Subtle page margin labels & tappable "+ Add Page" ghost card at the end of scroll
     const totalScaleScreen = baseFit.scale * cameraSnapshot.zoom;
@@ -1713,6 +1750,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                     selectedStrokeIds={isLassoPage ? selectedStrokeSet : null}
                     selectedObjectIds={isLassoPage ? selectedObjectSet : null}
                     lassoPreviewTransform={lassoPreviewTransform}
+                    smartDarkMode={smartDarkMode}
                   />
                 );
               })}
@@ -1722,12 +1760,26 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 <Path
                   path={activeSkPath}
                   style="stroke"
-                  color={color}
-                  opacity={activeProfile.opacity}
+                  color={adaptStrokeColorForSmartDark(
+                    color,
+                    activePage?.background ?? 'white',
+                    smartDarkMode,
+                  )}
+                  opacity={
+                    tool === 'highlighter' && smartDarkMode && activePage?.background !== 'dark'
+                      ? 0.36
+                      : activeProfile.opacity
+                  }
                   strokeWidth={strokeWidth}
                   strokeCap={tool === 'highlighter' ? 'square' : 'round'}
                   strokeJoin="round"
-                  blendMode={activeProfile.blendMode === 'multiply' ? 'multiply' : 'srcOver'}
+                  blendMode={
+                    tool === 'highlighter' && smartDarkMode && activePage?.background !== 'dark'
+                      ? 'srcOver'
+                      : activeProfile.blendMode === 'multiply'
+                        ? 'multiply'
+                        : 'srcOver'
+                  }
                 />
               ) : null}
 

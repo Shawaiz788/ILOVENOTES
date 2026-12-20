@@ -18,7 +18,13 @@ import {
   computeStrokeBBox,
   smoothOrSnapHeldStroke,
 } from '../engine/ink/smoothing';
+import {
+  adaptStrokeColorForSmartDark,
+  getEffectivePaperPalette,
+} from '../engine/rendering/smartDarkMode';
+import { formatPageIndices, parsePageRange } from '../features/pdf/pageRange';
 import { hexToHsv, hsvToHex } from '../ui/theme/colorMath';
+import { ACCENT_PRESETS, buildThemePalette, PAPER_PALETTES } from '../ui/theme/tokens';
 import type { CanvasObject, PageMetadata, Stroke, StrokePoint } from '../data/models/types';
 
 function makePage(id: string, index: number): PageMetadata {
@@ -356,5 +362,76 @@ describe('HSV <-> Hex Color Picker Conversion', () => {
     expect(back).toBe('#E2556E');
     expect(hsvToHex(0, 1, 1)).toBe('#FF0000');
     expect(hsvToHex(120, 1, 1)).toBe('#00FF00');
+  });
+});
+
+describe('PDF Custom Page Range Parser & Formatter', () => {
+  test('parses single pages, ranges, descending ranges, and deduplicates cleanly', () => {
+    expect(parsePageRange('1-3, 5, 2, 7-6', 8)).toEqual({
+      indices: [0, 1, 2, 4, 5, 6],
+      error: null,
+    });
+    expect(formatPageIndices([0, 1, 2, 4, 5, 6])).toBe('1-3, 5-7');
+  });
+
+  test('reports clear validation errors for out-of-bounds or malformed input', () => {
+    expect(parsePageRange('', 5).error).not.toBeNull();
+    expect(parsePageRange('0-2', 5).error).not.toBeNull();
+    expect(parsePageRange('1-9', 5).error).not.toBeNull();
+    expect(parsePageRange('1-2-3', 5).error).not.toBeNull();
+  });
+});
+
+describe('Smart Dark Mode Color & Paper Adaptation', () => {
+  test('maps light paper to dark paper and lifts dark ink while preserving bright colors', () => {
+    expect(getEffectivePaperPalette('cream', true).fill).toBe(PAPER_PALETTES.dark.fill);
+    expect(getEffectivePaperPalette('white', false).fill).toBe(PAPER_PALETTES.white.fill);
+
+    // Black ink lifts to crisp warm chalk on light paper under Smart Dark Mode
+    expect(adaptStrokeColorForSmartDark('#1A1B20', 'white', true)).toBe('#F3F1EC');
+    // Bright rose stays unchanged
+    expect(adaptStrokeColorForSmartDark('#E2556E', 'white', true)).toBe('#E2556E');
+    // Already-dark paper leaves ink untouched
+    expect(adaptStrokeColorForSmartDark('#1A1B20', 'dark', true)).toBe('#1A1B20');
+  });
+});
+
+describe('Zoomed-In Corner Centering Bounds & Theme Accent Builder', () => {
+  test('allows centering top-left and bottom-right page corners when zoomed in to 3x', () => {
+    const viewportW = 390;
+    const viewportH = 844;
+    const fitScale = 0.6;
+    const zoom = 3.0;
+    const totalW = 595;
+    const totalH = 842;
+
+    const bounds = computeCameraBounds({
+      totalWidth: totalW,
+      totalHeight: totalH,
+      viewportWidth: viewportW,
+      viewportHeight: viewportH,
+      fitScale,
+      zoom,
+      viewMode: 'single',
+    });
+
+    // Top-left corner (0,0) centered on screen requires panX = viewportW/2, panY = viewportH/2
+    expect(bounds.maxPanX).toBeGreaterThanOrEqual(viewportW * 0.5);
+    expect(bounds.maxPanY).toBeGreaterThanOrEqual(viewportH * 0.45);
+
+    // Bottom-right corner centered on screen requires panX = viewportW/2 - contentW
+    const contentW = totalW * fitScale * zoom;
+    const contentH = totalH * fitScale * zoom;
+    expect(bounds.minPanX).toBeLessThanOrEqual(viewportW * 0.5 - contentW);
+    expect(bounds.minPanY).toBeLessThanOrEqual(viewportH * 0.52 - contentH);
+  });
+
+  test('buildThemePalette applies curated accent presets safely in light and dark modes', () => {
+    const lightSage = buildThemePalette('light', 'sage');
+    const darkCobalt = buildThemePalette('dark', 'cobalt');
+    expect(lightSage.accent).toBe(ACCENT_PRESETS.sage.light.accent);
+    expect(darkCobalt.accent).toBe(ACCENT_PRESETS.cobalt.dark.accent);
+    expect(lightSage.mode).toBe('light');
+    expect(darkCobalt.mode).toBe('dark');
   });
 });

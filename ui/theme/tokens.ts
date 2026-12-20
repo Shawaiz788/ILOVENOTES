@@ -9,6 +9,153 @@ import type { CoverStyleId, PaperBackgroundId } from '../../data/models/types';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
+export type AccentColorId = 'rose' | 'sage' | 'cobalt' | 'plum' | 'amber' | 'graphite';
+export type DeskToneId = 'linen' | 'slate' | 'sand';
+export type ToolbarPlacement = 'top' | 'bottom';
+
+export interface AccentPreset {
+  id: AccentColorId;
+  label: string;
+  light: {
+    accent: string;
+    accentPressed: string;
+    accentSoft: string;
+    accentBorder: string;
+  };
+  dark: {
+    accent: string;
+    accentPressed: string;
+    accentSoft: string;
+    accentBorder: string;
+  };
+}
+
+export const ACCENT_PRESETS: Record<AccentColorId, AccentPreset> = {
+  rose: {
+    id: 'rose',
+    label: 'Heart Rose',
+    light: {
+      accent: '#E2556E',
+      accentPressed: '#C9415A',
+      accentSoft: 'rgba(226, 85, 110, 0.08)',
+      accentBorder: 'rgba(226, 85, 110, 0.22)',
+    },
+    dark: {
+      accent: '#F06E85',
+      accentPressed: '#DC576F',
+      accentSoft: 'rgba(240, 110, 133, 0.14)',
+      accentBorder: 'rgba(240, 110, 133, 0.30)',
+    },
+  },
+  sage: {
+    id: 'sage',
+    label: 'Botanical Sage',
+    light: {
+      accent: '#3E7D63',
+      accentPressed: '#31654F',
+      accentSoft: 'rgba(62, 125, 99, 0.09)',
+      accentBorder: 'rgba(62, 125, 99, 0.24)',
+    },
+    dark: {
+      accent: '#59A686',
+      accentPressed: '#488F71',
+      accentSoft: 'rgba(89, 166, 134, 0.15)',
+      accentBorder: 'rgba(89, 166, 134, 0.32)',
+    },
+  },
+  cobalt: {
+    id: 'cobalt',
+    label: 'Fountain Cobalt',
+    light: {
+      accent: '#3B6CC9',
+      accentPressed: '#2F59AA',
+      accentSoft: 'rgba(59, 108, 201, 0.09)',
+      accentBorder: 'rgba(59, 108, 201, 0.24)',
+    },
+    dark: {
+      accent: '#6393EB',
+      accentPressed: '#4E7ED8',
+      accentSoft: 'rgba(99, 147, 235, 0.15)',
+      accentBorder: 'rgba(99, 147, 235, 0.32)',
+    },
+  },
+  plum: {
+    id: 'plum',
+    label: 'Studio Plum',
+    light: {
+      accent: '#7D5BA6',
+      accentPressed: '#66488A',
+      accentSoft: 'rgba(125, 91, 166, 0.09)',
+      accentBorder: 'rgba(125, 91, 166, 0.24)',
+    },
+    dark: {
+      accent: '#A381CE',
+      accentPressed: '#8F6DBA',
+      accentSoft: 'rgba(163, 129, 206, 0.15)',
+      accentBorder: 'rgba(163, 129, 206, 0.32)',
+    },
+  },
+  amber: {
+    id: 'amber',
+    label: 'Warm Amber',
+    light: {
+      accent: '#C67B22',
+      accentPressed: '#A86518',
+      accentSoft: 'rgba(198, 123, 34, 0.10)',
+      accentBorder: 'rgba(198, 123, 34, 0.25)',
+    },
+    dark: {
+      accent: '#E39B45',
+      accentPressed: '#CD8631',
+      accentSoft: 'rgba(227, 155, 69, 0.15)',
+      accentBorder: 'rgba(227, 155, 69, 0.32)',
+    },
+  },
+  graphite: {
+    id: 'graphite',
+    label: 'Ink Graphite',
+    light: {
+      accent: '#3C4252',
+      accentPressed: '#2B303C',
+      accentSoft: 'rgba(60, 66, 82, 0.09)',
+      accentBorder: 'rgba(60, 66, 82, 0.22)',
+    },
+    dark: {
+      accent: '#98A2B8',
+      accentPressed: '#818CA3',
+      accentSoft: 'rgba(152, 162, 184, 0.16)',
+      accentBorder: 'rgba(152, 162, 184, 0.32)',
+    },
+  },
+};
+
+export interface DeskTonePreset {
+  id: DeskToneId;
+  label: string;
+  lightBg: string;
+  darkBg: string;
+}
+
+export const DESK_TONES: Record<DeskToneId, DeskTonePreset> = {
+  linen: {
+    id: 'linen',
+    label: 'Warm Linen',
+    lightBg: '#ECE8DF',
+    darkBg: '#111318',
+  },
+  slate: {
+    id: 'slate',
+    label: 'Cool Slate',
+    lightBg: '#E4E8EE',
+    darkBg: '#0F131A',
+  },
+  sand: {
+    id: 'sand',
+    label: 'Soft Sand',
+    lightBg: '#F0E6D8',
+    darkBg: '#171411',
+  },
+};
 
 /** 8-point grid spacing scale (strictly multiples of 4 / 8) */
 export const spacing = {
@@ -176,6 +323,27 @@ export const darkPalette: ThemePalette = {
   shadowColor: '#000000',
   accentShadowColor: '#F06E85',
 };
+
+/**
+ * Builds a complete, accessible ThemePalette combining the resolved light/dark
+ * mode with one of the curated accent color presets.
+ */
+export function buildThemePalette(
+  resolvedTheme: ResolvedTheme,
+  accentId: AccentColorId = 'rose',
+): ThemePalette {
+  const base = resolvedTheme === 'dark' ? darkPalette : lightPalette;
+  const preset = ACCENT_PRESETS[accentId] ?? ACCENT_PRESETS.rose;
+  const colors = resolvedTheme === 'dark' ? preset.dark : preset.light;
+  return {
+    ...base,
+    accent: colors.accent,
+    accentPressed: colors.accentPressed,
+    accentSoft: colors.accentSoft,
+    accentBorder: colors.accentBorder,
+    accentShadowColor: colors.accent,
+  };
+}
 
 /** Soft tinted elevation styles (never harsh pure-black drops on light surfaces) */
 export function createSoftShadow(

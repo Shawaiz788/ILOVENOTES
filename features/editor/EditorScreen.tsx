@@ -36,10 +36,12 @@ import {
   Edit3,
   FileDown,
   Grid2x2,
+  Minimize2,
   MoreHorizontal,
   Palette,
   Plus,
   Redo2,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -61,6 +63,7 @@ import { useLayout } from '../../ui/responsive/useLayout';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
+  DESK_TONES,
   PEN_COLOR_SWATCHES,
   radii,
   spacing,
@@ -69,6 +72,7 @@ import {
 } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection, hapticSuccess } from '../../ui/utils/haptics';
 import { useLibraryStore } from '../library/libraryStore';
+import { ExportPdfModal } from '../pdf/ExportPdfModal';
 import { exportNotebookToPdf } from '../pdf/pdfExporter';
 import { useSettingsStore } from '../settings/settingsStore';
 import { CanvasObjectOverlay } from './CanvasObjectOverlay';
@@ -78,6 +82,7 @@ import { FavoritePensDock } from './FavoritePensDock';
 import { ImageCropModal } from './ImageCropModal';
 import { PageOptionsSheet } from './PageOptionsSheet';
 import { PageThumbnailsPanel } from './PageThumbnailsPanel';
+import { QuickOptionsMenu } from './QuickOptionsMenu';
 import { EditTableModal, InsertTableModal } from './TableModals';
 
 interface EditorScreenProps {
@@ -152,6 +157,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   } = useEditorStore();
 
   const {
+    deskToneId,
+    toolbarPlacement,
+    smartDarkMode,
     stylusOnlyMode,
     autoDetectStylus,
     strokeSmoothingEnabled,
@@ -162,7 +170,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     favoritePens,
     favoriteDockPosition,
     showFavoriteDock,
+    setSmartDarkMode,
     setStylusOnlyMode,
+    setStrokeSmoothingEnabled,
+    setHoldToSmoothEnabled,
+    setScribbleToEraseEnabled,
     setDefaultViewMode,
     addFavoritePen,
     removeFavoritePen,
@@ -174,6 +186,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [insertTableOpen, setInsertTableOpen] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
   const [croppingImageOpen, setCroppingImageOpen] = useState(false);
@@ -220,24 +235,34 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     return () => sub.remove();
   }, [flushSaveNow]);
 
-  const handleExportPdf = useCallback(async () => {
-    if (!notebook || isExporting) return;
-    setIsExporting(true);
-    try {
-      const contents = await loadAllPagesForExport();
-      const result = await exportNotebookToPdf(notebook, pages, contents);
-      void hapticSuccess();
-      setOptionsOpen(false);
-      showToast(`Exported ${result.fileName} (${result.pageCount}p)`);
-    } catch (err) {
-      Alert.alert(
-        'Export Failed',
-        err instanceof Error ? err.message : 'Unable to export PDF right now.',
-      );
-    } finally {
-      setIsExporting(false);
-    }
-  }, [notebook, isExporting, loadAllPagesForExport, pages, showToast]);
+  const handleExportPdf = useCallback(
+    async (pageIndices?: number[]) => {
+      if (!notebook || isExporting) return;
+      setIsExporting(true);
+      try {
+        const contents = await loadAllPagesForExport();
+        const pagesToExport =
+          pageIndices && pageIndices.length > 0
+            ? pageIndices
+                .map((idx) => pages[idx])
+                .filter((p): p is NonNullable<typeof p> => Boolean(p))
+            : pages;
+        const result = await exportNotebookToPdf(notebook, pagesToExport, contents);
+        void hapticSuccess();
+        setExportModalOpen(false);
+        setOptionsOpen(false);
+        showToast(`Exported ${result.fileName} (${result.pageCount}p)`);
+      } catch (err) {
+        Alert.alert(
+          'Export Failed',
+          err instanceof Error ? err.message : 'Unable to export PDF right now.',
+        );
+      } finally {
+        setIsExporting(false);
+      }
+    },
+    [notebook, isExporting, loadAllPagesForExport, pages, showToast],
+  );
 
   const handlePickImageFromSource = useCallback(
     async (source: 'library' | 'camera') => {
@@ -342,7 +367,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       void addPageAfterCurrent();
     },
     onExport: () => {
-      void handleExportPdf();
+      setExportModalOpen(true);
     },
   });
 
@@ -394,8 +419,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     return { obj, pageRect, pageId: selectedObject.pageId };
   }, [selectedObject, canvasMeta, objectsByPageId]);
 
-  // Refined studio desk backdrop so both White & Cream papers pop cleanly
-  const canvasBackdrop = palette.mode === 'dark' ? '#0F1116' : '#E2DDD4';
+  // Studio desk backdrop customized via DeskToneId (and darkened cleanly if Smart Dark Mode is active)
+  const deskPreset = DESK_TONES[deskToneId] ?? DESK_TONES.linen;
+  const canvasBackdrop =
+    palette.mode === 'dark' || smartDarkMode ? deskPreset.darkBg : deskPreset.lightBg;
+  const isToolbarTop = toolbarPlacement === 'top';
 
   const ViewModeIcon =
     defaultViewMode === 'vertical'
@@ -427,6 +455,31 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
               void handleBack();
             }}
             accessibilityLabel="Back to Library"
+          />
+          <IconButton
+            testID="editor-quick-options-btn"
+            active={quickMenuOpen || smartDarkMode}
+            icon={
+              <View style={styles.quickBtnWrap}>
+                <SlidersHorizontal
+                  size={19}
+                  color={quickMenuOpen || smartDarkMode ? palette.accent : palette.textSecondary}
+                />
+                {smartDarkMode ? (
+                  <View
+                    style={[
+                      styles.smartDarkBadgeDot,
+                      { backgroundColor: palette.accent, borderColor: palette.bgSurface },
+                    ]}
+                  />
+                ) : null}
+              </View>
+            }
+            onPress={() => {
+              void hapticSelection();
+              setQuickMenuOpen((v) => !v);
+            }}
+            accessibilityLabel="Quick options and Smart Dark Mode"
           />
           <IconButton
             testID="editor-thumbnails-btn"
@@ -515,9 +568,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
               testID="editor-export-btn"
               disabled={isExporting}
               icon={<FileDown size={20} color={palette.textPrimary} />}
-              onPress={() => {
-                void handleExportPdf();
-              }}
+              onPress={() => setExportModalOpen(true)}
               accessibilityLabel="Export PDF"
             />
           ) : null}
@@ -529,6 +580,15 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           />
         </View>
       </View>
+
+      {/* Docked Top Toolbar (default) — sits cleanly below header, never covering the page! */}
+      {isToolbarTop ? (
+        <EditorToolbar
+          mode="docked-top"
+          onInsertImage={handleInsertImagePrompt}
+          onInsertTable={() => setInsertTableOpen(true)}
+        />
+      ) : null}
 
       {/* Main Workspace */}
       <View style={styles.workspace}>
@@ -631,6 +691,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 onZoomChange={setZoomPercent}
                 onCameraChange={handleCameraChange}
                 canvasBgColor={canvasBackdrop}
+                smartDarkMode={smartDarkMode}
               />
 
               {/* Direct Tap-to-Edit Interactive Overlay for Images & Tables */}
@@ -675,24 +736,15 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 />
               ) : null}
 
-              {/* Floating Top Toolbar on Tablets (>=600dp) */}
-              {layout.editorToolbarMode === 'floating-top' ? (
-                <EditorToolbar
-                  mode="floating-top"
-                  onInsertImage={handleInsertImagePrompt}
-                  onInsertTable={() => setInsertTableOpen(true)}
-                />
-              ) : null}
-
               {/* CollaNote-style Global Draggable Favorite Pens Dock */}
-              {showFavoriteDock ? (
+              {showFavoriteDock && !focusMode ? (
                 <FavoritePensDock
                   presets={favoritePens}
                   position={favoriteDockPosition}
                   activeTool={activeTool}
                   activeColor={activeColor}
                   activeWidth={activeWidth}
-                  toolbarAtBottom={layout.editorToolbarMode === 'bottom'}
+                  toolbarAtBottom={!isToolbarTop}
                   onSelectPreset={applyFavoritePen}
                   onAddCurrent={() => {
                     addFavoritePen(activePenKey, activeColor, activeWidth);
@@ -708,12 +760,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
               {/* Floating Lasso Selection Action Bar */}
               {lassoSelection ? (
-                <View
-                  style={[
-                    styles.lassoBarWrap,
-                    { top: layout.editorToolbarMode === 'floating-top' ? 74 : spacing.sm },
-                  ]}
-                >
+                <View style={[styles.lassoBarWrap, { top: spacing.sm }]}>
                   <View
                     style={[
                       styles.lassoBar,
@@ -826,12 +873,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   ) : null}
                 </View>
               ) : activeTool === 'lasso' && clipboard ? (
-                <View
-                  style={[
-                    styles.lassoBarWrap,
-                    { top: layout.editorToolbarMode === 'floating-top' ? 74 : spacing.sm },
-                  ]}
-                >
+                <View style={[styles.lassoBarWrap, { top: spacing.sm }]}>
                   <Pressable
                     onPress={() => {
                       void hapticImpact('light');
@@ -851,19 +893,39 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 </View>
               ) : null}
 
-              {/* Bottom Page Stepper & Zoom Pill */}
-              <View
-                pointerEvents="box-none"
-                style={[
-                  styles.hudRow,
-                  {
-                    bottom:
-                      layout.editorToolbarMode === 'bottom'
+              {/* Bottom Page Stepper & Zoom Pill (or subtle Exit Focus pill) */}
+              {focusMode ? (
+                <Pressable
+                  onPress={() => {
+                    void hapticSelection();
+                    setFocusMode(false);
+                  }}
+                  accessibilityLabel="Exit Focus Mode"
+                  style={[
+                    styles.exitFocusPill,
+                    createSoftShadow(palette, 'sm'),
+                    {
+                      bottom: !isToolbarTop ? spacing.xs : Math.max(insets.bottom, spacing.md),
+                      backgroundColor: palette.bgSurface,
+                      borderColor: palette.border,
+                    },
+                  ]}
+                >
+                  <Minimize2 size={14} color={palette.accent} />
+                  <Text style={[styles.hudText, { color: palette.accent }]}>Exit Focus</Text>
+                </Pressable>
+              ) : (
+                <View
+                  pointerEvents="box-none"
+                  style={[
+                    styles.hudRow,
+                    {
+                      bottom: !isToolbarTop
                         ? spacing.xs
                         : Math.max(insets.bottom, spacing.md),
-                  },
-                ]}
-              >
+                    },
+                  ]}
+                >
                 <View
                   style={[
                     styles.hudPill,
@@ -944,7 +1006,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     {zoomPercent}%
                   </Text>
                 </Pressable>
-              </View>
+                </View>
+              )}
             </>
           )}
 
@@ -958,14 +1021,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 {
                   backgroundColor: palette.bgSurface,
                   borderColor: palette.accentBorder,
-                  top:
-                    layout.editorToolbarMode === 'floating-top'
-                      ? lassoSelection
-                        ? 130
-                        : 76
-                      : lassoSelection
-                        ? 64
-                        : spacing.sm,
+                  top: lassoSelection ? 64 : spacing.sm,
                 },
               ]}
             >
@@ -980,8 +1036,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         </View>
       </View>
 
-      {/* Bottom Thumb-Zone Toolbar on Compact Screens (Phones & Split View) */}
-      {layout.editorToolbarMode === 'bottom' ? (
+      {/* Optional Bottom Toolbar when user prefers Bottom placement in Settings */}
+      {!isToolbarTop ? (
         <View style={{ backgroundColor: canvasBackdrop }}>
           <EditorToolbar
             mode="bottom"
@@ -1051,7 +1107,49 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         onToggleStylusOnly={setStylusOnlyMode}
         onToggleFavoriteDock={setShowFavoriteDock}
         onExportPdf={() => {
-          void handleExportPdf();
+          setOptionsOpen(false);
+          setExportModalOpen(true);
+        }}
+      />
+
+      {/* Top-Left Quick Options Popover (Smart Dark Mode, Focus Mode, Assists) */}
+      <QuickOptionsMenu
+        visible={quickMenuOpen}
+        topOffset={insets.top + 60}
+        smartDarkMode={smartDarkMode}
+        focusMode={focusMode}
+        stylusOnlyMode={stylusOnlyMode}
+        strokeSmoothingEnabled={strokeSmoothingEnabled}
+        holdToSmoothEnabled={holdToSmoothEnabled}
+        scribbleToEraseEnabled={scribbleToEraseEnabled}
+        showFavoriteDock={showFavoriteDock}
+        onClose={() => setQuickMenuOpen(false)}
+        onToggleSmartDarkMode={(val) => {
+          setSmartDarkMode(val);
+          showToast(val ? 'Smart Dark Mode enabled' : 'Smart Dark Mode off');
+        }}
+        onToggleFocusMode={(val) => {
+          setFocusMode(val);
+          showToast(val ? 'Focus Mode on' : 'Focus Mode off');
+        }}
+        onToggleStylusOnly={setStylusOnlyMode}
+        onToggleStrokeSmoothing={setStrokeSmoothingEnabled}
+        onToggleHoldToSnap={setHoldToSmoothEnabled}
+        onToggleScribbleToErase={setScribbleToEraseEnabled}
+        onToggleFavoriteDock={setShowFavoriteDock}
+        onOpenSettings={() => router.push('/settings')}
+      />
+
+      {/* Custom Page-Range PDF Export Modal */}
+      <ExportPdfModal
+        visible={exportModalOpen}
+        notebookTitle={notebook?.title ?? 'Notebook'}
+        totalPages={pages.length}
+        currentPageIndex={currentPageIndex}
+        exporting={isExporting}
+        onClose={() => setExportModalOpen(false)}
+        onExport={(indices) => {
+          void handleExportPdf(indices);
         }}
       />
 
@@ -1111,6 +1209,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     marginRight: spacing.xs,
+  },
+  quickBtnWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  smartDarkBadgeDot: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
   },
   titleBlock: {
     marginLeft: spacing.xs,
@@ -1234,6 +1346,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  exitFocusPill: {
+    position: 'absolute',
+    right: spacing.md,
+    minHeight: 36,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   hudPill: {
     minHeight: 40,

@@ -14,7 +14,6 @@ import type {
   StrokePoint,
   TableObjectPayload,
 } from '../../data/models/types';
-import { PAPER_PALETTES } from '../../ui/theme/tokens';
 import {
   computeMultiPageLayout,
   findPageAtWorldPoint,
@@ -37,6 +36,10 @@ import {
   type Point2D,
 } from '../ink/smoothing';
 import type { SkiaPageCanvasHandle, SkiaPageCanvasProps } from './SkiaPageCanvas';
+import {
+  adaptStrokeColorForSmartDark,
+  getEffectivePaperPalette,
+} from './smartDarkMode';
 
 export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCanvasProps>(
   function SkiaPageCanvasWeb(props, ref) {
@@ -68,6 +71,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onZoomChange,
       onCameraChange,
       canvasBgColor,
+      smartDarkMode = false,
     } = props;
 
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -370,7 +374,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 {worldLayout.rects.map((rect) => {
                   const pageMeta = pages[rect.pageIndex];
                   if (!pageMeta) return null;
-                  const paper = PAPER_PALETTES[pageMeta.background] ?? PAPER_PALETTES.white;
+                  const paper = getEffectivePaperPalette(pageMeta.background, smartDarkMode);
                   const strokes = strokesByPageId[rect.pageId] ?? [];
                   const objects = objectsByPageId[rect.pageId] ?? [];
                   const selBox =
@@ -454,16 +458,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
                       {strokes.map((st) => {
                         const prof = TOOL_DEFAULTS[st.tool];
+                        const strokeCol = adaptStrokeColorForSmartDark(
+                          st.color,
+                          pageMeta.background,
+                          smartDarkMode,
+                        );
                         if (prof.usesVariableWidth) {
                           const d = outlineToSvgPath(buildVariableWidthOutline(st.points, st.width, st.tool));
-                          return <Path key={st.id} d={d} fill={st.color} opacity={st.opacity} />;
+                          return <Path key={st.id} d={d} fill={strokeCol} opacity={st.opacity} />;
                         }
                         return (
                           <Path
                             key={st.id}
                             d={buildSmoothCenterlineSvgPath(st.points)}
                             fill="none"
-                            stroke={st.color}
+                            stroke={strokeCol}
                             strokeWidth={st.width}
                             strokeOpacity={st.opacity}
                             strokeLinecap={st.tool === 'highlighter' ? 'square' : 'round'}

@@ -33,6 +33,7 @@ import {
 } from '../../data/models/types';
 import { AppButton } from '../../ui/components/AppButton';
 import { IconButton } from '../../ui/components/IconButton';
+import { PaperPreviewCard } from '../../ui/components/PaperPreviewCard';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
@@ -157,84 +158,50 @@ export function PageOptionsSheet({
               })}
             </View>
 
-            {/* Paper template */}
+            {/* Paper template with visual stationery previews */}
             <Text style={[styles.label, { color: palette.textSecondary, marginTop: spacing.md }]}>
               PAPER TEMPLATE
             </Text>
-            <View style={styles.chipRow}>
-              {PAPER_TEMPLATES.map((tpl) => {
-                const active = tpl.id === page.templateId;
-                return (
-                  <Pressable
-                    key={tpl.id}
-                    onPress={() => {
-                      void hapticSelection();
-                      onChangeTemplate(tpl.id);
-                    }}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
-                        borderColor: active ? palette.accent : palette.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: active ? palette.accent : palette.textPrimary,
-                          fontWeight: active
-                            ? typography.weight.semibold
-                            : typography.weight.regular,
-                        },
-                      ]}
-                    >
-                      {tpl.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.previewRow}
+            >
+              {PAPER_TEMPLATES.map((tpl) => (
+                <PaperPreviewCard
+                  key={tpl.id}
+                  templateId={tpl.id}
+                  background={page.background}
+                  label={tpl.label}
+                  selected={tpl.id === page.templateId}
+                  onPress={() => {
+                    void hapticSelection();
+                    onChangeTemplate(tpl.id);
+                  }}
+                />
+              ))}
+            </ScrollView>
 
-            {/* Paper tone */}
+            {/* Paper tone with visual stationery previews */}
             <Text style={[styles.label, { color: palette.textSecondary, marginTop: spacing.md }]}>
               PAPER TONE
             </Text>
-            <View style={styles.chipRow}>
+            <View style={styles.previewRow}>
               {PAPER_BG_KEYS.map((bgId) => {
                 const bg = PAPER_PALETTES[bgId];
-                const active = bgId === page.background;
                 return (
-                  <Pressable
+                  <PaperPreviewCard
                     key={bgId}
+                    templateId={page.templateId}
+                    background={bgId}
+                    label={bg.label}
+                    selected={bgId === page.background}
+                    width={92}
                     onPress={() => {
                       void hapticSelection();
                       onChangeBackground(bgId);
                     }}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
-                        borderColor: active ? palette.accent : palette.border,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.toneDot,
-                        { backgroundColor: bg.fill, borderColor: palette.border },
-                      ]}
-                    />
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: active ? palette.accent : palette.textPrimary },
-                      ]}
-                    >
-                      {bg.label}
-                    </Text>
-                  </Pressable>
+                  />
                 );
               })}
             </View>
@@ -373,6 +340,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.xs,
+  },
+  previewRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    paddingVertical: 2,
   },
   chip: {
     minHeight: touchTarget.minSize,

@@ -2,7 +2,7 @@ import React, { createContext, useContext, useMemo } from 'react';
 import { useColorScheme } from 'react-native';
 import { useSettingsStore } from '../../features/settings/settingsStore';
 import {
-  darkPalette,
+  buildThemePalette,
   lightPalette,
   type ResolvedTheme,
   type ThemeMode,
@@ -28,6 +28,7 @@ const ThemeContext = createContext<ThemeContextValue>({
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const themeMode = useSettingsStore((s) => s.themeMode);
+  const accentColorId = useSettingsStore((s) => s.accentColorId);
   const setThemeMode = useSettingsStore((s) => s.setThemeMode);
 
   const value = useMemo<ThemeContextValue>(() => {
@@ -37,10 +38,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       themeMode,
       resolvedTheme,
       isDark: resolvedTheme === 'dark',
-      palette: resolvedTheme === 'dark' ? darkPalette : lightPalette,
+      palette: buildThemePalette(resolvedTheme, accentColorId),
       setThemeMode,
     };
-  }, [themeMode, systemScheme, setThemeMode]);
+  }, [themeMode, accentColorId, systemScheme, setThemeMode]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

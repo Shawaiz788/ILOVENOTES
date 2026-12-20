@@ -70,7 +70,7 @@ export function FavoritePensDock({
   const isVertical = position === 'mid-left' || position === 'mid-right';
 
   const containerPositionStyle: ViewStyle = (() => {
-    const topOffset = toolbarAtBottom ? spacing.sm : 74;
+    const topOffset = spacing.sm;
     const bottomOffset = toolbarAtBottom ? 60 : 68;
     switch (position) {
       case 'top-left':

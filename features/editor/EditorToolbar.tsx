@@ -60,7 +60,7 @@ import { useSettingsStore } from '../settings/settingsStore';
 import { useEditorStore } from './editorStore';
 
 interface EditorToolbarProps {
-  mode: 'bottom' | 'floating-top';
+  mode: 'bottom' | 'docked-top';
   bottomInset?: number;
   onInsertImage: () => void;
   onInsertTable: () => void;
@@ -212,17 +212,17 @@ export function EditorToolbar({
           styles.wrapper,
           mode === 'bottom'
             ? { paddingBottom: Math.max(bottomInset, spacing.xs) }
-            : styles.wrapperFloatingTop,
+            : styles.wrapperDockedTop,
         ]}
       >
         <View
           style={[
-            styles.bar,
-            mode === 'floating-top' ? styles.barFloating : styles.barBottom,
-            createSoftShadow(palette, 'md'),
+            mode === 'docked-top' ? styles.barDockedTop : styles.bar,
+            mode === 'bottom' ? [styles.barBottom, createSoftShadow(palette, 'md')] : null,
             {
               backgroundColor: palette.bgSurface,
               borderColor: palette.border,
+              borderBottomColor: palette.borderSubtle,
             },
           ]}
         >
@@ -408,7 +408,7 @@ export function EditorToolbar({
                 backgroundColor: palette.bgSurface,
                 borderColor: palette.border,
                 marginBottom: mode === 'bottom' ? Math.max(bottomInset, 12) + 64 : 0,
-                marginTop: mode === 'floating-top' ? 124 : 0,
+                marginTop: mode === 'docked-top' ? 116 : 0,
               },
             ]}
           >
@@ -923,20 +923,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 20,
   },
-  wrapperFloatingTop: {
-    position: 'absolute',
-    top: spacing.sm,
-    left: 0,
-    right: 0,
+  wrapperDockedTop: {
+    width: '100%',
+    alignItems: 'stretch',
+  },
+  barDockedTop: {
+    width: '100%',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 4,
+    alignItems: 'center',
   },
   bar: {
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.xs,
     paddingVertical: spacing.xxs,
     maxWidth: '96%',
-  },
-  barFloating: {
-    borderRadius: radii.xl,
   },
   barBottom: {
     width: '96%',

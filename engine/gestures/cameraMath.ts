@@ -194,29 +194,34 @@ export function computeCameraBounds(input: CameraBoundsInput): CameraBounds {
   const totalScale = Math.max(input.fitScale * input.zoom, 0.001);
   const contentW = input.totalWidth * totalScale;
   const contentH = input.totalHeight * totalScale;
-  const padX = Math.max(36, input.viewportWidth * 0.14);
-  const padY = Math.max(72, input.viewportHeight * 0.18);
+  const isZoomedIn = input.zoom > 1.08;
+  const padX = isZoomedIn
+    ? Math.max(64, input.viewportWidth * 0.52)
+    : Math.max(48, input.viewportWidth * 0.25);
+  const padY = isZoomedIn
+    ? Math.max(96, input.viewportHeight * 0.48)
+    : Math.max(96, input.viewportHeight * 0.28);
 
   let minPanX: number;
   let maxPanX: number;
-  if (contentW <= input.viewportWidth - 24 && input.viewMode === 'vertical') {
+  if (!isZoomedIn && contentW <= input.viewportWidth - 24 && input.viewMode === 'vertical') {
     const centeredX = (input.viewportWidth - contentW) * 0.5;
-    minPanX = centeredX - 40;
-    maxPanX = centeredX + 40;
+    minPanX = centeredX - Math.max(64, input.viewportWidth * 0.2);
+    maxPanX = centeredX + Math.max(64, input.viewportWidth * 0.2);
   } else {
     minPanX = Math.min(padX, input.viewportWidth - contentW - padX);
-    maxPanX = Math.max(padX, (input.viewportWidth - contentW) * 0.5 + padX);
+    maxPanX = Math.max(padX, input.viewportWidth - contentW - padX);
   }
 
   let minPanY: number;
   let maxPanY: number;
-  if (contentH <= input.viewportHeight - 40 && input.viewMode === 'horizontal') {
+  if (!isZoomedIn && contentH <= input.viewportHeight - 40 && input.viewMode === 'horizontal') {
     const centeredY = (input.viewportHeight - contentH) * 0.5;
-    minPanY = centeredY - 40;
-    maxPanY = centeredY + 40;
+    minPanY = centeredY - Math.max(64, input.viewportHeight * 0.2);
+    maxPanY = centeredY + Math.max(64, input.viewportHeight * 0.2);
   } else {
     minPanY = Math.min(padY, input.viewportHeight - contentH - padY);
-    maxPanY = Math.max(padY, (input.viewportHeight - contentH) * 0.5 + 32);
+    maxPanY = Math.max(padY, input.viewportHeight - contentH - padY);
   }
 
   return { minPanX, maxPanX, minPanY, maxPanY };

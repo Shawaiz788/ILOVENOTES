@@ -23,7 +23,10 @@ import type {
   Stroke,
   TableObjectPayload,
 } from '../../data/models/types';
-import { PAPER_PALETTES } from '../../ui/theme/tokens';
+import {
+  adaptStrokeColorForSmartDark,
+  getEffectivePaperPalette,
+} from './smartDarkMode';
 import {
   buildSmoothCenterlineSvgPath,
   buildVariableWidthOutline,
@@ -31,31 +34,39 @@ import {
   TOOL_DEFAULTS,
 } from '../ink/smoothing';
 
-export function buildPaperPicture(page: PageMetadata, objects: CanvasObject[]): SkPicture {
+export function buildPaperPicture(
+  page: PageMetadata,
+  objects: CanvasObject[],
+  smartDarkActive = false,
+): SkPicture {
   const recorder = Skia.PictureRecorder();
   const bounds = Skia.XYWHRect(0, 0, page.width, page.height);
   const canvas = recorder.beginRecording(bounds);
 
-  drawPaperBackground(canvas, page);
-  drawPaperTemplate(canvas, page);
+  drawPaperBackground(canvas, page, smartDarkActive);
+  drawPaperTemplate(canvas, page, smartDarkActive);
 
   // Draw vector tables cleanly onto the paper layer (underneath ink so users can write inside cells!)
   for (const obj of objects) {
     if (obj.type === 'table') {
-      drawTableObject(canvas, obj, page);
+      drawTableObject(canvas, obj, page, smartDarkActive);
     }
   }
 
   return recorder.finishRecordingAsPicture();
 }
 
-export function buildStrokesPicture(page: PageMetadata, strokes: Stroke[]): SkPicture {
+export function buildStrokesPicture(
+  page: PageMetadata,
+  strokes: Stroke[],
+  smartDarkActive = false,
+): SkPicture {
   const recorder = Skia.PictureRecorder();
   const bounds = Skia.XYWHRect(0, 0, page.width, page.height);
   const canvas = recorder.beginRecording(bounds);
 
   for (let i = 0; i < strokes.length; i++) {
-    drawCommittedStroke(canvas, strokes[i]!);
+    drawCommittedStroke(canvas, strokes[i]!, page, smartDarkActive);
   }
 
   return recorder.finishRecordingAsPicture();
@@ -66,27 +77,32 @@ export function buildPagePicture(
   page: PageMetadata,
   strokes: Stroke[],
   objects: CanvasObject[] = [],
+  smartDarkActive = false,
 ): SkPicture {
   const recorder = Skia.PictureRecorder();
   const bounds = Skia.XYWHRect(0, 0, page.width, page.height);
   const canvas = recorder.beginRecording(bounds);
 
-  drawPaperBackground(canvas, page);
-  drawPaperTemplate(canvas, page);
+  drawPaperBackground(canvas, page, smartDarkActive);
+  drawPaperTemplate(canvas, page, smartDarkActive);
   for (const obj of objects) {
     if (obj.type === 'table') {
-      drawTableObject(canvas, obj, page);
+      drawTableObject(canvas, obj, page, smartDarkActive);
     }
   }
   for (let i = 0; i < strokes.length; i++) {
-    drawCommittedStroke(canvas, strokes[i]!);
+    drawCommittedStroke(canvas, strokes[i]!, page, smartDarkActive);
   }
 
   return recorder.finishRecordingAsPicture();
 }
 
-function drawPaperBackground(canvas: SkCanvas, page: PageMetadata): void {
-  const paper = PAPER_PALETTES[page.background] ?? PAPER_PALETTES.white;
+function drawPaperBackground(
+  canvas: SkCanvas,
+  page: PageMetadata,
+  smartDarkActive: boolean,
+): void {
+  const paper = getEffectivePaperPalette(page.background, smartDarkActive);
   const bgPaint = Skia.Paint();
   bgPaint.setColor(Skia.Color(paper.fill));
   bgPaint.setStyle(PaintStyle.Fill);
@@ -101,10 +117,14 @@ function drawPaperBackground(canvas: SkCanvas, page: PageMetadata): void {
   canvas.drawRect(Skia.XYWHRect(0.45, 0.45, page.width - 0.9, page.height - 0.9), borderPaint);
 }
 
-function drawPaperTemplate(canvas: SkCanvas, page: PageMetadata): void {
+function drawPaperTemplate(
+  canvas: SkCanvas,
+  page: PageMetadata,
+  smartDarkActive: boolean,
+): void {
   if (page.templateId === 'blank') return;
 
-  const paper = PAPER_PALETTES[page.background] ?? PAPER_PALETTES.white;
+  const paper = getEffectivePaperPalette(page.background, smartDarkActive);
   const { width, height, lineSpacing } = page;
   const step = Math.max(lineSpacing || 28, 12);
 
@@ -175,7 +195,12 @@ function drawPaperTemplate(canvas: SkCanvas, page: PageMetadata): void {
   }
 }
 
-function drawTableObject(canvas: SkCanvas, obj: CanvasObject, page: PageMetadata): void {
+function drawTableObject(
+  canvas: SkCanvas,
+  obj: CanvasObject,
+  page: PageMetadata,
+  smartDarkActive: boolean,
+): void {
   const payload = obj.payload as unknown as TableObjectPayload;
   if (!payload || !payload.rows || !payload.cols) return;
 
@@ -184,7 +209,8 @@ function drawTableObject(canvas: SkCanvas, obj: CanvasObject, page: PageMetadata
   const cols = Math.max(1, payload.cols);
   const cellW = width / cols;
   const cellH = height / rows;
-  const paper = PAPER_PALETTES[page.background] ?? PAPER_PALETTES.white;
+  const paper = getEffectivePaperPalette(page.background, smartDarkActive);
+  const isDarkSurface = page.background === 'dark' || smartDarkActive;
 
   // Soft base fill so table stands out cleanly over lined/grid paper
   const fillPaint = Skia.Paint();
@@ -198,7 +224,7 @@ function drawTableObject(canvas: SkCanvas, obj: CanvasObject, page: PageMetadata
     const headerPaint = Skia.Paint();
     headerPaint.setStyle(PaintStyle.Fill);
     headerPaint.setColor(Skia.Color(payload.headerFill || '#FCE8EC'));
-    headerPaint.setAlphaf(page.background === 'dark' ? 0.25 : 0.72);
+    headerPaint.setAlphaf(isDarkSurface ? 0.25 : 0.72);
     canvas.drawRect(Skia.XYWHRect(x, y, width, cellH), headerPaint);
   }
 
@@ -221,15 +247,33 @@ function drawTableObject(canvas: SkCanvas, obj: CanvasObject, page: PageMetadata
   }
 }
 
-function drawCommittedStroke(canvas: SkCanvas, stroke: Stroke): void {
+function drawCommittedStroke(
+  canvas: SkCanvas,
+  stroke: Stroke,
+  page: PageMetadata,
+  smartDarkActive: boolean,
+): void {
   if (stroke.points.length === 0) return;
 
   const profile = TOOL_DEFAULTS[stroke.tool];
+  const isSmartDarkInverted = smartDarkActive && page.background !== 'dark';
+  const effectiveColor = adaptStrokeColorForSmartDark(
+    stroke.color,
+    page.background,
+    smartDarkActive,
+  );
   const paint = Skia.Paint();
   paint.setAntiAlias(true);
-  paint.setColor(Skia.Color(stroke.color));
-  paint.setAlphaf(stroke.opacity);
-  paint.setBlendMode(stroke.blendMode === 'multiply' ? BlendMode.Multiply : BlendMode.SrcOver);
+  paint.setColor(Skia.Color(effectiveColor));
+
+  if (stroke.tool === 'highlighter' && isSmartDarkInverted) {
+    // Multiply hides light highlighters on dark paper -> use translucent SrcOver
+    paint.setAlphaf(0.36);
+    paint.setBlendMode(BlendMode.SrcOver);
+  } else {
+    paint.setAlphaf(stroke.opacity);
+    paint.setBlendMode(stroke.blendMode === 'multiply' ? BlendMode.Multiply : BlendMode.SrcOver);
+  }
 
   if (profile.usesVariableWidth) {
     const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool);

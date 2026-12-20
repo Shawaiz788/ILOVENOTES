@@ -1,28 +1,56 @@
 /**
- * Settings screen for "I Love Notes":
- * - Appearance: Light / Dark / System theme, default Paper Tone (including Dark Paper)
- * - Writing & Input: Stylus-Only Palm Rejection, Auto-Detect Stylus, Highlighter Straight Assist, Left-Handed mode
- * - Tactile Feedback: Haptics toggle
- * - Architecture status: Local-First Storage & Feature Flags overview
+ * Redesigned Settings screen for "I Love Notes":
+ * - Live Visual Studio Preview Card reflecting Theme, Accent Color, Paper Tone,
+ *   Template, Smart Dark Mode, Desk Tone, and Toolbar Placement in real time.
+ * - Cleanly separated grouped sections with visual hierarchy (8pt grid, 28px
+ *   section gaps, rounded icon headers, subtle row dividers):
+ *   1. Appearance & Customization (Theme, 6 Accent Colors, 3 Desk Tones, Toolbar Placement, Smart Dark Mode)
+ *   2. Paper & Page Defaults (Visual PaperPreviewCard templates & tones, Scroll Direction)
+ *   3. Writing Engine & Gestures (Smoothing, Hold-to-Snap, Scribble-to-Erase, Straight Highlighter)
+ *   4. Stylus, Dock & Ergonomics (Favorites Dock, Stylus-Only, Auto-Detect, Left-Handed, Haptics)
+ *   5. About I Love Notes
  */
 
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft } from 'lucide-react-native';
-import type { PaperBackgroundId, ViewMode } from '../../data/models/types';
+import Svg, { Line, Path as SvgPath, Rect } from 'react-native-svg';
+import {
+  Check,
+  ChevronLeft,
+  FileText,
+  Hand,
+  Palette,
+  PenTool,
+} from 'lucide-react-native';
+import {
+  PAPER_TEMPLATES,
+  type PaperBackgroundId,
+  type ViewMode,
+} from '../../data/models/types';
+import {
+  adaptStrokeColorForSmartDark,
+  getEffectivePaperPalette,
+} from '../../engine/rendering/smartDarkMode';
 import { HeartLogo } from '../../ui/components/HeartLogo';
 import { IconButton } from '../../ui/components/IconButton';
+import { PaperPreviewCard } from '../../ui/components/PaperPreviewCard';
 import { useLayout } from '../../ui/responsive/useLayout';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
+  ACCENT_PRESETS,
+  createSoftShadow,
+  DESK_TONES,
   PAPER_PALETTES,
   radii,
   spacing,
   touchTarget,
   typography,
+  type AccentColorId,
+  type DeskToneId,
   type ThemeMode,
+  type ToolbarPlacement,
 } from '../../ui/theme/tokens';
 import { hapticSelection } from '../../ui/utils/haptics';
 import { useSettingsStore } from './settingsStore';
@@ -31,6 +59,13 @@ const THEME_MODES: { id: ThemeMode; label: string }[] = [
   { id: 'system', label: 'System' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
+];
+
+const ACCENT_IDS: AccentColorId[] = ['rose', 'sage', 'cobalt', 'plum', 'amber', 'graphite'];
+const DESK_TONE_IDS: DeskToneId[] = ['linen', 'slate', 'sand'];
+const TOOLBAR_PLACEMENTS: { id: ToolbarPlacement; label: string }[] = [
+  { id: 'top', label: 'Docked Top' },
+  { id: 'bottom', label: 'Bottom Bar' },
 ];
 
 const PAPER_TONES: PaperBackgroundId[] = ['cream', 'white', 'dark'];
@@ -44,9 +79,13 @@ export function SettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const layout = useLayout();
-  const { palette, themeMode, setThemeMode } = useTheme();
+  const { palette, resolvedTheme, themeMode, setThemeMode } = useTheme();
 
   const {
+    accentColorId,
+    deskToneId,
+    toolbarPlacement,
+    smartDarkMode,
     stylusOnlyMode,
     autoDetectStylus,
     leftHandedMode,
@@ -55,9 +94,14 @@ export function SettingsScreen() {
     holdToSmoothEnabled,
     scribbleToEraseEnabled,
     highlighterStraightAssist,
+    defaultTemplateId,
     defaultPaperBackground,
     defaultViewMode,
     showFavoriteDock,
+    setAccentColorId,
+    setDeskToneId,
+    setToolbarPlacement,
+    setSmartDarkMode,
     setStylusOnlyMode,
     setAutoDetectStylus,
     setLeftHandedMode,
@@ -66,10 +110,21 @@ export function SettingsScreen() {
     setHoldToSmoothEnabled,
     setScribbleToEraseEnabled,
     setHighlighterStraightAssist,
+    setDefaultTemplateId,
     setDefaultPaperBackground,
     setDefaultViewMode,
     setShowFavoriteDock,
   } = useSettingsStore();
+
+  const deskPreset = DESK_TONES[deskToneId] ?? DESK_TONES.linen;
+  const previewDeskBg =
+    resolvedTheme === 'dark' || smartDarkMode ? deskPreset.darkBg : deskPreset.lightBg;
+  const previewPaper = getEffectivePaperPalette(defaultPaperBackground, smartDarkMode);
+  const previewInkColor = adaptStrokeColorForSmartDark(
+    '#1A1B20',
+    defaultPaperBackground,
+    smartDarkMode,
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bgCanvas }]}>
@@ -100,35 +155,196 @@ export function SettingsScreen() {
             paddingBottom: insets.bottom + spacing.xxl,
           },
         ]}
+        showsVerticalScrollIndicator={false}
       >
         <View style={styles.innerColumn}>
-          {/* Brand summary */}
+          {/* LIVE VISUAL STUDIO PREVIEW */}
           <View
             style={[
-              styles.brandCard,
-              { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+              styles.studioPreviewCard,
+              createSoftShadow(palette, 'md'),
+              {
+                backgroundColor: palette.bgSurface,
+                borderColor: palette.border,
+              },
             ]}
           >
-            <HeartLogo size={42} />
-            <View style={{ marginLeft: spacing.md, flex: 1 }}>
-              <Text style={[styles.brandName, { color: palette.textPrimary }]}>I Love Notes</Text>
-              <Text style={[styles.brandSub, { color: palette.textSecondary }]}>
-                Phase 1 MVP · Local-first GPU handwriting engine
+            <View style={styles.previewCaptionRow}>
+              <Text style={[styles.previewTitle, { color: palette.textPrimary }]}>
+                Live Studio Preview
               </Text>
+              <View
+                style={[
+                  styles.previewBadge,
+                  { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder },
+                ]}
+              >
+                <Text style={[styles.previewBadgeText, { color: palette.accent }]}>
+                  {smartDarkMode ? 'Smart Dark' : resolvedTheme === 'dark' ? 'Dark UI' : 'Light UI'}
+                </Text>
+              </View>
+            </View>
+
+            {/* Miniature Editor Window Mockup */}
+            <View
+              style={[
+                styles.miniEditorShell,
+                {
+                  backgroundColor: previewDeskBg,
+                  borderColor: palette.border,
+                },
+              ]}
+            >
+              {/* Mini Top Header */}
+              <View
+                style={[
+                  styles.miniHeader,
+                  {
+                    backgroundColor: palette.bgSurface,
+                    borderBottomColor: palette.borderSubtle,
+                  },
+                ]}
+              >
+                <View style={[styles.miniDot, { backgroundColor: palette.accent }]} />
+                <View style={[styles.miniTitleBar, { backgroundColor: palette.border }]} />
+                <View style={[styles.miniPill, { backgroundColor: palette.accentSoft }]} />
+              </View>
+
+              {/* Docked Top Toolbar preview */}
+              {toolbarPlacement === 'top' ? (
+                <View
+                  style={[
+                    styles.miniTopToolbar,
+                    {
+                      backgroundColor: palette.bgSurface,
+                      borderBottomColor: palette.borderSubtle,
+                    },
+                  ]}
+                >
+                  <View style={[styles.miniToolActive, { backgroundColor: palette.accent }]} />
+                  <View style={[styles.miniToolDot, { backgroundColor: palette.border }]} />
+                  <View style={[styles.miniToolDot, { backgroundColor: palette.border }]} />
+                  <View style={[styles.miniToolDot, { backgroundColor: palette.border }]} />
+                </View>
+              ) : null}
+
+              {/* Mini Paper Sheet with live template & ink stroke */}
+              <View style={styles.miniDeskArea}>
+                <View style={styles.miniSheetWrap}>
+                  <Svg width={118} height={82} viewBox="0 0 118 82">
+                    <Rect
+                      x={1}
+                      y={1}
+                      width={116}
+                      height={80}
+                      rx={4}
+                      fill={previewPaper.fill}
+                      stroke={previewPaper.borderColor}
+                      strokeWidth={1.1}
+                    />
+                    {defaultTemplateId === 'lined' || defaultTemplateId === 'cornell' ? (
+                      <>
+                        <Line
+                          x1={8}
+                          y1={16}
+                          x2={110}
+                          y2={16}
+                          stroke={previewPaper.marginColor}
+                          strokeWidth={0.9}
+                        />
+                        {[28, 40, 52, 64].map((y) => (
+                          <Line
+                            key={y}
+                            x1={8}
+                            y1={y}
+                            x2={110}
+                            y2={y}
+                            stroke={previewPaper.lineColor}
+                            strokeWidth={0.8}
+                          />
+                        ))}
+                      </>
+                    ) : null}
+                    {defaultTemplateId === 'grid' ? (
+                      <>
+                        {[22, 42, 62, 82, 102].map((x) => (
+                          <Line
+                            key={`mgx_${x}`}
+                            x1={x}
+                            y1={8}
+                            x2={x}
+                            y2={74}
+                            stroke={previewPaper.lineColor}
+                            strokeWidth={0.7}
+                          />
+                        ))}
+                        {[20, 36, 52, 68].map((y) => (
+                          <Line
+                            key={`mgy_${y}`}
+                            x1={8}
+                            y1={y}
+                            x2={110}
+                            y2={y}
+                            stroke={previewPaper.lineColor}
+                            strokeWidth={0.7}
+                          />
+                        ))}
+                      </>
+                    ) : null}
+                    {/* Sample calligraphic handwriting wave + accent highlight */}
+                    <SvgPath
+                      d="M 18 44 Q 34 30 48 44 T 78 40 T 100 44"
+                      fill="none"
+                      stroke={palette.accent}
+                      strokeWidth={6}
+                      strokeOpacity={0.25}
+                      strokeLinecap="round"
+                    />
+                    <SvgPath
+                      d="M 18 44 Q 34 30 48 44 T 78 40 T 100 44"
+                      fill="none"
+                      stroke={previewInkColor}
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                    />
+                  </Svg>
+                </View>
+              </View>
+
+              {/* Optional Bottom Toolbar preview */}
+              {toolbarPlacement === 'bottom' ? (
+                <View style={styles.miniBottomBarWrap}>
+                  <View
+                    style={[
+                      styles.miniBottomToolbar,
+                      {
+                        backgroundColor: palette.bgSurface,
+                        borderColor: palette.border,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.miniToolActive, { backgroundColor: palette.accent }]} />
+                    <View style={[styles.miniToolDot, { backgroundColor: palette.border }]} />
+                    <View style={[styles.miniToolDot, { backgroundColor: palette.border }]} />
+                    <View style={[styles.miniToolDot, { backgroundColor: palette.border }]} />
+                  </View>
+                </View>
+              ) : null}
             </View>
           </View>
 
-          {/* Appearance */}
-          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>APPEARANCE</Text>
+          {/* GROUP 1: APPEARANCE & CUSTOMIZATION */}
+          <SectionHeader
+            icon={<Palette size={15} color={palette.accent} />}
+            title="APPEARANCE & CUSTOMIZATION"
+          />
           <View
             style={[
               styles.card,
               { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
             ]}
           >
-            <Text style={[styles.rowTitle, { color: palette.textPrimary, marginBottom: spacing.xs }]}>
-              App Theme
-            </Text>
+            <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>App Theme</Text>
             <View style={styles.segmentedRow}>
               {THEME_MODES.map((m) => {
                 const active = themeMode === m.id;
@@ -165,24 +381,75 @@ export function SettingsScreen() {
               })}
             </View>
 
-            <Text
-              style={[
-                styles.rowTitle,
-                { color: palette.textPrimary, marginTop: spacing.lg, marginBottom: spacing.xs },
-              ]}
-            >
-              Default Paper Tone
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+            {/* Curated Safe Accent Colors */}
+            <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>
+              Accent Color
             </Text>
-            <View style={styles.segmentedRow}>
-              {PAPER_TONES.map((bgId) => {
-                const paper = PAPER_PALETTES[bgId];
-                const active = defaultPaperBackground === bgId;
+            <View style={styles.accentRow}>
+              {ACCENT_IDS.map((id) => {
+                const preset = ACCENT_PRESETS[id];
+                const swatchColor =
+                  resolvedTheme === 'dark' ? preset.dark.accent : preset.light.accent;
+                const active = accentColorId === id;
                 return (
                   <Pressable
-                    key={bgId}
+                    key={id}
                     onPress={() => {
                       void hapticSelection();
-                      setDefaultPaperBackground(bgId);
+                      setAccentColorId(id);
+                    }}
+                    accessibilityLabel={`${preset.label} accent color`}
+                    style={styles.accentItem}
+                  >
+                    <View
+                      style={[
+                        styles.accentCircle,
+                        {
+                          backgroundColor: swatchColor,
+                          borderColor: active ? palette.textPrimary : 'transparent',
+                        },
+                      ]}
+                    >
+                      {active ? <Check size={15} color="#FFFFFF" strokeWidth={2.8} /> : null}
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.accentLabel,
+                        {
+                          color: active ? palette.accent : palette.textSecondary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {preset.label.split(' ')[1] ?? preset.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+            {/* Canvas Desk Tone */}
+            <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>
+              Canvas Desk Tone
+            </Text>
+            <View style={styles.segmentedRow}>
+              {DESK_TONE_IDS.map((id) => {
+                const tone = DESK_TONES[id];
+                const active = deskToneId === id;
+                const dotColor = resolvedTheme === 'dark' ? tone.darkBg : tone.lightBg;
+                return (
+                  <Pressable
+                    key={id}
+                    onPress={() => {
+                      void hapticSelection();
+                      setDeskToneId(id);
                     }}
                     style={[
                       styles.segment,
@@ -195,28 +462,142 @@ export function SettingsScreen() {
                     <View
                       style={[
                         styles.toneSwatch,
-                        { backgroundColor: paper.fill, borderColor: palette.border },
+                        { backgroundColor: dotColor, borderColor: palette.border },
                       ]}
                     />
                     <Text
                       style={[
                         styles.segmentText,
-                        { color: active ? palette.accent : palette.textPrimary },
+                        {
+                          color: active ? palette.accent : palette.textPrimary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
                       ]}
                     >
-                      {paper.label}
+                      {tone.label.split(' ')[1] ?? tone.label}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-            <Text
-              style={[
-                styles.rowTitle,
-                { color: palette.textPrimary, marginTop: spacing.lg, marginBottom: spacing.xs },
-              ]}
+
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+            {/* Toolbar Placement */}
+            <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>
+              Editor Toolbar Position
+            </Text>
+            <View style={styles.segmentedRow}>
+              {TOOLBAR_PLACEMENTS.map((pl) => {
+                const active = toolbarPlacement === pl.id;
+                return (
+                  <Pressable
+                    key={pl.id}
+                    onPress={() => {
+                      void hapticSelection();
+                      setToolbarPlacement(pl.id);
+                    }}
+                    style={[
+                      styles.segment,
+                      {
+                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        {
+                          color: active ? palette.accent : palette.textPrimary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {pl.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+            <ToggleRow
+              title="Smart Dark Mode"
+              subtitle="Renders light sheets & dark ink in night mode on-screen without altering exported PDFs"
+              value={smartDarkMode}
+              onChange={setSmartDarkMode}
+            />
+          </View>
+
+          {/* GROUP 2: PAPER & PAGE DEFAULTS */}
+          <SectionHeader
+            icon={<FileText size={15} color={palette.accent} />}
+            title="PAPER & PAGE DEFAULTS"
+          />
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+            ]}
+          >
+            <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>
+              Default Paper Template
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.paperPreviewRow}
             >
-              Page Scroll Direction
+              {PAPER_TEMPLATES.map((tpl) => (
+                <PaperPreviewCard
+                  key={tpl.id}
+                  templateId={tpl.id}
+                  background={defaultPaperBackground}
+                  label={tpl.label}
+                  selected={tpl.id === defaultTemplateId}
+                  onPress={() => {
+                    void hapticSelection();
+                    setDefaultTemplateId(tpl.id);
+                  }}
+                />
+              ))}
+            </ScrollView>
+
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+            <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>
+              Default Paper Tone
+            </Text>
+            <View style={styles.paperPreviewRow}>
+              {PAPER_TONES.map((bgId) => {
+                const paper = PAPER_PALETTES[bgId];
+                return (
+                  <PaperPreviewCard
+                    key={bgId}
+                    templateId={defaultTemplateId}
+                    background={bgId}
+                    label={paper.label}
+                    selected={defaultPaperBackground === bgId}
+                    width={96}
+                    onPress={() => {
+                      void hapticSelection();
+                      setDefaultPaperBackground(bgId);
+                    }}
+                  />
+                );
+              })}
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+            <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>
+              Default Page Scroll Direction
             </Text>
             <View style={styles.segmentedRow}>
               {VIEW_MODES.map((vm) => {
@@ -239,7 +620,12 @@ export function SettingsScreen() {
                     <Text
                       style={[
                         styles.segmentText,
-                        { color: active ? palette.accent : palette.textPrimary },
+                        {
+                          color: active ? palette.accent : palette.textPrimary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
                       ]}
                     >
                       {vm.label}
@@ -250,10 +636,11 @@ export function SettingsScreen() {
             </View>
           </View>
 
-          {/* Writing & Stylus */}
-          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-            WRITING ENGINE & PALM REJECTION
-          </Text>
+          {/* GROUP 3: WRITING ENGINE & GESTURES */}
+          <SectionHeader
+            icon={<PenTool size={15} color={palette.accent} />}
+            title="WRITING ENGINE & GESTURES"
+          />
           <View
             style={[
               styles.card,
@@ -269,7 +656,7 @@ export function SettingsScreen() {
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
             <ToggleRow
               title="Hold to Snap Shapes"
-              subtitle="Pause pen at stroke end to snap lines, circles, rectangles & triangles (leaves text untouched)"
+              subtitle="Pause at stroke end to snap lines, circles, rectangles & triangles (leaves text untouched)"
               value={holdToSmoothEnabled}
               onChange={setHoldToSmoothEnabled}
             />
@@ -281,6 +668,25 @@ export function SettingsScreen() {
               onChange={setScribbleToEraseEnabled}
             />
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+            <ToggleRow
+              title="Straight-Line Highlighter"
+              subtitle="Snap highlighter strokes cleanly along text lines"
+              value={highlighterStraightAssist}
+              onChange={setHighlighterStraightAssist}
+            />
+          </View>
+
+          {/* GROUP 4: STYLUS, DOCK & ERGONOMICS */}
+          <SectionHeader
+            icon={<Hand size={15} color={palette.accent} />}
+            title="STYLUS, DOCK & ERGONOMICS"
+          />
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+            ]}
+          >
             <ToggleRow
               title="Floating Favorite Pens Dock"
               subtitle="Keep your saved quick-preset pens floating on every note"
@@ -303,13 +709,6 @@ export function SettingsScreen() {
             />
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
             <ToggleRow
-              title="Straight-Line Highlighter"
-              subtitle="Snap highlighter strokes cleanly along text lines"
-              value={highlighterStraightAssist}
-              onChange={setHighlighterStraightAssist}
-            />
-            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
-            <ToggleRow
               title="Left-Handed Layout Hints"
               subtitle="Optimize writing ergonomics for left-handed note-takers"
               value={leftHandedMode}
@@ -323,8 +722,34 @@ export function SettingsScreen() {
               onChange={setHapticsEnabled}
             />
           </View>
+
+          {/* GROUP 5: ABOUT */}
+          <View
+            style={[
+              styles.brandCard,
+              { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+            ]}
+          >
+            <HeartLogo size={42} />
+            <View style={{ marginLeft: spacing.md, flex: 1 }}>
+              <Text style={[styles.brandName, { color: palette.textPrimary }]}>I Love Notes</Text>
+              <Text style={[styles.brandSub, { color: palette.textSecondary }]}>
+                Local-first GPU Skia handwriting engine · Vector PDF export
+              </Text>
+            </View>
+          </View>
         </View>
       </ScrollView>
+    </View>
+  );
+}
+
+function SectionHeader({ icon, title }: { icon: React.ReactNode; title: string }) {
+  const { palette } = useTheme();
+  return (
+    <View style={styles.sectionHeaderRow}>
+      <View style={[styles.sectionIconPill, { backgroundColor: palette.accentSoft }]}>{icon}</View>
+      <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>{title}</Text>
     </View>
   );
 }
@@ -349,7 +774,10 @@ function ToggleRow({
       </View>
       <Switch
         value={value}
-        onValueChange={onChange}
+        onValueChange={(v) => {
+          void hapticSelection();
+          onChange(v);
+        }}
         trackColor={{ false: palette.bgSubtle, true: palette.accent }}
       />
     </View>
@@ -377,37 +805,132 @@ const styles = StyleSheet.create({
   },
   innerColumn: {
     width: '100%',
-    maxWidth: 600,
+    maxWidth: 620,
     alignSelf: 'center',
   },
-  brandCard: {
+  studioPreviewCard: {
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  previewCaptionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: spacing.md,
-    borderRadius: radii.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginBottom: spacing.lg,
+    justifyContent: 'space-between',
   },
-  brandName: {
-    fontSize: typography.size.heading,
+  previewTitle: {
+    fontSize: typography.size.body,
     fontWeight: typography.weight.semibold,
   },
-  brandSub: {
-    fontSize: typography.size.caption,
-    marginTop: 2,
+  previewBadge: {
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  previewBadgeText: {
+    fontSize: 11,
+    fontWeight: typography.weight.semibold,
+  },
+  miniEditorShell: {
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  miniHeader: {
+    height: 24,
+    paddingHorizontal: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  miniDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  miniTitleBar: {
+    width: 58,
+    height: 6,
+    borderRadius: 3,
+  },
+  miniPill: {
+    marginLeft: 'auto',
+    width: 28,
+    height: 10,
+    borderRadius: 5,
+  },
+  miniTopToolbar: {
+    height: 22,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  miniDeskArea: {
+    paddingVertical: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniSheetWrap: {
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  miniBottomBarWrap: {
+    paddingBottom: 6,
+    alignItems: 'center',
+  },
+  miniBottomToolbar: {
+    height: 20,
+    paddingHorizontal: 14,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  miniToolActive: {
+    width: 14,
+    height: 10,
+    borderRadius: 5,
+  },
+  miniToolDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginTop: 28,
+    marginBottom: spacing.xs,
+    paddingHorizontal: 2,
+  },
+  sectionIconPill: {
+    width: 26,
+    height: 26,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sectionTitle: {
     fontSize: typography.size.caption,
     fontWeight: typography.weight.semibold,
     letterSpacing: 0.8,
-    marginBottom: spacing.xs,
-    marginTop: spacing.md,
-    paddingHorizontal: spacing.xxs,
   },
   card: {
-    borderRadius: radii.lg,
+    borderRadius: radii.xl,
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.md,
+  },
+  groupFieldLabel: {
+    fontSize: typography.size.body,
+    fontWeight: typography.weight.semibold,
+    marginBottom: spacing.xs,
   },
   segmentedRow: {
     flexDirection: 'row',
@@ -426,12 +949,38 @@ const styles = StyleSheet.create({
   segmentText: {
     fontSize: typography.size.caption,
   },
+  accentRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
+  accentItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  accentCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accentLabel: {
+    fontSize: 11,
+  },
   toneSwatch: {
-    width: 12,
-    height: 12,
+    width: 13,
+    height: 13,
     borderRadius: radii.pill,
     borderWidth: 1,
     marginRight: spacing.xxs,
+  },
+  paperPreviewRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    paddingVertical: 2,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -448,6 +997,22 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: StyleSheet.hairlineWidth,
-    marginVertical: spacing.xs,
+    marginVertical: spacing.sm,
+  },
+  brandCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: spacing.md,
+    borderRadius: radii.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 28,
+  },
+  brandName: {
+    fontSize: typography.size.heading,
+    fontWeight: typography.weight.semibold,
+  },
+  brandSub: {
+    fontSize: typography.size.caption,
+    marginTop: 2,
   },
 });

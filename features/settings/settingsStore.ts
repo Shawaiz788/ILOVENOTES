@@ -16,7 +16,12 @@ import type {
   PenToolType,
   ViewMode,
 } from '../../data/models/types';
-import type { ThemeMode } from '../../ui/theme/tokens';
+import type {
+  AccentColorId,
+  DeskToneId,
+  ThemeMode,
+  ToolbarPlacement,
+} from '../../ui/theme/tokens';
 
 const SETTINGS_KEY = 'user_settings_v2';
 
@@ -38,6 +43,10 @@ export interface FeatureFlags {
 
 interface PersistedSettingsPayload {
   themeMode: ThemeMode;
+  accentColorId: AccentColorId;
+  deskToneId: DeskToneId;
+  toolbarPlacement: ToolbarPlacement;
+  smartDarkMode: boolean;
   stylusOnlyMode: boolean;
   autoDetectStylus: boolean;
   leftHandedMode: boolean;
@@ -61,6 +70,10 @@ export interface SettingsState extends PersistedSettingsPayload {
 
   hydrateSettings: () => Promise<void>;
   setThemeMode: (mode: ThemeMode) => void;
+  setAccentColorId: (accent: AccentColorId) => void;
+  setDeskToneId: (tone: DeskToneId) => void;
+  setToolbarPlacement: (placement: ToolbarPlacement) => void;
+  setSmartDarkMode: (enabled: boolean) => void;
   setStylusOnlyMode: (enabled: boolean) => void;
   setAutoDetectStylus: (enabled: boolean) => void;
   setLeftHandedMode: (enabled: boolean) => void;
@@ -83,6 +96,10 @@ export interface SettingsState extends PersistedSettingsPayload {
 function extractPersisted(state: SettingsState): PersistedSettingsPayload {
   return {
     themeMode: state.themeMode,
+    accentColorId: state.accentColorId,
+    deskToneId: state.deskToneId,
+    toolbarPlacement: state.toolbarPlacement,
+    smartDarkMode: state.smartDarkMode,
     stylusOnlyMode: state.stylusOnlyMode,
     autoDetectStylus: state.autoDetectStylus,
     leftHandedMode: state.leftHandedMode,
@@ -118,6 +135,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
   return {
     hydrated: false,
     themeMode: 'system',
+    accentColorId: 'rose',
+    deskToneId: 'linen',
+    toolbarPlacement: 'top',
+    smartDarkMode: false,
     stylusOnlyMode: false,
     autoDetectStylus: true,
     leftHandedMode: false,
@@ -166,6 +187,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     },
 
     setThemeMode: (themeMode) => update({ themeMode }),
+    setAccentColorId: (accentColorId) => update({ accentColorId }),
+    setDeskToneId: (deskToneId) => update({ deskToneId }),
+    setToolbarPlacement: (toolbarPlacement) => update({ toolbarPlacement }),
+    setSmartDarkMode: (smartDarkMode) => update({ smartDarkMode }),
     setStylusOnlyMode: (stylusOnlyMode) => update({ stylusOnlyMode }),
     setAutoDetectStylus: (autoDetectStylus) => update({ autoDetectStylus }),
     setLeftHandedMode: (leftHandedMode) => update({ leftHandedMode }),
