@@ -11,6 +11,7 @@ import type {
   CanvasObject,
   FavoritePenPreset,
   ImageObjectPayload,
+  InkEffectId,
   Notebook,
   PageContent,
   PageMetadata,
@@ -36,6 +37,7 @@ export type SaveStatus = 'saved' | 'saving' | 'dirty';
 interface ToolInkSetting {
   color: string;
   width: number;
+  inkEffect: InkEffectId;
 }
 
 export interface ActiveLassoState {
@@ -55,11 +57,11 @@ export interface EditorClipboard {
 }
 
 const DEFAULT_TOOL_SETTINGS: Record<PenToolType, ToolInkSetting> = {
-  fountain: { color: PEN_COLOR_SWATCHES[0], width: 2.8 },
-  ballpoint: { color: PEN_COLOR_SWATCHES[1], width: 2.4 },
-  brush: { color: PEN_COLOR_SWATCHES[2], width: 6.0 },
-  pencil: { color: '#3F434D', width: 2.2 },
-  highlighter: { color: HIGHLIGHTER_SWATCHES[0], width: 22 },
+  fountain: { color: PEN_COLOR_SWATCHES[0], width: 2.8, inkEffect: 'solid' },
+  ballpoint: { color: PEN_COLOR_SWATCHES[1], width: 2.4, inkEffect: 'solid' },
+  brush: { color: PEN_COLOR_SWATCHES[2], width: 6.0, inkEffect: 'solid' },
+  pencil: { color: '#3F434D', width: 2.2, inkEffect: 'solid' },
+  highlighter: { color: HIGHLIGHTER_SWATCHES[0], width: 22, inkEffect: 'solid' },
 };
 
 const historyByPage = new Map<string, HistoryManager>();
@@ -125,6 +127,7 @@ interface EditorState {
   setActiveTool: (tool: ToolType) => void;
   setActiveColor: (color: string) => void;
   setActiveWidth: (width: number) => void;
+  setActiveInkEffect: (effect: InkEffectId) => void;
   setEraserRadius: (radius: number) => void;
   setEraserHighlighterOnly: (only: boolean) => void;
   applyFavoritePen: (preset: FavoritePenPreset) => void;
@@ -416,6 +419,17 @@ export const useEditorStore = create<EditorState>((set, get) => {
         };
       }),
 
+    setActiveInkEffect: (inkEffect) =>
+      set((state) => {
+        const key = getActivePenKey(state.activeTool, state.lastPenTool);
+        return {
+          toolSettings: {
+            ...state.toolSettings,
+            [key]: { ...state.toolSettings[key], inkEffect },
+          },
+        };
+      }),
+
     setEraserRadius: (eraserRadius) => set({ eraserRadius }),
     setEraserHighlighterOnly: (eraserHighlighterOnly) => set({ eraserHighlighterOnly }),
 
@@ -427,7 +441,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selectedObject: null,
         toolSettings: {
           ...state.toolSettings,
-          [preset.tool]: { color: preset.color, width: preset.width },
+          [preset.tool]: {
+            color: preset.color,
+            width: preset.width,
+            inkEffect: preset.inkEffect ?? 'solid',
+          },
         },
       })),
 

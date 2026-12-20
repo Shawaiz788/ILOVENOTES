@@ -60,6 +60,7 @@ import type {
   BoundingBox,
   CanvasObject,
   ImageObjectPayload,
+  InkEffectId,
   PageMetadata,
   PenToolType,
   Stroke,
@@ -99,12 +100,11 @@ import {
 } from '../ink/lasso';
 import { detectScribbleToErase } from '../ink/scribbleDetector';
 import {
+  applyPostStrokeStabilization,
   buildSmoothCenterlineSvgPath,
   computeStrokeBBox,
-  simplifyPoints,
   simulatePressureFromVelocity,
   smoothOrSnapHeldStroke,
-  smoothStrokePoints,
   snapToStraightLine,
   stabilizeLivePoint,
   TOOL_DEFAULTS,
@@ -139,6 +139,7 @@ export interface SkiaPageCanvasProps {
   tool: ToolType;
   color: string;
   strokeWidth: number;
+  inkEffect: InkEffectId;
   eraserRadius: number;
   eraserHighlighterOnly: boolean;
   strokeSmoothingEnabled: boolean;
@@ -390,6 +391,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       tool,
       color,
       strokeWidth,
+      inkEffect,
       eraserRadius,
       eraserHighlighterOnly,
       strokeSmoothingEnabled,
@@ -428,6 +430,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const [hasDetectedStylus, setHasDetectedStylus] = useState(false);
     const [pullAddReady, setPullAddReady] = useState(false);
     const [cameraSnapshot, setCameraSnapshot] = useState({ zoom: 1, panX: 0, panY: 0 });
+
+    // If user explicitly switches to Touch + Pen (disabling stylusOnly & autoDetect), clear latched stylus flag!
+    const effectiveStylusDetected = !stylusOnlyMode && !autoDetectStylus ? false : hasDetectedStylus;
 
     const worldLayout = useMemo(
       () => computeMultiPageLayout(pages, viewMode, currentPageIndex),
@@ -753,13 +758,24 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           let bestIdx = currentPageIdxRef.current;
           let bestDist = Infinity;
           for (const r of rects) {
-            const dist = Math.hypot(
-              centerWorldX - (r.x + r.width * 0.5),
-              centerWorldY - (r.y + r.height * 0.5),
-            );
-            if (dist < bestDist) {
-              bestDist = dist;
-              bestIdx = r.pageIndex;
+            if (viewMode === 'vertical') {
+              const dist =
+                centerWorldY >= r.y && centerWorldY <= r.y + r.height
+                  ? 0
+                  : Math.abs(centerWorldY - (r.y + r.height * 0.5));
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestIdx = r.pageIndex;
+              }
+            } else {
+              const dist =
+                centerWorldX >= r.x && centerWorldX <= r.x + r.width
+                  ? 0
+                  : Math.abs(centerWorldX - (r.x + r.width * 0.5));
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestIdx = r.pageIndex;
+              }
             }
           }
           if (bestIdx !== currentPageIdxRef.current) {
@@ -767,7 +783,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           }
         }
       },
-      [baseFit.scale, viewport, onActivePageChange, onZoomChange, onCameraChange],
+      [baseFit.scale, viewport, viewMode, onActivePageChange, onZoomChange, onCameraChange],
     );
 
     const evaluatePullAddPage = useCallback(
@@ -999,7 +1015,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         onCanvasTapOutside?.();
 
         const pointerKind = classifyPointerType(pointerType);
-        if (pointerKind === 'stylus' && !hasDetectedStylus) {
+        if (pointerKind === 'stylus' && !hasDetectedStylus && autoDetectStylus) {
           setHasDetectedStylus(true);
           onStylusDetected?.();
         }
@@ -1009,7 +1025,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           tool,
           stylusOnlyMode,
           autoDetectStylus,
-          hasDetectedStylus: hasDetectedStylus || pointerKind === 'stylus',
+          hasDetectedStylus: effectiveStylusDetected || (autoDetectStylus && pointerKind === 'stylus'),
         });
 
         const worldPt = screenToWorld(sx, sy);
@@ -1183,6 +1199,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         panY,
         onCanvasTapOutside,
         hasDetectedStylus,
+        effectiveStylusDetected,
         onStylusDetected,
         tool,
         stylusOnlyMode,
@@ -1640,9 +1657,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             processedPoints = snapToStraightLine(rawPoints);
             isStraight = true;
           } else if (strokeSmoothingEnabled && stabilizerLevel > 0) {
-            const strength = Math.min(0.55, profile.smoothingStrength * (0.55 + (stabilizerLevel / 100) * 1.15));
-            const smoothed = smoothStrokePoints(rawPoints, strength);
-            processedPoints = simplifyPoints(smoothed, 0.12);
+            processedPoints = applyPostStrokeStabilization(
+              rawPoints,
+              stabilizerLevel,
+              profile.smoothingStrength,
+            );
           } else {
             processedPoints = rawPoints.slice();
           }
@@ -1658,6 +1677,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             bbox: computeStrokeBBox(processedPoints, strokeWidth * 1.5),
             createdAt: strokeStartTimeRef.current || Date.now(),
             isStraight,
+            inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
           });
         }
       },
@@ -1692,6 +1712,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         onCommitStroke,
         color,
         strokeWidth,
+        inkEffect,
       ],
     );
 
@@ -1986,32 +2007,78 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 );
               })}
 
-              {/* Layer 2: Live in-progress stroke on UI thread */}
+              {/* Layer 2: Live in-progress stroke on UI thread (with live Dotted/Dashed/Neon/Outline preview) */}
               {activeProfile ? (
-                <Path
-                  path={activeSkPath}
-                  style="stroke"
-                  color={adaptStrokeColorForSmartDark(
-                    color,
-                    activePage?.background ?? 'white',
-                    smartDarkMode,
+                <Group>
+                  {inkEffect === 'neon' && tool !== 'highlighter' ? (
+                    <>
+                      <Path
+                        path={activeSkPath}
+                        style="stroke"
+                        color={color}
+                        opacity={0.55}
+                        strokeWidth={strokeWidth * 2.5}
+                        strokeCap="round"
+                        strokeJoin="round"
+                      >
+                        <BlurMask blur={Math.max(3, strokeWidth)} style="normal" />
+                      </Path>
+                      <Path
+                        path={activeSkPath}
+                        style="stroke"
+                        color="#FFFFFF"
+                        opacity={0.92}
+                        strokeWidth={Math.max(1.2, strokeWidth * 0.5)}
+                        strokeCap="round"
+                        strokeJoin="round"
+                      />
+                    </>
+                  ) : (
+                    <Path
+                      path={activeSkPath}
+                      style="stroke"
+                      color={
+                        inkEffect === 'rainbow' && tool !== 'highlighter'
+                          ? '#FF4D9D'
+                          : adaptStrokeColorForSmartDark(
+                              color,
+                              activePage?.background ?? 'white',
+                              smartDarkMode,
+                            )
+                      }
+                      opacity={
+                        tool === 'highlighter' && smartDarkMode && activePage?.background !== 'dark'
+                          ? 0.36
+                          : activeProfile.opacity
+                      }
+                      strokeWidth={
+                        inkEffect === 'outline' && tool !== 'highlighter'
+                          ? Math.max(strokeWidth * 1.85, strokeWidth + 3)
+                          : strokeWidth
+                      }
+                      strokeCap={tool === 'highlighter' ? 'square' : 'round'}
+                      strokeJoin="round"
+                      blendMode={
+                        tool === 'highlighter' && smartDarkMode && activePage?.background !== 'dark'
+                          ? 'srcOver'
+                          : activeProfile.blendMode === 'multiply'
+                            ? 'multiply'
+                            : 'srcOver'
+                      }
+                    >
+                      {inkEffect === 'dotted' && tool !== 'highlighter' ? (
+                        <DashPathEffect intervals={[0.4, Math.max(strokeWidth * 2.25, 4)]} />
+                      ) : inkEffect === 'dashed' && tool !== 'highlighter' ? (
+                        <DashPathEffect
+                          intervals={[
+                            Math.max(strokeWidth * 3.2, 7),
+                            Math.max(strokeWidth * 2.0, 5),
+                          ]}
+                        />
+                      ) : null}
+                    </Path>
                   )}
-                  opacity={
-                    tool === 'highlighter' && smartDarkMode && activePage?.background !== 'dark'
-                      ? 0.36
-                      : activeProfile.opacity
-                  }
-                  strokeWidth={strokeWidth}
-                  strokeCap={tool === 'highlighter' ? 'square' : 'round'}
-                  strokeJoin="round"
-                  blendMode={
-                    tool === 'highlighter' && smartDarkMode && activePage?.background !== 'dark'
-                      ? 'srcOver'
-                      : activeProfile.blendMode === 'multiply'
-                        ? 'multiply'
-                        : 'srcOver'
-                  }
-                />
+                </Group>
               ) : null}
 
               {/* Layer 3: Live freeform Lasso path */}
@@ -2143,24 +2210,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             </Group>
           </Canvas>
         </GestureDetector>
-
-        {/* Subtle Page Number Margin Badges in Vertical / Horizontal Multi-Page Modes */}
-        {viewMode !== 'single' && pages.length > 1
-          ? visibleRects.map((rect) => {
-              const badgeTop = cameraSnapshot.panY + rect.y * totalScaleScreen - 20;
-              const badgeLeft = cameraSnapshot.panX + rect.x * totalScaleScreen;
-              if (badgeTop < -24 || badgeTop > viewport.height) return null;
-              return (
-                <View
-                  key={`badge_${rect.pageId}`}
-                  pointerEvents="none"
-                  style={[styles.pageTag, { top: badgeTop, left: badgeLeft }]}
-                >
-                  <Text style={styles.pageTagText}>Page {rect.pageIndex + 1}</Text>
-                </View>
-              );
-            })
-          : null}
 
         {/* Tappable "+ Add Page" ghost card cleanly resting after the last page */}
         {viewMode === 'vertical' && lastRect && viewport.width > 0 ? (

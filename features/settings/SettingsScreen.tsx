@@ -11,7 +11,7 @@
  *   5. About I Love Notes
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -85,6 +85,7 @@ export function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const layout = useLayout();
   const { palette, resolvedTheme, themeMode, setThemeMode } = useTheme();
+  const [isSliding, setIsSliding] = useState(false);
 
   const {
     accentColorId,
@@ -155,6 +156,7 @@ export function SettingsScreen() {
       </View>
 
       <ScrollView
+        scrollEnabled={!isSliding}
         contentContainerStyle={[
           styles.content,
           {
@@ -672,6 +674,8 @@ export function SettingsScreen() {
               step={5}
               value={stabilizerLevel}
               onChange={setStabilizerLevel}
+              onSlidingStart={() => setIsSliding(true)}
+              onSlidingEnd={() => setIsSliding(false)}
             />
             <View style={styles.segmentedRow}>
               {STABILIZER_PRESETS.map((p) => {
@@ -721,6 +725,8 @@ export function SettingsScreen() {
               step={50}
               value={holdToSnapDelayMs}
               onChange={(v) => setHoldToSnapDelayMs(v < 180 ? 0 : v)}
+              onSlidingStart={() => setIsSliding(true)}
+              onSlidingEnd={() => setIsSliding(false)}
             />
             <View style={styles.segmentedRow}>
               {HOLD_SNAP_PRESETS.map((p) => {
@@ -771,6 +777,8 @@ export function SettingsScreen() {
               step={100}
               value={laserDurationMs}
               onChange={setLaserDurationMs}
+              onSlidingStart={() => setIsSliding(true)}
+              onSlidingEnd={() => setIsSliding(false)}
             />
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />

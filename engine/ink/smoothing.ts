@@ -396,10 +396,12 @@ export const HOLD_SNAP_PRESETS: { id: string; label: string; delayMs: number }[]
 ];
 
 /**
- * Real-time velocity-adaptive stroke stabilizer (One-Euro style low-pass filter).
- * - `stabilizerLevel === 0`: exact raw pointer coordinates (zero smoothing).
- * - `20` (Basic) -> `40` (Soft) -> `68` (Silky) -> `90` (Fluid): progressively
- *   stronger hand-tremor damping while fast intentional strokes stay responsive.
+ * Real-time rope / StreamLine stabilizer (Procreate & CollaNote style).
+ * - `0` (Off): exact raw pointer coordinates (zero smoothing).
+ * - `20` (Basic): crisp anti-jitter filtering.
+ * - `40` (Soft): gentle pull with small 2.2pt rope slack.
+ * - `68` (Silky): unmistakable weighted pull-string (7pt rope + smooth inertia).
+ * - `90–100` (Fluid): heavy calligraphy StreamLine (14pt rope + ultra-silky glide).
  */
 export function stabilizeLivePoint(
   prev: StrokePoint | null,
@@ -411,18 +413,79 @@ export function stabilizeLivePoint(
     return { x: raw.x, y: raw.y };
   }
   const s = clamp(stabilizerLevel / 100, 0, 1);
-  const dist = distanceBetween(prev, raw);
-  const speed = dist / Math.max(dtMs, 4); // pt per ms
+  const dx = raw.x - prev.x;
+  const dy = raw.y - prev.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.001) return { x: prev.x, y: prev.y };
 
-  // Base alpha decreases as stabilizer increases; fast movement boosts alpha slightly so it never feels sluggish
-  const minAlpha = 0.88 - s * 0.74; // 0.88 (low) .. 0.14 (fluid)
-  const speedBoost = clamp(speed * 0.18, 0, 0.24);
-  const alpha = clamp(minAlpha + speedBoost, 0.12, 0.95);
+  // Progressive pull-string rope deadzone (kicks in smoothly above Basic)
+  const ropeRadius = s <= 0.2 ? 0 : Math.pow((s - 0.2) / 0.8, 1.35) * 15;
+  if (ropeRadius > 0 && dist <= ropeRadius) {
+    const creep = 0.06 * (1 - s * 0.5);
+    return {
+      x: prev.x + dx * creep,
+      y: prev.y + dy * creep,
+    };
+  }
+
+  // Pull target sits at the taut end of the virtual rope behind the cursor
+  const effectiveDist = Math.max(0, dist - ropeRadius * 0.82);
+  const pullTargetX = prev.x + (dx / dist) * effectiveDist;
+  const pullTargetY = prev.y + (dy / dist) * effectiveDist;
+
+  // Exponential glide factor — strongly differentiated across Basic / Soft / Silky / Fluid
+  const speed = dist / Math.max(dtMs, 4);
+  const baseAlpha = Math.pow(1 - s, 1.75) * 0.72 + 0.07;
+  const speedBoost = clamp(speed * 0.06, 0, 0.09);
+  const alpha = clamp(baseAlpha + speedBoost, 0.06, 0.88);
 
   return {
-    x: prev.x + (raw.x - prev.x) * alpha,
-    y: prev.y + (raw.y - prev.y) * alpha,
+    x: prev.x + (pullTargetX - prev.x) * alpha,
+    y: prev.y + (pullTargetY - prev.y) * alpha,
   };
+}
+
+/**
+ * Multi-pass post-stroke StreamLine smoothing scaled clearly to `stabilizerLevel`.
+ * Preserves sharp handwriting turns at Basic/Soft and creates sweeping calligraphic
+ * curves at Silky/Fluid.
+ */
+export function applyPostStrokeStabilization(
+  points: StrokePoint[],
+  stabilizerLevel: number,
+  baseStrength = 0.22,
+): StrokePoint[] {
+  if (points.length <= 2 || stabilizerLevel <= 0) {
+    return points.slice();
+  }
+  const s = clamp(stabilizerLevel / 100, 0, 1);
+  const passes = s <= 0.25 ? 1 : s <= 0.5 ? 2 : s <= 0.75 ? 4 : 7;
+  const passStrength = clamp(baseStrength + s * 0.42, 0.18, 0.65);
+
+  let current = points.slice();
+  for (let p = 0; p < passes; p++) {
+    if (s >= 0.6) {
+      const nextPts: StrokePoint[] = [current[0]!];
+      const w = clamp(0.26 + (s - 0.5) * 0.52, 0.26, 0.52);
+      for (let i = 1; i < current.length - 1; i++) {
+        const a = current[i - 1]!;
+        const b = current[i]!;
+        const c = current[i + 1]!;
+        nextPts.push({
+          x: b.x * (1 - w) + (a.x + c.x) * 0.5 * w,
+          y: b.y * (1 - w) + (a.y + c.y) * 0.5 * w,
+          pressure: b.pressure * 0.6 + (a.pressure + c.pressure) * 0.2,
+          tilt: b.tilt,
+          t: b.t,
+        });
+      }
+      nextPts.push(current[current.length - 1]!);
+      current = nextPts;
+    } else {
+      current = smoothStrokePoints(current, passStrength);
+    }
+  }
+  return simplifyPoints(current, s >= 0.6 ? 0.22 : 0.12);
 }
 
 export type HoldSnapKind =

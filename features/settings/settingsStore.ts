@@ -10,6 +10,7 @@ import { createId } from '../../data/models/id';
 import type {
   FavoriteDockPosition,
   FavoritePenPreset,
+  InkEffectId,
   PaperBackgroundId,
   PaperSizeId,
   PaperTemplateId,
@@ -94,7 +95,13 @@ export interface SettingsState extends PersistedSettingsPayload {
   setDefaultPaperSize: (size: PaperSizeId) => void;
   setDefaultTemplateId: (template: PaperTemplateId) => void;
   setDefaultViewMode: (mode: ViewMode) => void;
-  addFavoritePen: (tool: PenToolType, color: string, width: number, label?: string) => void;
+  addFavoritePen: (
+    tool: PenToolType,
+    color: string,
+    width: number,
+    label?: string,
+    inkEffect?: InkEffectId,
+  ) => boolean;
   removeFavoritePen: (id: string) => void;
   setFavoriteDockPosition: (pos: FavoriteDockPosition) => void;
   setShowFavoriteDock: (show: boolean) => void;
@@ -248,16 +255,34 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     setDefaultTemplateId: (defaultTemplateId) => update({ defaultTemplateId }),
     setDefaultViewMode: (defaultViewMode) => update({ defaultViewMode }),
 
-    addFavoritePen: (tool, color, width, label) => {
+    addFavoritePen: (tool, color, width, label, inkEffect = 'solid') => {
       const current = get().favoritePens;
+      const normWidth = Number(width.toFixed(1));
+      const normColor = color.toLowerCase();
+      const normEffect: InkEffectId = inkEffect ?? 'solid';
+
+      const alreadyExists = current.some(
+        (p) =>
+          p.tool === tool &&
+          p.color.toLowerCase() === normColor &&
+          Math.abs(p.width - normWidth) < 0.05 &&
+          (p.inkEffect ?? 'solid') === normEffect,
+      );
+      if (alreadyExists) {
+        return false;
+      }
+
+      const fxTag = normEffect !== 'solid' ? ` ${normEffect[0]!.toUpperCase()}${normEffect.slice(1)}` : '';
       const preset: FavoritePenPreset = {
         id: createId('fav'),
-        label: label ?? `${tool[0]!.toUpperCase()}${tool.slice(1)} ${width.toFixed(1)}`,
+        label: label ?? `${tool[0]!.toUpperCase()}${tool.slice(1)}${fxTag} ${normWidth.toFixed(1)}`,
         tool,
         color,
-        width: Number(width.toFixed(1)),
+        width: normWidth,
+        inkEffect: normEffect,
       };
       update({ favoritePens: [preset, ...current].slice(0, 8) });
+      return true;
     },
 
     removeFavoritePen: (id) => {

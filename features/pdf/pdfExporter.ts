@@ -486,8 +486,84 @@ function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): 
   if (stroke.points.length === 0) return;
 
   const profile = TOOL_DEFAULTS[stroke.tool];
+  const effect = stroke.inkEffect ?? 'solid';
   const color = parseHexToPdfRgb(stroke.color);
   const blendMode = stroke.blendMode === 'multiply' ? BlendMode.Multiply : BlendMode.Normal;
+
+  if (effect === 'dotted' || effect === 'dashed') {
+    const svgPath = buildSmoothCenterlineSvgPath(stroke.points);
+    if (!svgPath) return;
+    pdfPage.drawSvgPath(svgPath, {
+      x: 0,
+      y: pageHeight,
+      scale: 1,
+      borderColor: color,
+      borderWidth: stroke.width,
+      borderOpacity: stroke.opacity,
+      borderLineCap: LineCapStyle.Round,
+      borderDashArray:
+        effect === 'dotted'
+          ? [0.6, Math.max(stroke.width * 2.2, 4)]
+          : [Math.max(stroke.width * 3.2, 7), Math.max(stroke.width * 2.0, 5)],
+      blendMode,
+    });
+    return;
+  }
+
+  if (effect === 'neon') {
+    const svgPath = buildSmoothCenterlineSvgPath(stroke.points);
+    if (!svgPath) return;
+    pdfPage.drawSvgPath(svgPath, {
+      x: 0,
+      y: pageHeight,
+      scale: 1,
+      borderColor: color,
+      borderWidth: stroke.width * 2.2,
+      borderOpacity: 0.3,
+      borderLineCap: LineCapStyle.Round,
+    });
+    pdfPage.drawSvgPath(svgPath, {
+      x: 0,
+      y: pageHeight,
+      scale: 1,
+      borderColor: color,
+      borderWidth: stroke.width * 1.25,
+      borderOpacity: 0.95,
+      borderLineCap: LineCapStyle.Round,
+    });
+    pdfPage.drawSvgPath(svgPath, {
+      x: 0,
+      y: pageHeight,
+      scale: 1,
+      borderColor: rgb(1, 1, 1),
+      borderWidth: Math.max(1, stroke.width * 0.45),
+      borderOpacity: 0.9,
+      borderLineCap: LineCapStyle.Round,
+    });
+    return;
+  }
+
+  if (effect === 'outline') {
+    const svgPath = buildSmoothCenterlineSvgPath(stroke.points);
+    if (!svgPath) return;
+    pdfPage.drawSvgPath(svgPath, {
+      x: 0,
+      y: pageHeight,
+      scale: 1,
+      borderColor: color,
+      borderWidth: Math.max(stroke.width * 1.9, stroke.width + 3),
+      borderLineCap: LineCapStyle.Round,
+    });
+    pdfPage.drawSvgPath(svgPath, {
+      x: 0,
+      y: pageHeight,
+      scale: 1,
+      borderColor: rgb(1, 1, 1),
+      borderWidth: Math.max(1.2, stroke.width * 1.05),
+      borderLineCap: LineCapStyle.Round,
+    });
+    return;
+  }
 
   if (profile.usesVariableWidth) {
     const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool);

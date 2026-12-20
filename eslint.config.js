@@ -29,8 +29,8 @@ module.exports = [
     },
   },
   {
-    // Reanimated SharedValues (.value) and Skia gesture worklets are intentionally mutable outside React render
-    files: ['engine/rendering/SkiaPageCanvas*.tsx'],
+    // Reanimated SharedValues (.value) and Gesture Handler worklets are intentionally mutable outside React render
+    files: ['engine/rendering/SkiaPageCanvas*.tsx', 'features/editor/RulerOverlay.tsx'],
     rules: {
       'react-hooks/immutability': 'off',
       'react-hooks/refs': 'off',

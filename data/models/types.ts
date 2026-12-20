@@ -18,6 +18,17 @@ export type ToolType =
 
 export type PenToolType = 'fountain' | 'ballpoint' | 'brush' | 'pencil' | 'highlighter';
 
+export type InkEffectId =
+  | 'solid'
+  | 'dotted'
+  | 'dashed'
+  | 'rainbow'
+  | 'neon'
+  | 'glitter'
+  | 'shadow'
+  | 'outline'
+  | 'gradient';
+
 export type PaperSizeId = 'a4' | 'a5' | 'letter';
 
 export type PaperTemplateId = 'blank' | 'lined' | 'grid' | 'dotted' | 'cornell' | 'todo';
@@ -77,6 +88,8 @@ export interface Stroke {
   createdAt: number;
   /** Optional straight-line snap flag (e.g. highlighter straight assist) */
   isStraight?: boolean;
+  /** Optional creative ink effect (Goodnotes 6 Dotted/Dashed + CollaNote Rainbow/Neon/Glitter/Shadow/Outline/Gradient) */
+  inkEffect?: InkEffectId;
 }
 
 /**
@@ -230,6 +243,7 @@ export interface FavoritePenPreset {
   tool: PenToolType;
   color: string;
   width: number;
+  inkEffect?: InkEffectId;
 }
 
 export interface PaperSizeSpec {

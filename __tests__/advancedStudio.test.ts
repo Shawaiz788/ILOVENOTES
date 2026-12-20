@@ -1,4 +1,4 @@
-import type { CanvasObject, PageMetadata, StrokePoint } from '../data/models/types';
+import type { CanvasObject, PageMetadata, Stroke, StrokePoint } from '../data/models/types';
 import { decidePointerAction } from '../engine/gestures/palmRejection';
 import {
   hitTestRulerEdge,
@@ -6,8 +6,14 @@ import {
   snapRulerAngle,
   type RulerState,
 } from '../engine/gestures/rulerMath';
+import { deserializePageContent, serializePageContent } from '../engine/ink/serializer';
 import { buildShapeSvgPath, SHAPE_CATALOG } from '../engine/ink/shapes';
-import { smoothOrSnapHeldStroke, stabilizeLivePoint } from '../engine/ink/smoothing';
+import {
+  applyPostStrokeStabilization,
+  computeStrokeBBox,
+  smoothOrSnapHeldStroke,
+  stabilizeLivePoint,
+} from '../engine/ink/smoothing';
 import { buildNotebookPdfBytes } from '../features/pdf/pdfExporter';
 
 jest.mock('expo-file-system', () => ({
@@ -158,6 +164,96 @@ describe('Real-Time Pen Stabilizer Physics', () => {
     expect(softPt.x).toBeLessThan(raw.x);
     expect(fluidPt.x).toBeGreaterThan(prev.x);
     expect(fluidPt.x).toBeLessThan(softPt.x);
+
+    // Post-stroke StreamLine smoothing noticeably reduces zig-zag hand tremor from Off -> Soft -> Fluid
+    const jittery: StrokePoint[] = Array.from({ length: 30 }, (_, i) => ({
+      x: 20 + i * 8,
+      y: 100 + (i % 2 === 0 ? 7 : -7),
+      pressure: 0.5,
+      tilt: 0,
+      t: i * 16,
+    }));
+    const variance = (pts: StrokePoint[]) =>
+      pts.reduce((acc, p) => acc + Math.abs(p.y - 100), 0) / pts.length;
+    const rawVar = variance(applyPostStrokeStabilization(jittery, 0));
+    const softVar = variance(applyPostStrokeStabilization(jittery, 40));
+    const fluidVar = variance(applyPostStrokeStabilization(jittery, 90));
+    expect(softVar).toBeLessThan(rawVar);
+    expect(fluidVar).toBeLessThan(softVar * 0.45);
+  });
+});
+
+describe('Fancy Ink Effects Serialization, PDF Export & Touch+Pen Override', () => {
+  test('round-trips fancy inkEffect in .ilnp serializer and exports dotted/neon/outline to PDF', async () => {
+    const pts: StrokePoint[] = [
+      { x: 40, y: 80, pressure: 0.5, tilt: 0, t: 0 },
+      { x: 180, y: 120, pressure: 0.6, tilt: 0, t: 40 },
+    ];
+    const strokes: Stroke[] = (['dotted', 'dashed', 'rainbow', 'neon', 'outline'] as const).map(
+      (fx, idx) => ({
+        id: `stk_${fx}_${idx}`,
+        tool: 'fountain',
+        color: '#E2556E',
+        width: 3.2,
+        opacity: 1,
+        blendMode: 'srcOver',
+        points: pts,
+        bbox: computeStrokeBBox(pts, 4),
+        createdAt: 1000 + idx,
+        inkEffect: fx,
+      }),
+    );
+
+    const raw = serializePageContent({
+      version: 1,
+      pageId: 'pg_fx',
+      strokes,
+      objects: [],
+      updatedAt: 2000,
+    });
+    const decoded = deserializePageContent(raw, 'pg_fx');
+    expect(decoded.strokes.map((s) => s.inkEffect)).toEqual([
+      'dotted',
+      'dashed',
+      'rainbow',
+      'neon',
+      'outline',
+    ]);
+
+    const page: PageMetadata = {
+      id: 'pg_fx',
+      notebookId: 'nb_fx',
+      pageIndex: 0,
+      templateId: 'blank',
+      paperSize: 'a4',
+      width: 595,
+      height: 842,
+      background: 'white',
+      rotation: 0,
+      lineSpacing: 28,
+      strokeCount: strokes.length,
+      dataPath: 'pg_fx.ilnp',
+      thumbnailPath: null,
+      updatedAt: 2000,
+    };
+    const pdfBytes = await buildNotebookPdfBytes(
+      { title: 'Fancy Pens PDF' },
+      [page],
+      { pg_fx: decoded },
+    );
+    expect(pdfBytes.byteLength).toBeGreaterThan(500);
+  });
+
+  test('Touch + Pen override allows touch drawing even after stylus was previously detected', () => {
+    expect(
+      decidePointerAction({
+        pointerKind: 'touch',
+        tool: 'fountain',
+        stylusOnlyMode: false,
+        autoDetectStylus: false,
+        hasDetectedStylus: true,
+      }),
+    ).toBe('draw');
   });
 });
 

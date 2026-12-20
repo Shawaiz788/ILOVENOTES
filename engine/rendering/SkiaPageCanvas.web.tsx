@@ -54,6 +54,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       tool,
       color,
       strokeWidth,
+      inkEffect,
       eraserRadius,
       eraserHighlighterOnly,
       strokeSmoothingEnabled,
@@ -351,6 +352,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           bbox: computeStrokeBBox(pts, strokeWidth * 1.5),
           createdAt: strokeStartRef.current || Date.now(),
           isStraight,
+          inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
         });
       }
     };

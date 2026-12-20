@@ -208,6 +208,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const [lassoRecolorOpen, setLassoRecolorOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [pageIndicatorVisible, setPageIndicatorVisible] = useState(false);
+  const pageIndicatorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [canvasMeta, setCanvasMeta] = useState<{
     camera: SkiaCameraState;
     worldLayout: MultiPageWorldLayout;
@@ -230,6 +232,26 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
     }, 2600);
+  }, []);
+
+  const handleActivePageScrollChange = useCallback(
+    (index: number) => {
+      setCurrentPageIndexPassive(index);
+      if (pages.length > 1) {
+        setPageIndicatorVisible(true);
+        if (pageIndicatorTimerRef.current) clearTimeout(pageIndicatorTimerRef.current);
+        pageIndicatorTimerRef.current = setTimeout(() => {
+          setPageIndicatorVisible(false);
+        }, 1100);
+      }
+    },
+    [setCurrentPageIndexPassive, pages.length],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pageIndicatorTimerRef.current) clearTimeout(pageIndicatorTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -441,6 +463,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       : lastPenTool;
   const activeColor = toolSettings[activePenKey].color;
   const activeWidth = toolSettings[activePenKey].width;
+  const activeInkEffect = toolSettings[activePenKey].inkEffect ?? 'solid';
 
   // Check if a table object is inside current lasso selection so we can show "Edit Table"
   const selectedTableObj = useMemo(() => {
@@ -649,6 +672,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 : 'Touch + Pen writing enabled',
             )
           }
+          onFavoritePinResult={(added) =>
+            showToast(added ? 'Saved pen to global favorites' : 'Already in your favorites')
+          }
         />
       ) : null}
 
@@ -702,6 +728,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 tool={activeTool}
                 color={activeColor}
                 strokeWidth={activeWidth}
+                inkEffect={activeInkEffect}
                 eraserRadius={eraserRadius}
                 eraserHighlighterOnly={eraserHighlighterOnly}
                 strokeSmoothingEnabled={strokeSmoothingEnabled}
@@ -734,7 +761,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 }}
                 onPreviewPageState={previewPageState}
                 onCommitPageState={commitPageState}
-                onActivePageChange={setCurrentPageIndexPassive}
+                onActivePageChange={handleActivePageScrollChange}
                 onPullAddPage={() => {
                   void handlePullAddPage();
                 }}
@@ -831,11 +858,20 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   activeTool={activeTool}
                   activeColor={activeColor}
                   activeWidth={activeWidth}
+                  activeInkEffect={activeInkEffect}
                   toolbarAtBottom={!isToolbarTop}
                   onSelectPreset={applyFavoritePen}
                   onAddCurrent={() => {
-                    addFavoritePen(activePenKey, activeColor, activeWidth);
-                    showToast('Saved pen to global favorites');
+                    const added = addFavoritePen(
+                      activePenKey,
+                      activeColor,
+                      activeWidth,
+                      undefined,
+                      activeInkEffect,
+                    );
+                    showToast(
+                      added ? 'Saved pen to global favorites' : 'Already in your favorites',
+                    );
                   }}
                   onRemovePreset={removeFavoritePen}
                   onChangePosition={(pos) => {
@@ -1097,6 +1133,25 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
               )}
             </>
           )}
+
+          {/* Clean Fixed-Position Scroll Page Indicator Pill */}
+          {pageIndicatorVisible && pages.length > 1 && !toastMessage ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.scrollPagePill,
+                createSoftShadow(palette, 'sm'),
+                {
+                  backgroundColor: palette.bgSurface,
+                  borderColor: palette.border,
+                },
+              ]}
+            >
+              <Text style={[styles.hudText, { color: palette.textPrimary }]}>
+                Page {currentPageIndex + 1} of {pages.length}
+              </Text>
+            </View>
+          ) : null}
 
           {/* Feedback Toast */}
           {toastMessage ? (
@@ -1547,5 +1602,15 @@ const styles = StyleSheet.create({
   toastText: {
     fontSize: typography.size.caption,
     fontWeight: typography.weight.semibold,
+  },
+  scrollPagePill: {
+    position: 'absolute',
+    top: spacing.sm,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    zIndex: 22,
   },
 });

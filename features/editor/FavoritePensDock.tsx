@@ -19,7 +19,11 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Move, Plus } from 'lucide-react-native';
-import type { FavoriteDockPosition, FavoritePenPreset } from '../../data/models/types';
+import type {
+  FavoriteDockPosition,
+  FavoritePenPreset,
+  InkEffectId,
+} from '../../data/models/types';
 import { PenToolSymbol } from '../../ui/components/ToolIcons';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
@@ -36,6 +40,7 @@ interface FavoritePensDockProps {
   activeTool: string;
   activeColor: string;
   activeWidth: number;
+  activeInkEffect: InkEffectId;
   toolbarAtBottom: boolean;
   onSelectPreset: (preset: FavoritePenPreset) => void;
   onAddCurrent: () => void;
@@ -58,6 +63,7 @@ export function FavoritePensDock({
   activeTool,
   activeColor,
   activeWidth,
+  activeInkEffect,
   toolbarAtBottom,
   onSelectPreset,
   onAddCurrent,
@@ -136,7 +142,8 @@ export function FavoritePensDock({
               const isSelected =
                 activeTool === preset.tool &&
                 activeColor.toLowerCase() === preset.color.toLowerCase() &&
-                Math.abs(activeWidth - preset.width) < 0.6;
+                Math.abs(activeWidth - preset.width) < 0.6 &&
+                (preset.inkEffect ?? 'solid') === activeInkEffect;
               return (
                 <Pressable
                   key={preset.id}

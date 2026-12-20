@@ -10,20 +10,24 @@
 
 import {
   BlendMode,
+  BlurStyle,
   PaintStyle,
   Skia,
   StrokeCap,
   StrokeJoin,
+  TileMode,
   type SkCanvas,
   type SkPicture,
 } from '@shopify/react-native-skia';
 import type {
   CanvasObject,
+  InkEffectId,
   PageMetadata,
   ShapeObjectPayload,
   Stroke,
   TableObjectPayload,
 } from '../../data/models/types';
+import { hexToHsv, hsvToHex } from '../../ui/theme/colorMath';
 import { buildShapeSvgPath } from '../ink/shapes';
 import {
   adaptStrokeColorForSmartDark,
@@ -314,6 +318,34 @@ function drawShapeObject(
   canvas.restore();
 }
 
+const RAINBOW_SPECTRUM_HEX = [
+  '#FF3B5C',
+  '#FF8A2B',
+  '#FFD426',
+  '#2AD17E',
+  '#2E90FF',
+  '#8B5CF6',
+  '#FF4D9D',
+];
+
+function buildGradientTriad(baseHex: string): string[] {
+  const { h, s, v } = hexToHsv(baseHex);
+  const sat = Math.max(s, 0.55);
+  const val = Math.max(v, 0.65);
+  const mid = hsvToHex((h + 42) % 360, Math.min(1, sat * 0.95), Math.min(1, val * 1.05));
+  const end = hsvToHex((h + 95) % 360, Math.min(1, sat * 0.88), Math.min(1, val * 1.1));
+  return [baseHex, mid, end];
+}
+
+function deterministicHash(seed: string, idx: number): number {
+  let h = 2166136261 ^ idx;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 10000) / 10000;
+}
+
 function drawCommittedStroke(
   canvas: SkCanvas,
   stroke: Stroke,
@@ -323,18 +355,152 @@ function drawCommittedStroke(
   if (stroke.points.length === 0) return;
 
   const profile = TOOL_DEFAULTS[stroke.tool];
+  const effect: InkEffectId = stroke.inkEffect ?? 'solid';
   const isSmartDarkInverted = smartDarkActive && page.background !== 'dark';
   const effectiveColor = adaptStrokeColorForSmartDark(
     stroke.color,
     page.background,
     smartDarkActive,
   );
+  const paper = getEffectivePaperPalette(page.background, smartDarkActive);
+
+  const centerSvg = buildSmoothCenterlineSvgPath(stroke.points);
+  const centerPath = centerSvg ? Skia.Path.MakeFromSVGString(centerSvg) : null;
+
+  const b = stroke.bbox;
+  const spanW = Math.max(b.maxX - b.minX, 36);
+  const spanH = Math.max(b.maxY - b.minY, 36);
+  const gradStart = { x: b.minX, y: b.minY };
+  const gradEnd = { x: b.minX + spanW, y: b.minY + spanH * 0.65 };
+
+  const makeRainbowShader = () =>
+    Skia.Shader.MakeLinearGradient(
+      gradStart,
+      gradEnd,
+      RAINBOW_SPECTRUM_HEX.map((c) => Skia.Color(c)),
+      null,
+      TileMode.Mirror,
+    );
+
+  const makeDualGradientShader = () =>
+    Skia.Shader.MakeLinearGradient(
+      gradStart,
+      gradEnd,
+      buildGradientTriad(effectiveColor).map((c) => Skia.Color(c)),
+      null,
+      TileMode.Mirror,
+    );
+
+  // 1. DOTTED & DASHED (Goodnotes 6 / CollaNote pattern pens)
+  if ((effect === 'dotted' || effect === 'dashed') && centerPath) {
+    const paint = Skia.Paint();
+    paint.setAntiAlias(true);
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setColor(Skia.Color(effectiveColor));
+    paint.setAlphaf(stroke.opacity);
+    paint.setStrokeWidth(stroke.width);
+    paint.setStrokeCap(StrokeCap.Round);
+    paint.setStrokeJoin(StrokeJoin.Round);
+    paint.setPathEffect(
+      effect === 'dotted'
+        ? Skia.PathEffect.MakeDash([0.4, Math.max(stroke.width * 2.25, 4)], 0)
+        : Skia.PathEffect.MakeDash(
+            [Math.max(stroke.width * 3.2, 7), Math.max(stroke.width * 2.0, 5)],
+            0,
+          ),
+    );
+    canvas.drawPath(centerPath, paint);
+    return;
+  }
+
+  // 2. NEON GLOW (CollaNote fluorescent glow pen)
+  if (effect === 'neon' && centerPath) {
+    const glowPaint = Skia.Paint();
+    glowPaint.setAntiAlias(true);
+    glowPaint.setStyle(PaintStyle.Stroke);
+    glowPaint.setColor(Skia.Color(effectiveColor));
+    glowPaint.setAlphaf(0.58);
+    glowPaint.setStrokeWidth(stroke.width * 2.7);
+    glowPaint.setStrokeCap(StrokeCap.Round);
+    glowPaint.setStrokeJoin(StrokeJoin.Round);
+    glowPaint.setMaskFilter(
+      Skia.MaskFilter.MakeBlur(BlurStyle.Normal, Math.max(3, stroke.width * 1.15), true),
+    );
+    canvas.drawPath(centerPath, glowPaint);
+
+    const midPaint = Skia.Paint();
+    midPaint.setAntiAlias(true);
+    midPaint.setStyle(PaintStyle.Stroke);
+    midPaint.setColor(Skia.Color(effectiveColor));
+    midPaint.setAlphaf(0.95);
+    midPaint.setStrokeWidth(stroke.width * 1.35);
+    midPaint.setStrokeCap(StrokeCap.Round);
+    midPaint.setStrokeJoin(StrokeJoin.Round);
+    canvas.drawPath(centerPath, midPaint);
+
+    const corePaint = Skia.Paint();
+    corePaint.setAntiAlias(true);
+    corePaint.setStyle(PaintStyle.Stroke);
+    corePaint.setColor(Skia.Color('#FFFFFF'));
+    corePaint.setAlphaf(0.92);
+    corePaint.setStrokeWidth(Math.max(1.1, stroke.width * 0.48));
+    corePaint.setStrokeCap(StrokeCap.Round);
+    corePaint.setStrokeJoin(StrokeJoin.Round);
+    canvas.drawPath(centerPath, corePaint);
+    return;
+  }
+
+  // 3. OUTLINE / HOLLOW BUBBLE PEN (CollaNote header lettering pen)
+  if (effect === 'outline' && centerPath) {
+    const outerPaint = Skia.Paint();
+    outerPaint.setAntiAlias(true);
+    outerPaint.setStyle(PaintStyle.Stroke);
+    outerPaint.setColor(Skia.Color(effectiveColor));
+    outerPaint.setStrokeWidth(Math.max(stroke.width * 1.9, stroke.width + 3.2));
+    outerPaint.setStrokeCap(StrokeCap.Round);
+    outerPaint.setStrokeJoin(StrokeJoin.Round);
+    canvas.drawPath(centerPath, outerPaint);
+
+    const innerPaint = Skia.Paint();
+    innerPaint.setAntiAlias(true);
+    innerPaint.setStyle(PaintStyle.Stroke);
+    innerPaint.setColor(Skia.Color(paper.fill));
+    innerPaint.setStrokeWidth(Math.max(1.2, stroke.width * 1.05));
+    innerPaint.setStrokeCap(StrokeCap.Round);
+    innerPaint.setStrokeJoin(StrokeJoin.Round);
+    canvas.drawPath(centerPath, innerPaint);
+    return;
+  }
+
+  // 4. 3D SHADOW PEN (CollaNote drop-shadow lettering pen)
+  if (effect === 'shadow' && centerPath) {
+    const offset = Math.max(2.2, stroke.width * 0.65);
+    canvas.save();
+    canvas.translate(offset, offset * 1.15);
+    const shadowPaint = Skia.Paint();
+    shadowPaint.setAntiAlias(true);
+    shadowPaint.setStyle(PaintStyle.Stroke);
+    shadowPaint.setColor(Skia.Color('#1A1B20'));
+    shadowPaint.setAlphaf(0.28);
+    shadowPaint.setStrokeWidth(stroke.width * 1.12);
+    shadowPaint.setStrokeCap(StrokeCap.Round);
+    shadowPaint.setStrokeJoin(StrokeJoin.Round);
+    shadowPaint.setMaskFilter(Skia.MaskFilter.MakeBlur(BlurStyle.Normal, 1.8, true));
+    canvas.drawPath(centerPath, shadowPaint);
+    canvas.restore();
+  }
+
   const paint = Skia.Paint();
   paint.setAntiAlias(true);
   paint.setColor(Skia.Color(effectiveColor));
 
+  if (effect === 'rainbow') {
+    paint.setShader(makeRainbowShader());
+  } else if (effect === 'gradient') {
+    paint.setShader(makeDualGradientShader());
+  }
+
   if (stroke.tool === 'highlighter' && isSmartDarkInverted) {
-    // Multiply hides light highlighters on dark paper -> use translucent SrcOver
     paint.setAlphaf(0.36);
     paint.setBlendMode(BlendMode.SrcOver);
   } else {
@@ -351,17 +517,40 @@ function drawCommittedStroke(
 
     paint.setStyle(PaintStyle.Fill);
     canvas.drawPath(skPath, paint);
-    return;
+  } else {
+    if (!centerPath) return;
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeWidth(stroke.width);
+    paint.setStrokeCap(stroke.tool === 'highlighter' ? StrokeCap.Square : StrokeCap.Round);
+    paint.setStrokeJoin(StrokeJoin.Round);
+    canvas.drawPath(centerPath, paint);
   }
 
-  const svg = buildSmoothCenterlineSvgPath(stroke.points);
-  if (!svg) return;
-  const skPath = Skia.Path.MakeFromSVGString(svg);
-  if (!skPath) return;
+  // 5. GLITTER SPARKLE OVERLAY (deterministic seeded micro-sparkles)
+  if (effect === 'glitter') {
+    const sparkleWhite = Skia.Paint();
+    sparkleWhite.setAntiAlias(true);
+    sparkleWhite.setStyle(PaintStyle.Fill);
+    sparkleWhite.setColor(Skia.Color('#FFFFFF'));
 
-  paint.setStyle(PaintStyle.Stroke);
-  paint.setStrokeWidth(stroke.width);
-  paint.setStrokeCap(stroke.tool === 'highlighter' ? StrokeCap.Square : StrokeCap.Round);
-  paint.setStrokeJoin(StrokeJoin.Round);
-  canvas.drawPath(skPath, paint);
+    const sparkleGold = Skia.Paint();
+    sparkleGold.setAntiAlias(true);
+    sparkleGold.setStyle(PaintStyle.Fill);
+    sparkleGold.setColor(Skia.Color('#FFF1A8'));
+
+    const spread = Math.max(1.5, stroke.width * 0.42);
+    const stride = Math.max(1, Math.floor(stroke.points.length / 45));
+    for (let i = 0; i < stroke.points.length; i += stride) {
+      const pt = stroke.points[i]!;
+      const h1 = deterministicHash(stroke.id, i * 3);
+      const h2 = deterministicHash(stroke.id, i * 3 + 1);
+      const h3 = deterministicHash(stroke.id, i * 3 + 2);
+      const ox = (h1 - 0.5) * 2 * spread;
+      const oy = (h2 - 0.5) * 2 * spread;
+      const r = Math.max(0.55, Math.min(1.8, stroke.width * (0.14 + h3 * 0.16)));
+      const p = h3 > 0.42 ? sparkleWhite : sparkleGold;
+      p.setAlphaf(0.65 + h3 * 0.35);
+      canvas.drawCircle(pt.x + ox, pt.y + oy, r, p);
+    }
+  }
 }

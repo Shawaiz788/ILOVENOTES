@@ -91,6 +91,7 @@ function ShapeStudioBody({
   const [width, setWidth] = useState<number>(Math.round(initialSize?.width ?? 180));
   const [height, setHeight] = useState<number>(Math.round(initialSize?.height ?? 130));
   const [pickerTarget, setPickerTarget] = useState<'stroke' | 'fill' | null>(null);
+  const [isSliding, setIsSliding] = useState(false);
 
   const isOpenShape = kind === 'line' || kind === 'arrow';
 
@@ -159,6 +160,7 @@ function ShapeStudioBody({
       </View>
 
       <ScrollView
+        scrollEnabled={!isSliding}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
@@ -282,6 +284,8 @@ function ShapeStudioBody({
             step={0.5}
             value={strokeWidth}
             onChange={setStrokeWidth}
+            onSlidingStart={() => setIsSliding(true)}
+            onSlidingEnd={() => setIsSliding(false)}
           />
         </View>
 
@@ -392,6 +396,8 @@ function ShapeStudioBody({
                   step={0.05}
                   value={fillOpacity}
                   onChange={setFillOpacity}
+                  onSlidingStart={() => setIsSliding(true)}
+                  onSlidingEnd={() => setIsSliding(false)}
                 />
               </View>
             ) : null}
@@ -430,6 +436,8 @@ function ShapeStudioBody({
                 setWidth(w);
                 if (kind === 'square' || kind === 'circle') setHeight(w);
               }}
+              onSlidingStart={() => setIsSliding(true)}
+              onSlidingEnd={() => setIsSliding(false)}
             />
           </View>
           <View style={{ flex: 1 }}>
@@ -444,6 +452,8 @@ function ShapeStudioBody({
                 setHeight(h);
                 if (kind === 'square' || kind === 'circle') setWidth(h);
               }}
+              onSlidingStart={() => setIsSliding(true)}
+              onSlidingEnd={() => setIsSliding(false)}
             />
           </View>
         </View>

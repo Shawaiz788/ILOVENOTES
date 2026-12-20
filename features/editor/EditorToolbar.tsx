@@ -19,7 +19,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import Svg, { Path as SvgPath } from 'react-native-svg';
+import Svg, {
+  Defs,
+  LinearGradient,
+  Path as SvgPath,
+  Stop,
+} from 'react-native-svg';
 import {
   Eraser,
   Hand,
@@ -33,7 +38,7 @@ import {
   Table as TableIcon,
   Trash2,
 } from 'lucide-react-native';
-import type { PenToolType, StrokePoint } from '../../data/models/types';
+import type { InkEffectId, PenToolType, StrokePoint } from '../../data/models/types';
 import {
   buildSmoothCenterlineSvgPath,
   buildVariableWidthOutline,
@@ -76,7 +81,20 @@ interface EditorToolbarProps {
   onInsertImage: () => void;
   onInsertTable: () => void;
   onToggleStylusOnly?: (nextValue: boolean) => void;
+  onFavoritePinResult?: (added: boolean) => void;
 }
+
+const INK_EFFECT_OPTIONS: { id: InkEffectId; label: string; accentDot?: string }[] = [
+  { id: 'solid', label: 'Solid' },
+  { id: 'dotted', label: 'Dotted' },
+  { id: 'dashed', label: 'Dashed' },
+  { id: 'rainbow', label: 'Rainbow', accentDot: '#FF4D9D' },
+  { id: 'neon', label: 'Neon', accentDot: '#00E5FF' },
+  { id: 'glitter', label: 'Glitter', accentDot: '#FFD426' },
+  { id: 'shadow', label: '3D Shadow', accentDot: '#5A6170' },
+  { id: 'outline', label: 'Outline', accentDot: '#7D5BA6' },
+  { id: 'gradient', label: 'Gradient', accentDot: '#FF8A2B' },
+];
 
 const LASER_SWATCHES = ['#FF2E54', '#2F80FF', '#1AD17A', '#FFB800', '#A855F7'];
 const LASER_DURATION_PRESETS = [
@@ -120,10 +138,12 @@ export function EditorToolbar({
   onInsertImage,
   onInsertTable,
   onToggleStylusOnly,
+  onFavoritePinResult,
 }: EditorToolbarProps) {
   const { palette } = useTheme();
   const [popover, setPopover] = useState<'pen' | 'highlighter' | 'eraser' | 'laser' | null>(null);
   const [showColorWheel, setShowColorWheel] = useState(false);
+  const [isSliding, setIsSliding] = useState(false);
 
   const {
     activeTool,
@@ -135,6 +155,7 @@ export function EditorToolbar({
     setActiveTool,
     setActiveColor,
     setActiveWidth,
+    setActiveInkEffect,
     setEraserRadius,
     setEraserHighlighterOnly,
     clearCurrentPage,
@@ -153,6 +174,7 @@ export function EditorToolbar({
     setLaserColor,
     setLaserDurationMs,
     setStylusOnlyMode,
+    setAutoDetectStylus,
     setScribbleToEraseEnabled,
     setHighlighterStraightAssist,
     addFavoritePen,
@@ -176,6 +198,7 @@ export function EditorToolbar({
       : lastPenTool;
   const activePenColor = toolSettings[currentPenKey].color;
   const activePenWidth = toolSettings[currentPenKey].width;
+  const activePenEffect: InkEffectId = toolSettings[currentPenKey].inkEffect ?? 'solid';
   const activeHiColor = toolSettings.highlighter.color;
   const activeHiWidth = toolSettings.highlighter.width;
 
@@ -404,6 +427,10 @@ export function EditorToolbar({
                 void hapticSelection();
                 const next = !stylusOnlyMode;
                 setStylusOnlyMode(next);
+                if (!next) {
+                  // Explicitly allow finger touch writing even if Apple Pencil/S Pen was used earlier!
+                  setAutoDetectStylus(false);
+                }
                 onToggleStylusOnly?.(next);
               }}
               accessibilityLabel={
@@ -508,17 +535,19 @@ export function EditorToolbar({
             ]}
           >
             <ScrollView
+              scrollEnabled={!isSliding}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
               {popover === 'pen' ? (
                 <View>
-                  {/* Live Calligraphic Ink Preview Banner */}
+                  {/* Live Calligraphic & Fancy Ink Preview Banner */}
                   <View
                     style={[
                       styles.previewBanner,
                       {
                         backgroundColor:
+                          activePenEffect === 'neon' ||
                           activePenColor.toUpperCase() === '#F5F4F0' ||
                           activePenColor.toUpperCase() === '#FFFFFF'
                             ? '#1C1F26'
@@ -528,17 +557,83 @@ export function EditorToolbar({
                     ]}
                   >
                     <Svg width="100%" height={52} viewBox="0 0 300 52">
-                      {livePreviewStroke.isFilled ? (
+                      <Defs>
+                        <LinearGradient id="rainbowPreview" x1="0%" y1="0%" x2="100%" y2="0%">
+                          <Stop offset="0%" stopColor="#FF3B5C" />
+                          <Stop offset="20%" stopColor="#FF8A2B" />
+                          <Stop offset="40%" stopColor="#FFD426" />
+                          <Stop offset="60%" stopColor="#2AD17E" />
+                          <Stop offset="80%" stopColor="#2E90FF" />
+                          <Stop offset="100%" stopColor="#8B5CF6" />
+                        </LinearGradient>
+                      </Defs>
+                      {activePenEffect === 'neon' ? (
+                        <>
+                          <SvgPath
+                            d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
+                            fill="none"
+                            stroke={activePenColor}
+                            strokeWidth={activePenWidth * 2.4}
+                            strokeOpacity={0.35}
+                            strokeLinecap="round"
+                          />
+                          <SvgPath
+                            d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
+                            fill="none"
+                            stroke="#FFFFFF"
+                            strokeWidth={Math.max(1.4, activePenWidth * 0.55)}
+                            strokeLinecap="round"
+                          />
+                        </>
+                      ) : activePenEffect === 'outline' ? (
+                        <>
+                          <SvgPath
+                            d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
+                            fill="none"
+                            stroke={activePenColor}
+                            strokeWidth={Math.max(activePenWidth * 1.9, activePenWidth + 3.2)}
+                            strokeLinecap="round"
+                          />
+                          <SvgPath
+                            d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
+                            fill="none"
+                            stroke="#FCF9F2"
+                            strokeWidth={Math.max(1.2, activePenWidth * 1.05)}
+                            strokeLinecap="round"
+                          />
+                        </>
+                      ) : activePenEffect === 'dotted' || activePenEffect === 'dashed' ? (
+                        <SvgPath
+                          d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
+                          fill="none"
+                          stroke={activePenColor}
+                          strokeWidth={activePenWidth}
+                          strokeDasharray={
+                            activePenEffect === 'dotted'
+                              ? `0.5 ${Math.max(activePenWidth * 2.25, 4)}`
+                              : `${Math.max(activePenWidth * 3.2, 7)} ${Math.max(activePenWidth * 2, 5)}`
+                          }
+                          strokeLinecap="round"
+                        />
+                      ) : livePreviewStroke.isFilled ? (
                         <SvgPath
                           d={livePreviewStroke.d}
-                          fill={activePenColor}
+                          fill={
+                            activePenEffect === 'rainbow'
+                              ? 'url(#rainbowPreview)'
+                              : activePenColor
+                          }
                           opacity={livePreviewStroke.opacity}
                         />
                       ) : (
                         <SvgPath
                           d={livePreviewStroke.d}
                           fill="none"
-                          stroke={activePenColor}
+                          stroke={
+                            activePenEffect === 'rainbow'
+                              ? 'url(#rainbowPreview)'
+                              : activePenColor
+                          }
                           strokeWidth={activePenWidth}
                           strokeOpacity={livePreviewStroke.opacity}
                           strokeLinecap="round"
@@ -592,6 +687,55 @@ export function EditorToolbar({
                       );
                     })}
                   </View>
+
+                  {/* Fancy Ink Styles (Goodnotes 6 Dotted/Dashed + CollaNote Rainbow/Neon/Glitter/3D Shadow/Outline/Gradient) */}
+                  <Text style={[styles.popLabel, { color: palette.textSecondary, marginTop: spacing.md }]}>
+                    INK STYLE &amp; EFFECTS
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.effectStrip}
+                  >
+                    {INK_EFFECT_OPTIONS.map((opt) => {
+                      const selected = activePenEffect === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          onPress={() => {
+                            void hapticSelection();
+                            setActiveInkEffect(opt.id);
+                          }}
+                          style={[
+                            styles.effectChip,
+                            {
+                              backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                              borderColor: selected ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
+                          {opt.accentDot ? (
+                            <View
+                              style={[styles.effectDot, { backgroundColor: opt.accentDot }]}
+                            />
+                          ) : null}
+                          <Text
+                            style={[
+                              styles.effectChipText,
+                              {
+                                color: selected ? palette.accent : palette.textPrimary,
+                                fontWeight: selected
+                                  ? typography.weight.semibold
+                                  : typography.weight.regular,
+                              },
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
 
                   {/* Swatches + Full HSV Color Picker toggle */}
                   <View style={styles.sectionHeaderRow}>
@@ -715,6 +859,8 @@ export function EditorToolbar({
                       step={5}
                       value={stabilizerLevel}
                       onChange={setStabilizerLevel}
+                      onSlidingStart={() => setIsSliding(true)}
+                      onSlidingEnd={() => setIsSliding(false)}
                     />
                     <View style={styles.pillRow}>
                       {STABILIZER_PRESETS.map((p) => {
@@ -766,6 +912,8 @@ export function EditorToolbar({
                       step={50}
                       value={holdToSnapDelayMs}
                       onChange={(v) => setHoldToSnapDelayMs(v < 180 ? 0 : v)}
+                      onSlidingStart={() => setIsSliding(true)}
+                      onSlidingEnd={() => setIsSliding(false)}
                     />
                     <View style={styles.pillRow}>
                       {HOLD_SNAP_PRESETS.map((p) => {
@@ -827,7 +975,14 @@ export function EditorToolbar({
                   <Pressable
                     onPress={() => {
                       void hapticImpact('light');
-                      addFavoritePen(currentPenKey, activePenColor, activePenWidth);
+                      const added = addFavoritePen(
+                        currentPenKey,
+                        activePenColor,
+                        activePenWidth,
+                        undefined,
+                        activePenEffect,
+                      );
+                      onFavoritePinResult?.(added);
                       setPopover(null);
                     }}
                     style={[
@@ -940,7 +1095,8 @@ export function EditorToolbar({
                   <Pressable
                     onPress={() => {
                       void hapticImpact('light');
-                      addFavoritePen('highlighter', activeHiColor, activeHiWidth);
+                      const added = addFavoritePen('highlighter', activeHiColor, activeHiWidth);
+                      onFavoritePinResult?.(added);
                       setPopover(null);
                     }}
                     style={[
@@ -1282,6 +1438,28 @@ const styles = StyleSheet.create({
   },
   nibText: {
     fontSize: 11,
+  },
+  effectStrip: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    paddingVertical: 2,
+  },
+  effectChip: {
+    minHeight: 34,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  effectDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  effectChipText: {
+    fontSize: typography.size.caption,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
