@@ -1,0 +1,87 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build Release APK (Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install JavaScript dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Run TypeScript & Unit Tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Expo Prebuild (Android)
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform android --clean
+
+      - name: Build Release APK (arm64-v8a & armeabi-v7a)
+        working-directory: android
+        env:
+          GRADLE_OPTS: '-Xmx4096m -XX:MaxMetaspaceSize=1024m'
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures=armeabi-v7a,arm64-v8a \
+            --no-daemon \
+            --stacktrace 2>&1 | tee gradle-build.log
+
+      - name: Print Gradle Errors on Failure
+        if: failure()
+        working-directory: android
+        run: |
+          if [ -f gradle-build.log ]; then
+            echo "=== GRADLE BUILD ERRORS ==="
+            tail -n 120 gradle-build.log || true
+          fi
+
+      - name: Collect Release APK
+        run: |
+          set -euo pipefail
+          APK_PATH=$(find android/app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Error: Compiled release .apk not found!"
+            exit 1
+          fi
+          echo "Found APK: $APK_PATH"
+          rm -rf apk-out
+          mkdir -p apk-out
+          cp "$APK_PATH" apk-out/ILoveNotes.apk
+          ls -lh apk-out/ILoveNotes.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ILoveNotes-android-apk
+          path: apk-out/ILoveNotes.apk
+          retention-days: 30
