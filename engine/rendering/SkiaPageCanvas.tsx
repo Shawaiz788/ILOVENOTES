@@ -1,17 +1,14 @@
 /**
  * Multi-page GPU Skia drawing viewport for "I Love Notes" (iOS & Android).
  *
- * Key architecture upgrades:
- * - True focal-point pinch-to-zoom (`computePinchCameraUpdate`) so zooming stays
- *   locked directly under the user's fingers instead of drifting to top-left!
- * - Multi-page Vertical, Horizontal, and Single-Page view modes rendered in one
- *   unified Skia `<Canvas>` with virtualized visible-page caching.
- * - Slide/scroll between pages AND pull past the last page to automatically add a new page!
- * - Ink fidelity: toggleable corner-preserving smoothing, Hold-to-Smooth / Snap shapes,
- *   and Scribble-to-Erase ("scratch back-and-forth over ink to delete it").
- * - Full Lasso tool: draw loop, drag to move, drag corner handle to resize, copy/paste,
- *   duplicate, recolor, delete.
- * - Renders Images (Skia `useImage`) & Tables (vector Skia grid + cell text overlay) under ink.
+ * Architecture:
+ * - True focal-point pinch-to-zoom (`computePinchCameraUpdate`) locked strictly to 2 fingers.
+ * - Dedicated 2-finger & 1-finger inertial scrolling (`withDecay`) with safe bounds clamping.
+ * - 3+-finger guard: touching with >2 fingers freezes camera transforms instead of glitching.
+ * - Bulletproof Pull-to-Add-Page: only triggers when intentionally pulling past the LAST page.
+ * - Live 60/120fps UI-thread Lasso Move & Resize preview via Reanimated `<Group transform>`.
+ * - Hold-to-Snap shapes (line, ellipse/circle, rectangle, triangle) without distorting text.
+ * - Direct tap-to-select Images & Tables (even while using the Pen tool!) + cropped/rotated Skia images.
  */
 
 import React, {
@@ -42,9 +39,18 @@ import {
   Shadow,
   Skia,
   useImage,
+  type Transforms3d,
 } from '@shopify/react-native-skia';
-import { Directions, Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { runOnJS, useDerivedValue, useSharedValue, withSpring } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import {
+  cancelAnimation,
+  runOnJS,
+  useDerivedValue,
+  useSharedValue,
+  withDecay,
+  withSpring,
+  type DerivedValue,
+} from 'react-native-reanimated';
 import { Plus } from 'lucide-react-native';
 import { createId } from '../../data/models/id';
 import type {
@@ -59,13 +65,16 @@ import type {
   ToolType,
   ViewMode,
 } from '../../data/models/types';
-import type { ActiveLassoState } from '../../features/editor/editorStore';
+import type { ActiveLassoState, ActiveObjectSelection } from '../../features/editor/editorStore';
 import { PAPER_PALETTES, radii, spacing, typography } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 import {
+  computeCameraBounds,
   computeMultiPageLayout,
   computePinchCameraUpdate,
   findPageAtWorldPoint,
+  shouldTriggerPullAddPage,
+  type MultiPageWorldLayout,
   type PageWorldRect,
 } from '../gestures/cameraMath';
 import {
@@ -90,9 +99,17 @@ import {
   smoothStrokePoints,
   snapToStraightLine,
   TOOL_DEFAULTS,
+  type HoldSnapKind,
   type Point2D,
 } from '../ink/smoothing';
 import { buildPaperPicture, buildStrokesPicture } from './skiaDrawing';
+
+export interface SkiaCameraState {
+  zoom: number;
+  panX: number;
+  panY: number;
+  fitScale: number;
+}
 
 export interface SkiaPageCanvasHandle {
   resetZoom: () => void;
@@ -118,7 +135,9 @@ export interface SkiaPageCanvasProps {
   stylusOnlyMode: boolean;
   autoDetectStylus: boolean;
   lassoSelection: ActiveLassoState | null;
+  selectedObject: ActiveObjectSelection | null;
   onSelectLasso: (sel: ActiveLassoState | null) => void;
+  onSelectObject: (sel: ActiveObjectSelection | null) => void;
   onCommitStroke: (pageId: string, stroke: Stroke) => void;
   onLiveErasePreview: (pageId: string, nextStrokes: Stroke[]) => void;
   onCommitEraseBatch: (pageId: string, beforeStrokes: Stroke[], afterStrokes: Stroke[]) => void;
@@ -138,28 +157,48 @@ export interface SkiaPageCanvasProps {
   onUndoShortcut: () => void;
   onRedoShortcut: () => void;
   onStylusDetected?: () => void;
-  onHoldSnapFeedback?: (kind: string) => void;
+  onHoldSnapFeedback?: (kind: HoldSnapKind) => void;
   onZoomChange?: (zoomPercent: number) => void;
+  onCameraChange?: (
+    camera: SkiaCameraState,
+    worldLayout: MultiPageWorldLayout,
+    viewport: { width: number; height: number },
+  ) => void;
   canvasBgColor: string;
 }
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
-const PULL_ADD_THRESHOLD = 78;
 
 function SkiaPageImageItem({ obj, rect }: { obj: CanvasObject; rect: PageWorldRect }) {
   const payload = obj.payload as unknown as ImageObjectPayload;
   const img = useImage(payload?.uri ?? null);
   if (!img) return null;
+
+  const destX = rect.x + obj.transform.x;
+  const destY = rect.y + obj.transform.y;
+  const destW = obj.transform.width;
+  const destH = obj.transform.height;
+  const rotDeg = payload?.rotation ?? 0;
+  const crop = payload?.crop;
+
+  const cx = destX + destW * 0.5;
+  const cy = destY + destH * 0.5;
+
+  const fullW = crop ? destW / Math.max(crop.width, 0.05) : destW;
+  const fullH = crop ? destH / Math.max(crop.height, 0.05) : destH;
+  const imgX = crop ? destX - crop.x * fullW : destX;
+  const imgY = crop ? destY - crop.y * fullH : destY;
+
   return (
-    <SkiaImage
-      image={img}
-      x={rect.x + obj.transform.x}
-      y={rect.y + obj.transform.y}
-      width={obj.transform.width}
-      height={obj.transform.height}
-      fit="fill"
-    />
+    <Group
+      origin={{ x: cx, y: cy }}
+      transform={rotDeg !== 0 ? [{ rotate: (rotDeg * Math.PI) / 180 }] : undefined}
+    >
+      <Group clip={Skia.XYWHRect(destX, destY, destW, destH)}>
+        <SkiaImage image={img} x={imgX} y={imgY} width={fullW} height={fullH} fit="fill" />
+      </Group>
+    </Group>
   );
 }
 
@@ -168,23 +207,71 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
   rect,
   strokes,
   objects,
+  selectedStrokeIds,
+  selectedObjectIds,
+  lassoPreviewTransform,
 }: {
   page: PageMetadata;
   rect: PageWorldRect;
   strokes: Stroke[];
   objects: CanvasObject[];
+  selectedStrokeIds: Set<string> | null;
+  selectedObjectIds: Set<string> | null;
+  lassoPreviewTransform: DerivedValue<Transforms3d>;
 }) {
-  const paperPicture = useMemo(() => buildPaperPicture(page, objects), [page, objects]);
-  const strokesPicture = useMemo(() => buildStrokesPicture(page, strokes), [page, strokes]);
-  const imageObjects = useMemo(
-    () => objects.filter((o) => o.type === 'image'),
-    [objects],
+  const unselectedStrokes = useMemo(() => {
+    if (!selectedStrokeIds || selectedStrokeIds.size === 0) return strokes;
+    return strokes.filter((s) => !selectedStrokeIds.has(s.id));
+  }, [strokes, selectedStrokeIds]);
+
+  const selectedStrokes = useMemo(() => {
+    if (!selectedStrokeIds || selectedStrokeIds.size === 0) return [];
+    return strokes.filter((s) => selectedStrokeIds.has(s.id));
+  }, [strokes, selectedStrokeIds]);
+
+  const unselectedObjects = useMemo(() => {
+    if (!selectedObjectIds || selectedObjectIds.size === 0) return objects;
+    return objects.filter((o) => !selectedObjectIds.has(o.id));
+  }, [objects, selectedObjectIds]);
+
+  const selectedObjects = useMemo(() => {
+    if (!selectedObjectIds || selectedObjectIds.size === 0) return [];
+    return objects.filter((o) => selectedObjectIds.has(o.id));
+  }, [objects, selectedObjectIds]);
+
+  const paperPicture = useMemo(
+    () => buildPaperPicture(page, unselectedObjects),
+    [page, unselectedObjects],
+  );
+  const unselectedStrokesPicture = useMemo(
+    () => buildStrokesPicture(page, unselectedStrokes),
+    [page, unselectedStrokes],
+  );
+  const selectedStrokesPicture = useMemo(
+    () => (selectedStrokes.length > 0 ? buildStrokesPicture(page, selectedStrokes) : null),
+    [page, selectedStrokes],
+  );
+
+  const unselectedImages = useMemo(
+    () => unselectedObjects.filter((o) => o.type === 'image'),
+    [unselectedObjects],
+  );
+  const selectedImages = useMemo(
+    () => selectedObjects.filter((o) => o.type === 'image'),
+    [selectedObjects],
   );
 
   return (
     <Group>
       {/* Realistic soft stationery elevation shadow */}
-      <RoundedRect x={rect.x} y={rect.y} width={rect.width} height={rect.height} r={3} color="#FFFFFF">
+      <RoundedRect
+        x={rect.x}
+        y={rect.y}
+        width={rect.width}
+        height={rect.height}
+        r={3}
+        color="#FFFFFF"
+      >
         <Shadow dx={0} dy={6} blur={18} color="rgba(26, 27, 32, 0.14)" />
         <Shadow dx={0} dy={1} blur={3} color="rgba(26, 27, 32, 0.08)" />
       </RoundedRect>
@@ -193,14 +280,29 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
         <Picture picture={paperPicture} />
       </Group>
 
-      {/* Inserted images layered cleanly under ink so you can annotate on top */}
-      {imageObjects.map((obj) => (
+      {/* Unselected images under ink */}
+      {unselectedImages.map((obj) => (
         <SkiaPageImageItem key={obj.id} obj={obj} rect={rect} />
       ))}
 
+      {/* Unselected committed strokes */}
       <Group transform={[{ translateX: rect.x }, { translateY: rect.y }]}>
-        <Picture picture={strokesPicture} />
+        <Picture picture={unselectedStrokesPicture} />
       </Group>
+
+      {/* Selected strokes & images inside live UI-thread Lasso preview Group! */}
+      {selectedImages.length > 0 || selectedStrokesPicture ? (
+        <Group transform={lassoPreviewTransform}>
+          {selectedImages.map((obj) => (
+            <SkiaPageImageItem key={obj.id} obj={obj} rect={rect} />
+          ))}
+          {selectedStrokesPicture ? (
+            <Group transform={[{ translateX: rect.x }, { translateY: rect.y }]}>
+              <Picture picture={selectedStrokesPicture} />
+            </Group>
+          ) : null}
+        </Group>
+      ) : null}
     </Group>
   );
 });
@@ -225,21 +327,22 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       stylusOnlyMode,
       autoDetectStylus,
       lassoSelection,
+      selectedObject,
       onSelectLasso,
+      onSelectObject,
       onCommitStroke,
       onLiveErasePreview,
       onCommitEraseBatch,
       onScribbleErase,
-      onPreviewPageState,
       onCommitPageState,
       onActivePageChange,
       onPullAddPage,
       onCanvasTapOutside,
       onUndoShortcut,
-      onRedoShortcut,
       onStylusDetected,
       onHoldSnapFeedback,
       onZoomChange,
+      onCameraChange,
       canvasBgColor,
     } = props;
 
@@ -255,36 +358,70 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const activePage = pages[currentPageIndex] ?? pages[0] ?? null;
 
-    // Fit scale so one page fills the viewport comfortably with breathing margins
     const baseFit = useMemo(() => {
       if (viewport.width <= 0 || viewport.height <= 0 || !activePage) {
-        return { scale: 1, padX: 20, padY: 20 };
+        return { scale: 1 };
       }
       const padX = viewport.width < 600 ? 14 : 32;
-      const padY = viewport.width < 600 ? 20 : 72;
+      const padY = viewport.width < 600 ? 24 : 76;
       const availW = Math.max(viewport.width - padX * 2, 120);
       const availH = Math.max(viewport.height - padY * 2, 120);
-      const scale =
-        viewMode === 'vertical'
-          ? Math.min(availW / activePage.width, availH / activePage.height)
-          : Math.min(availW / activePage.width, availH / activePage.height);
-      return { scale, padX, padY };
-    }, [viewport.width, viewport.height, activePage, viewMode]);
+      const scale = Math.min(availW / activePage.width, availH / activePage.height);
+      return { scale };
+    }, [viewport.width, viewport.height, activePage]);
 
     // Camera SharedValues: screen = pan + world * (fitScale * userZoom)
     const userZoom = useSharedValue(1);
     const panX = useSharedValue(0);
     const panY = useSharedValue(0);
     const fitScaleSV = useSharedValue(1);
+    const totalWidthSV = useSharedValue(595);
+    const totalHeightSV = useSharedValue(842);
+    const viewportWSV = useSharedValue(390);
+    const viewportHSV = useSharedValue(800);
+    const viewModeCodeSV = useSharedValue(0); // 0=vertical, 1=horizontal, 2=single
 
-    // Pinch gesture start anchors (exact focal-point math!)
+    // Pinch / Two-finger scroll anchors
     const pinchStartZoom = useSharedValue(1);
     const pinchStartPanX = useSharedValue(0);
     const pinchStartPanY = useSharedValue(0);
     const pinchStartFocalX = useSharedValue(0);
     const pinchStartFocalY = useSharedValue(0);
-    const panStartX = useSharedValue(0);
-    const panStartY = useSharedValue(0);
+    const twoFingerStartPanX = useSharedValue(0);
+    const twoFingerStartPanY = useSharedValue(0);
+    const singlePanStartX = useSharedValue(0);
+    const singlePanStartY = useSharedValue(0);
+    const wasPinchSV = useSharedValue(false);
+
+    // Live UI-thread Lasso preview SharedValues (60/120fps drag & resize!)
+    const lassoDx = useSharedValue(0);
+    const lassoDy = useSharedValue(0);
+    const lassoScale = useSharedValue(1);
+    const lassoOriginX = useSharedValue(0);
+    const lassoOriginY = useSharedValue(0);
+
+    // Mirror layout dimensions to SharedValues for UI-thread worklet bounds
+    useEffect(() => {
+      fitScaleSV.value = baseFit.scale;
+      totalWidthSV.value = worldLayout.totalWidth;
+      totalHeightSV.value = worldLayout.totalHeight;
+      viewportWSV.value = viewport.width;
+      viewportHSV.value = viewport.height;
+      viewModeCodeSV.value = viewMode === 'vertical' ? 0 : viewMode === 'horizontal' ? 1 : 2;
+    }, [
+      baseFit.scale,
+      worldLayout.totalWidth,
+      worldLayout.totalHeight,
+      viewport.width,
+      viewport.height,
+      viewMode,
+      fitScaleSV,
+      totalWidthSV,
+      totalHeightSV,
+      viewportWSV,
+      viewportHSV,
+      viewModeCodeSV,
+    ]);
 
     const hasInitializedCameraRef = useRef(false);
 
@@ -294,18 +431,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const cx = (viewport.width - rect.width * totalScale) * 0.5 - rect.x * totalScale;
         const cy =
           viewMode === 'vertical'
-            ? Math.max(20, (viewport.height - rect.height * totalScale) * 0.5) - rect.y * totalScale
+            ? Math.max(24, (viewport.height - rect.height * totalScale) * 0.5) - rect.y * totalScale
             : (viewport.height - rect.height * totalScale) * 0.5 - rect.y * totalScale;
         return { x: cx, y: cy };
       },
       [baseFit.scale, viewport.width, viewport.height, viewMode],
     );
 
-    useEffect(() => {
-      fitScaleSV.value = baseFit.scale;
-    }, [baseFit.scale, fitScaleSV]);
-
-    // Frame active page when viewport measures or viewMode changes
+    // Initial camera frame & single-page transitions
     useEffect(() => {
       if (viewport.width <= 0 || viewport.height <= 0) return;
       const targetRect =
@@ -314,29 +447,36 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       if (!hasInitializedCameraRef.current || viewMode === 'single') {
         hasInitializedCameraRef.current = true;
         const target = computeCenteredPanForRect(targetRect, 1);
+        cancelAnimation(panX);
+        cancelAnimation(panY);
         userZoom.value = 1;
         panX.value = target.x;
         panY.value = target.y;
         const id = requestAnimationFrame(() => {
           setCameraSnapshot({ zoom: 1, panX: target.x, panY: target.y });
           onZoomChange?.(100);
+          onCameraChange?.(
+            { zoom: 1, panX: target.x, panY: target.y, fitScale: baseFit.scale },
+            worldLayout,
+            viewport,
+          );
         });
         return () => cancelAnimationFrame(id);
       }
     }, [
-      viewport.width,
-      viewport.height,
+      viewport,
       viewMode,
       currentPageIndex,
-      worldLayout.rects,
+      worldLayout,
+      baseFit.scale,
       computeCenteredPanForRect,
       userZoom,
       panX,
       panY,
       onZoomChange,
+      onCameraChange,
     ]);
 
-    // Re-center cleanly when user switches viewMode
     const prevViewModeRef = useRef(viewMode);
     useEffect(() => {
       if (prevViewModeRef.current !== viewMode) {
@@ -345,26 +485,35 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           worldLayout.rects.find((r) => r.pageIndex === currentPageIndex) ?? worldLayout.rects[0];
         if (targetRect && viewport.width > 0) {
           const target = computeCenteredPanForRect(targetRect, 1);
+          cancelAnimation(panX);
+          cancelAnimation(panY);
           userZoom.value = withSpring(1, { damping: 22, stiffness: 240 });
           panX.value = withSpring(target.x, { damping: 22, stiffness: 240 });
           panY.value = withSpring(target.y, { damping: 22, stiffness: 240 });
           const id = requestAnimationFrame(() => {
             setCameraSnapshot({ zoom: 1, panX: target.x, panY: target.y });
             onZoomChange?.(100);
+            onCameraChange?.(
+              { zoom: 1, panX: target.x, panY: target.y, fitScale: baseFit.scale },
+              worldLayout,
+              viewport,
+            );
           });
           return () => cancelAnimationFrame(id);
         }
       }
     }, [
       viewMode,
-      worldLayout.rects,
+      worldLayout,
       currentPageIndex,
-      viewport.width,
+      viewport,
+      baseFit.scale,
       computeCenteredPanForRect,
       userZoom,
       panX,
       panY,
       onZoomChange,
+      onCameraChange,
     ]);
 
     // Live UI-thread stroke / lasso / eraser SharedValues
@@ -384,16 +533,27 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     >('ignore');
     const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const holdAnchorPtRef = useRef<Point2D | null>(null);
-    const wasHeldSnappedRef = useRef<boolean>(false);
+    const wasHeldSnappedKindRef = useRef<HoldSnapKind | null>(null);
+    const tapCandidateRef = useRef<{
+      sx: number;
+      sy: number;
+      maxTravel: number;
+      startTime: number;
+      pageId: string;
+      localX: number;
+      localY: number;
+    } | null>(null);
 
-    // Eraser / Lasso mutation buffers
     const eraseBeforeRef = useRef<Stroke[] | null>(null);
     const eraseCurrentRef = useRef<Stroke[]>([]);
     const lastEraseLocalRef = useRef<Point2D | null>(null);
     const lassoPointsRef = useRef<Point2D[]>([]);
-    const lassoDragStartRef = useRef<{
-      localX: number;
-      localY: number;
+    const lassoDragRef = useRef<{
+      startLocalX: number;
+      startLocalY: number;
+      lastDx: number;
+      lastDy: number;
+      lastScale: number;
       beforeStrokes: Stroke[];
       beforeObjects: CanvasObject[];
       originX: number;
@@ -409,11 +569,27 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     worldLayoutRef.current = worldLayout;
     const lassoSelRef = useRef(lassoSelection);
     lassoSelRef.current = lassoSelection;
+    const selectedObjRef = useRef(selectedObject);
+    selectedObjRef.current = selectedObject;
+    const pagesCountRef = useRef(pages.length);
+    pagesCountRef.current = pages.length;
+    const currentPageIdxRef = useRef(currentPageIndex);
+    currentPageIdxRef.current = currentPageIndex;
 
     // Camera matrix applied directly to Skia <Group>
     const cameraTransform = useDerivedValue(() => {
       const totalScale = fitScaleSV.value * userZoom.value;
       return [{ translateX: panX.value }, { translateY: panY.value }, { scale: totalScale }];
+    });
+
+    const lassoPreviewTransform = useDerivedValue<Transforms3d>(() => {
+      return [
+        { translateX: lassoOriginX.value + lassoDx.value },
+        { translateY: lassoOriginY.value + lassoDy.value },
+        { scale: lassoScale.value },
+        { translateX: -lassoOriginX.value },
+        { translateY: -lassoOriginY.value },
+      ];
     });
 
     const activeSkPath = useDerivedValue(() => {
@@ -432,60 +608,75 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       (z: number, px: number, py: number) => {
         setCameraSnapshot({ zoom: z, panX: px, panY: py });
         onZoomChange?.(Math.round(z * 100));
+        onCameraChange?.(
+          { zoom: z, panX: px, panY: py, fitScale: baseFit.scale },
+          worldLayoutRef.current,
+          viewport,
+        );
 
-        // Update active page index based on which page sits closest to viewport center
         const rects = worldLayoutRef.current.rects;
         if (rects.length > 1 && viewport.width > 0 && viewport.height > 0) {
           const totalScale = baseFit.scale * z;
           const centerWorldX = (viewport.width * 0.5 - px) / (totalScale || 1);
           const centerWorldY = (viewport.height * 0.5 - py) / (totalScale || 1);
-          let bestIdx = currentPageIndex;
+          let bestIdx = currentPageIdxRef.current;
           let bestDist = Infinity;
           for (const r of rects) {
-            const rcx = r.x + r.width * 0.5;
-            const rcy = r.y + r.height * 0.5;
-            const dist = Math.hypot(centerWorldX - rcx, centerWorldY - rcy);
+            const dist = Math.hypot(
+              centerWorldX - (r.x + r.width * 0.5),
+              centerWorldY - (r.y + r.height * 0.5),
+            );
             if (dist < bestDist) {
               bestDist = dist;
               bestIdx = r.pageIndex;
             }
           }
-          if (bestIdx !== currentPageIndex) {
+          if (bestIdx !== currentPageIdxRef.current) {
             onActivePageChange(bestIdx);
           }
         }
       },
-      [baseFit.scale, viewport.width, viewport.height, currentPageIndex, onActivePageChange, onZoomChange],
+      [baseFit.scale, viewport, onActivePageChange, onZoomChange, onCameraChange],
     );
 
-    const checkOverscrollPull = useCallback(
-      (px: number, py: number, z: number, triggerIfReady: boolean) => {
-        if (viewMode === 'single' || viewport.width <= 0 || viewport.height <= 0) {
-          setPullAddReady(false);
-          return;
-        }
+    const evaluatePullAddPage = useCallback(
+      (
+        px: number,
+        py: number,
+        z: number,
+        dragDeltaX: number,
+        dragDeltaY: number,
+        wasPinch: boolean,
+        triggerIfReady: boolean,
+      ): boolean => {
         const totalScale = baseFit.scale * z;
         const { totalWidth, totalHeight } = worldLayoutRef.current;
+        const bottomScreenY = py + totalHeight * totalScale;
+        const rightScreenX = px + totalWidth * totalScale;
+        const overscrollY = viewport.height - 96 - bottomScreenY;
+        const overscrollX = viewport.width - 64 - rightScreenX;
 
-        let overscroll = 0;
-        if (viewMode === 'vertical') {
-          const bottomScreenY = py + totalHeight * totalScale;
-          // User dragged content upward so the bottom of the last page sits well above viewport bottom
-          overscroll = viewport.height - 90 - bottomScreenY;
-        } else if (viewMode === 'horizontal') {
-          const rightScreenX = px + totalWidth * totalScale;
-          overscroll = viewport.width - 60 - rightScreenX;
-        }
+        const ready = shouldTriggerPullAddPage({
+          viewMode,
+          currentPageIndex: currentPageIdxRef.current,
+          pageCount: pagesCountRef.current,
+          zoom: z,
+          wasPinch,
+          dragDeltaX,
+          dragDeltaY,
+          overscrollX,
+          overscrollY,
+        });
 
-        const isReady = z <= 1.25 && overscroll >= PULL_ADD_THRESHOLD;
-        setPullAddReady(isReady && !triggerIfReady);
-
-        if (triggerIfReady && isReady) {
+        setPullAddReady(ready && !triggerIfReady);
+        if (triggerIfReady && ready) {
           void hapticImpact('medium');
           onPullAddPage();
+          return true;
         }
+        return false;
       },
-      [viewMode, viewport.width, viewport.height, baseFit.scale, onPullAddPage],
+      [baseFit.scale, viewport.width, viewport.height, viewMode, onPullAddPage],
     );
 
     const scrollToPageInternal = useCallback(
@@ -493,20 +684,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const rect = worldLayoutRef.current.rects.find((r) => r.pageIndex === index);
         if (!rect || viewport.width <= 0) return;
         const target = computeCenteredPanForRect(rect, 1);
+        cancelAnimation(panX);
+        cancelAnimation(panY);
         userZoom.value = withSpring(1, { damping: 22, stiffness: 240 });
         panX.value = withSpring(target.x, { damping: 22, stiffness: 240 });
         panY.value = withSpring(target.y, { damping: 22, stiffness: 240 });
-        setCameraSnapshot({ zoom: 1, panX: target.x, panY: target.y });
-        onZoomChange?.(100);
+        syncCameraSnapshotJS(1, target.x, target.y);
       },
-      [viewport.width, computeCenteredPanForRect, userZoom, panX, panY, onZoomChange],
+      [viewport.width, computeCenteredPanForRect, userZoom, panX, panY, syncCameraSnapshotJS],
     );
 
     useImperativeHandle(
       ref,
       () => ({
         resetZoom: () => {
-          scrollToPageInternal(currentPageIndex);
+          scrollToPageInternal(currentPageIdxRef.current);
         },
         zoomBy: (factor: number) => {
           const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, userZoom.value * factor));
@@ -532,7 +724,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }),
       [
         scrollToPageInternal,
-        currentPageIndex,
         userZoom,
         panX,
         panY,
@@ -586,7 +777,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const scheduleHoldToSnap = useCallback(() => {
       clearHoldTimer();
-      if (!holdToSmoothEnabled || wasHeldSnappedRef.current) return;
+      if (!holdToSmoothEnabled || wasHeldSnappedKindRef.current !== null) return;
       if (tool === 'highlighter' && highlighterStraightAssist) return;
 
       holdTimerRef.current = setTimeout(() => {
@@ -594,13 +785,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const rect = activePageRectRef.current;
         if (activeModeRef.current !== 'draw' || !rect || pts.length < 4) return;
 
-        // Require meaningful stroke length before snapping
-        const bbox = computeStrokeBBox(pts, 0);
-        if (Math.hypot(bbox.maxX - bbox.minX, bbox.maxY - bbox.minY) < 18) return;
-
         const snapped = smoothOrSnapHeldStroke(pts);
+        if (!snapped) return; // Not a geometric shape -> leave handwriting untouched!
+
         activePointsRef.current = snapped.points;
-        wasHeldSnappedRef.current = true;
+        wasHeldSnappedKindRef.current = snapped.kind;
         updateLivePathWorld(snapped.points, rect);
         void hapticImpact('medium');
         onHoldSnapFeedback?.(snapped.kind);
@@ -614,7 +803,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onHoldSnapFeedback,
     ]);
 
-    // Selection bounding box in world coordinates for the active lasso selection
+    const abortSingleGesture = useCallback(() => {
+      clearHoldTimer();
+      activeModeRef.current = 'ignore';
+      activePointsRef.current = [];
+      lassoPointsRef.current = [];
+      wasHeldSnappedKindRef.current = null;
+      tapCandidateRef.current = null;
+      liveSvgPath.value = '';
+      liveLassoSvg.value = '';
+      eraserVisible.value = false;
+      lassoDx.value = 0;
+      lassoDy.value = 0;
+      lassoScale.value = 1;
+    }, [clearHoldTimer, liveSvgPath, liveLassoSvg, eraserVisible, lassoDx, lassoDy, lassoScale]);
+
     const selectionWorldInfo = useMemo(() => {
       if (!lassoSelection) return null;
       const rect = worldLayout.rects.find((r) => r.pageId === lassoSelection.pageId);
@@ -637,8 +840,28 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       return { rect, localBBox, worldBBox };
     }, [lassoSelection, worldLayout.rects, strokesByPageId, objectsByPageId]);
 
+    const hitTestObjectAtLocal = (pageId: string, localX: number, localY: number): CanvasObject | null => {
+      const objs = objectsMapRef.current[pageId] ?? [];
+      for (let i = objs.length - 1; i >= 0; i--) {
+        const o = objs[i]!;
+        if (o.type !== 'image' && o.type !== 'table') continue;
+        const t = o.transform;
+        if (
+          localX >= t.x - 6 &&
+          localX <= t.x + t.width + 6 &&
+          localY >= t.y - 6 &&
+          localY <= t.y + t.height + 6
+        ) {
+          return o;
+        }
+      }
+      return null;
+    };
+
     const handleSingleBegin = useCallback(
       (sx: number, sy: number, pointerType?: number) => {
+        cancelAnimation(panX);
+        cancelAnimation(panY);
         onCanvasTapOutside?.();
 
         const pointerKind = classifyPointerType(pointerType);
@@ -655,10 +878,28 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           hasDetectedStylus: hasDetectedStylus || pointerKind === 'stylus',
         });
 
-        if (action === 'pan') {
+        const worldPt = screenToWorld(sx, sy);
+        const hit = findPageAtWorldPoint(worldPt.x, worldPt.y, worldLayoutRef.current.rects, 28);
+
+        // Track tap candidate for direct Image/Table tap-to-select (works in ANY tool!)
+        if (hit) {
+          tapCandidateRef.current = {
+            sx,
+            sy,
+            maxTravel: 0,
+            startTime: Date.now(),
+            pageId: hit.rect.pageId,
+            localX: hit.localX,
+            localY: hit.localY,
+          };
+        } else {
+          tapCandidateRef.current = null;
+        }
+
+        if (action === 'pan' || !hit) {
           activeModeRef.current = 'pan';
-          panStartX.value = panX.value;
-          panStartY.value = panY.value;
+          singlePanStartX.value = panX.value;
+          singlePanStartY.value = panY.value;
           return;
         }
         if (action === 'ignore') {
@@ -666,58 +907,67 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
 
-        const worldPt = screenToWorld(sx, sy);
-        const hit = findPageAtWorldPoint(worldPt.x, worldPt.y, worldLayoutRef.current.rects, 28);
-        if (!hit) {
-          // Tapping empty desk area pans smoothly
-          activeModeRef.current = 'pan';
-          panStartX.value = panX.value;
-          panStartY.value = panY.value;
-          return;
-        }
-
         activePageRectRef.current = hit.rect;
-        if (hit.rect.pageIndex !== currentPageIndex) {
+        if (hit.rect.pageIndex !== currentPageIdxRef.current) {
           onActivePageChange(hit.rect.pageIndex);
         }
 
         const pageId = hit.rect.pageId;
         const localPt = { x: hit.localX, y: hit.localY };
 
-        // LASSO TOOL: check if grabbing resize handle or inside existing selection bbox
+        // LASSO TOOL: grab resize handle or drag inside existing selection box
         if (action === 'lasso') {
           const curSel = lassoSelRef.current;
           if (curSel && curSel.pageId === pageId) {
             const pStrokes = strokesMapRef.current[pageId] ?? [];
             const pObjects = objectsMapRef.current[pageId] ?? [];
-            const box = computeSelectionBBox(pStrokes, pObjects, curSel.strokeIds, curSel.objectIds);
+            const box = computeSelectionBBox(
+              pStrokes,
+              pObjects,
+              curSel.strokeIds,
+              curSel.objectIds,
+            );
             if (box) {
-              // Bottom-right resize handle hit test (24pt radius)
               const distResize = Math.hypot(localPt.x - box.maxX, localPt.y - box.maxY);
-              if (distResize <= 24) {
+              if (distResize <= 26) {
                 activeModeRef.current = 'lasso_resize';
-                lassoDragStartRef.current = {
-                  localX: localPt.x,
-                  localY: localPt.y,
+                lassoOriginX.value = hit.rect.x + box.minX;
+                lassoOriginY.value = hit.rect.y + box.minY;
+                lassoDx.value = 0;
+                lassoDy.value = 0;
+                lassoScale.value = 1;
+                lassoDragRef.current = {
+                  startLocalX: localPt.x,
+                  startLocalY: localPt.y,
+                  lastDx: 0,
+                  lastDy: 0,
+                  lastScale: 1,
                   beforeStrokes: pStrokes,
                   beforeObjects: pObjects,
                   originX: box.minX,
                   originY: box.minY,
-                  startDiag: Math.max(Math.hypot(box.maxX - box.minX, box.maxY - box.minY), 20),
+                  startDiag: Math.max(Math.hypot(box.maxX - box.minX, box.maxY - box.minY), 24),
                 };
                 return;
               }
-              // Inside selection box -> drag to move!
               if (
-                localPt.x >= box.minX - 8 &&
-                localPt.x <= box.maxX + 8 &&
-                localPt.y >= box.minY - 8 &&
-                localPt.y <= box.maxY + 8
+                localPt.x >= box.minX - 10 &&
+                localPt.x <= box.maxX + 10 &&
+                localPt.y >= box.minY - 10 &&
+                localPt.y <= box.maxY + 10
               ) {
                 activeModeRef.current = 'lasso_move';
-                lassoDragStartRef.current = {
-                  localX: localPt.x,
-                  localY: localPt.y,
+                lassoOriginX.value = hit.rect.x + box.minX;
+                lassoOriginY.value = hit.rect.y + box.minY;
+                lassoDx.value = 0;
+                lassoDy.value = 0;
+                lassoScale.value = 1;
+                lassoDragRef.current = {
+                  startLocalX: localPt.x,
+                  startLocalY: localPt.y,
+                  lastDx: 0,
+                  lastDy: 0,
+                  lastScale: 1,
                   beforeStrokes: pStrokes,
                   beforeObjects: pObjects,
                   originX: box.minX,
@@ -729,7 +979,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             }
           }
 
-          // Start a fresh freeform lasso loop
           onSelectLasso(null);
           activeModeRef.current = 'lasso_draw';
           lassoPointsRef.current = [localPt];
@@ -737,7 +986,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
 
-        // ERASER TOOL
         if (action === 'erase') {
           activeModeRef.current = 'erase';
           const curr = strokesMapRef.current[pageId] ?? [];
@@ -752,7 +1000,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
         // INK DRAWING TOOL
         activeModeRef.current = 'draw';
-        wasHeldSnappedRef.current = false;
+        wasHeldSnappedKindRef.current = null;
         strokeStartTimeRef.current = Date.now();
         lastPressureRef.current = 0.55;
         holdAnchorPtRef.current = localPt;
@@ -762,19 +1010,23 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         updateLivePathWorld(activePointsRef.current, hit.rect);
       },
       [
+        panX,
+        panY,
         onCanvasTapOutside,
         hasDetectedStylus,
         onStylusDetected,
         tool,
         stylusOnlyMode,
         autoDetectStylus,
-        panStartX,
-        panStartY,
-        panX,
-        panY,
         screenToWorld,
-        currentPageIndex,
+        singlePanStartX,
+        singlePanStartY,
         onActivePageChange,
+        lassoOriginX,
+        lassoOriginY,
+        lassoDx,
+        lassoDy,
+        lassoScale,
         onSelectLasso,
         liveLassoSvg,
         eraserWorldX,
@@ -789,12 +1041,19 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const mode = activeModeRef.current;
         if (mode === 'ignore') return;
 
+        if (tapCandidateRef.current) {
+          const dist = Math.hypot(sx - tapCandidateRef.current.sx, sy - tapCandidateRef.current.sy);
+          if (dist > tapCandidateRef.current.maxTravel) {
+            tapCandidateRef.current.maxTravel = dist;
+          }
+        }
+
         if (mode === 'pan') {
-          const nextX = panStartX.value + tx;
-          const nextY = panStartY.value + ty;
+          const nextX = singlePanStartX.value + tx;
+          const nextY = singlePanStartY.value + ty;
           panX.value = nextX;
           panY.value = nextY;
-          checkOverscrollPull(nextX, nextY, userZoom.value, false);
+          evaluatePullAddPage(nextX, nextY, userZoom.value, tx, ty, false, false);
           return;
         }
 
@@ -816,36 +1075,24 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
 
-        if (mode === 'lasso_move' && lassoDragStartRef.current && lassoSelRef.current) {
-          const drag = lassoDragStartRef.current;
-          const dx = localPt.x - drag.localX;
-          const dy = localPt.y - drag.localY;
-          const { strokes: movedS, objects: movedO } = translateSelection(
-            drag.beforeStrokes,
-            drag.beforeObjects,
-            lassoSelRef.current.strokeIds,
-            lassoSelRef.current.objectIds,
-            dx,
-            dy,
-          );
-          onPreviewPageState(rect.pageId, movedS, movedO);
+        // LIVE 60/120fps UI-thread Lasso Move preview (zero React re-renders during drag!)
+        if (mode === 'lasso_move' && lassoDragRef.current) {
+          const dx = localPt.x - lassoDragRef.current.startLocalX;
+          const dy = localPt.y - lassoDragRef.current.startLocalY;
+          lassoDragRef.current.lastDx = dx;
+          lassoDragRef.current.lastDy = dy;
+          lassoDx.value = dx;
+          lassoDy.value = dy;
           return;
         }
 
-        if (mode === 'lasso_resize' && lassoDragStartRef.current && lassoSelRef.current) {
-          const drag = lassoDragStartRef.current;
+        // LIVE 60/120fps UI-thread Lasso Resize preview
+        if (mode === 'lasso_resize' && lassoDragRef.current) {
+          const drag = lassoDragRef.current;
           const currDiag = Math.hypot(localPt.x - drag.originX, localPt.y - drag.originY);
-          const scaleFactor = currDiag / drag.startDiag;
-          const { strokes: scaledS, objects: scaledO } = scaleSelection(
-            drag.beforeStrokes,
-            drag.beforeObjects,
-            lassoSelRef.current.strokeIds,
-            lassoSelRef.current.objectIds,
-            drag.originX,
-            drag.originY,
-            scaleFactor,
-          );
-          onPreviewPageState(rect.pageId, scaledS, scaledO);
+          const sc = Math.max(0.25, Math.min(4.0, currDiag / drag.startDiag));
+          drag.lastScale = sc;
+          lassoScale.value = sc;
           return;
         }
 
@@ -881,24 +1128,32 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
 
         // INK DRAWING
-        if (wasHeldSnappedRef.current) {
-          // Once snapped into a line while still holding, allow adjusting endpoint cleanly!
-          const pts = activePointsRef.current;
-          if (pts.length >= 2) {
-            const first = pts[0]!;
-            const adjusted = snapToStraightLine([
-              first,
-              { x: localPt.x, y: localPt.y, pressure: first.pressure, tilt: 0, t: Date.now() - strokeStartTimeRef.current },
-            ]);
-            activePointsRef.current = adjusted;
-            updateLivePathWorld(adjusted, rect);
+        if (wasHeldSnappedKindRef.current !== null) {
+          // ONLY adjust endpoint when the snapped shape is a straight line!
+          // Ellipses, rectangles, and triangles stay 100% intact instead of collapsing to a line!
+          if (wasHeldSnappedKindRef.current === 'line') {
+            const pts = activePointsRef.current;
+            if (pts.length >= 2) {
+              const first = pts[0]!;
+              const adjusted = snapToStraightLine([
+                first,
+                {
+                  x: localPt.x,
+                  y: localPt.y,
+                  pressure: first.pressure,
+                  tilt: 0,
+                  t: Date.now() - strokeStartTimeRef.current,
+                },
+              ]);
+              activePointsRef.current = adjusted;
+              updateLivePathWorld(adjusted, rect);
+            }
           }
           return;
         }
 
         const pts = activePointsRef.current;
         const prev = pts[pts.length - 1] ?? null;
-        // Fine 0.35pt capture resolution preserves small tight handwriting without trimming!
         if (prev && Math.hypot(localPt.x - prev.x, localPt.y - prev.y) < 0.35) {
           return;
         }
@@ -913,7 +1168,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         pts.push({ x: localPt.x, y: localPt.y, pressure, tilt: 0, t: dt });
         updateLivePathWorld(pts, rect);
 
-        // Reset Hold-to-Smooth stillness timer whenever pen moves > 4pt
         if (
           !holdAnchorPtRef.current ||
           Math.hypot(localPt.x - holdAnchorPtRef.current.x, localPt.y - holdAnchorPtRef.current.y) >
@@ -924,15 +1178,17 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
       },
       [
-        panStartX,
-        panStartY,
+        singlePanStartX,
+        singlePanStartY,
         panX,
         panY,
         userZoom,
-        checkOverscrollPull,
+        evaluatePullAddPage,
         screenToWorld,
         liveLassoSvg,
-        onPreviewPageState,
+        lassoDx,
+        lassoDy,
+        lassoScale,
         eraserWorldX,
         eraserWorldY,
         tool,
@@ -944,143 +1200,279 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       ],
     );
 
-    const handleSingleEnd = useCallback(() => {
-      clearHoldTimer();
-      const mode = activeModeRef.current;
-      activeModeRef.current = 'ignore';
-      const rect = activePageRectRef.current;
+    const handleSingleEnd = useCallback(
+      (tx: number, ty: number, vx: number, vy: number) => {
+        clearHoldTimer();
+        const mode = activeModeRef.current;
+        activeModeRef.current = 'ignore';
+        const rect = activePageRectRef.current;
+        const tap = tapCandidateRef.current;
+        tapCandidateRef.current = null;
 
-      if (mode === 'pan') {
-        checkOverscrollPull(panX.value, panY.value, userZoom.value, true);
-        syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
-        return;
-      }
+        // Check direct tap on an Image or Table (works in ANY tool without switching to Lasso!)
+        const isCleanTap =
+          tap !== null && tap.maxTravel < 6 && Date.now() - tap.startTime < 260;
 
-      if (mode === 'lasso_draw') {
-        const polygon = lassoPointsRef.current;
-        lassoPointsRef.current = [];
-        liveLassoSvg.value = '';
-        if (!rect || polygon.length < 3) return;
-        const pStrokes = strokesMapRef.current[rect.pageId] ?? [];
-        const pObjects = objectsMapRef.current[rect.pageId] ?? [];
-        const found = findLassoSelection(polygon, pStrokes, pObjects);
-        if (found.strokeIds.length > 0 || found.objectIds.length > 0) {
-          void hapticSelection();
-          onSelectLasso({
-            pageId: rect.pageId,
-            strokeIds: found.strokeIds,
-            objectIds: found.objectIds,
-          });
-        } else {
-          onSelectLasso(null);
-        }
-        return;
-      }
-
-      if ((mode === 'lasso_move' || mode === 'lasso_resize') && lassoDragStartRef.current && rect) {
-        const drag = lassoDragStartRef.current;
-        lassoDragStartRef.current = null;
-        const afterS = strokesMapRef.current[rect.pageId] ?? [];
-        const afterO = objectsMapRef.current[rect.pageId] ?? [];
-        if (afterS !== drag.beforeStrokes || afterO !== drag.beforeObjects) {
-          onCommitPageState(
-            rect.pageId,
-            drag.beforeStrokes,
-            drag.beforeObjects,
-            afterS,
-            afterO,
-            mode === 'lasso_move' ? 'Move Selection' : 'Resize Selection',
-          );
-        }
-        return;
-      }
-
-      if (mode === 'erase' && rect) {
-        eraserVisible.value = false;
-        lastEraseLocalRef.current = null;
-        const before = eraseBeforeRef.current;
-        const after = eraseCurrentRef.current;
-        eraseBeforeRef.current = null;
-        if (before && before !== after) {
-          onCommitEraseBatch(rect.pageId, before, after);
-        }
-        return;
-      }
-
-      if (mode === 'draw' && rect) {
-        const rawPoints = activePointsRef.current;
-        const wasSnapped = wasHeldSnappedRef.current;
-        activePointsRef.current = [];
-        wasHeldSnappedRef.current = false;
-        liveSvgPath.value = '';
-
-        if (rawPoints.length === 0 || !isPenTool(tool)) return;
-
-        // Check Scribble-to-Erase ("scramble over text/writing to remove it")
-        if (scribbleToEraseEnabled && tool !== 'highlighter' && !wasSnapped) {
-          const existing = strokesMapRef.current[rect.pageId] ?? [];
-          const scribble = detectScribbleToErase(rawPoints, existing);
-          if (scribble.isScribble && scribble.erasedStrokeIds.length > 0) {
-            void hapticImpact('medium');
-            onScribbleErase(rect.pageId, scribble.erasedStrokeIds);
+        if (isCleanTap && (mode === 'draw' || mode === 'pan' || mode === 'lasso_draw')) {
+          const hitObj = hitTestObjectAtLocal(tap.pageId, tap.localX, tap.localY);
+          if (hitObj) {
+            // Discard accidental 1-point ink dot and select the object directly!
+            activePointsRef.current = [];
+            lassoPointsRef.current = [];
+            liveSvgPath.value = '';
+            liveLassoSvg.value = '';
+            void hapticSelection();
+            onSelectObject({ pageId: tap.pageId, objectId: hitObj.id });
+            return;
+          } else if (selectedObjRef.current) {
+            activePointsRef.current = [];
+            liveSvgPath.value = '';
+            onSelectObject(null);
             return;
           }
         }
 
-        const penTool: PenToolType = tool;
-        const profile = TOOL_DEFAULTS[penTool];
-        let processedPoints: StrokePoint[];
-        let isStraight = false;
-
-        if (wasSnapped) {
-          processedPoints = rawPoints;
-        } else if (penTool === 'highlighter' && highlighterStraightAssist && rawPoints.length >= 2) {
-          processedPoints = snapToStraightLine(rawPoints);
-          isStraight = true;
-        } else if (strokeSmoothingEnabled) {
-          // Gentle corner-preserving smoothing + ultra-fine 0.12pt simplification (never trims writing!)
-          const smoothed = smoothStrokePoints(rawPoints, profile.smoothingStrength);
-          processedPoints = simplifyPoints(smoothed, 0.12);
-        } else {
-          // Smoothing OFF: keep exact raw handwriting points untouched
-          processedPoints = rawPoints.slice();
+        if (mode === 'pan') {
+          const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
+          if (!didAdd && viewport.width > 0) {
+            const bounds = computeCameraBounds({
+              totalWidth: worldLayoutRef.current.totalWidth,
+              totalHeight: worldLayoutRef.current.totalHeight,
+              viewportWidth: viewport.width,
+              viewportHeight: viewport.height,
+              fitScale: baseFit.scale,
+              zoom: userZoom.value,
+              viewMode,
+            });
+            panX.value = withDecay(
+              { velocity: vx, deceleration: 0.994, clamp: [bounds.minPanX, bounds.maxPanX] },
+              () => {
+                'worklet';
+                runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+              },
+            );
+            panY.value = withDecay(
+              { velocity: vy, deceleration: 0.994, clamp: [bounds.minPanY, bounds.maxPanY] },
+              () => {
+                'worklet';
+                runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+              },
+            );
+          } else {
+            syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
+          }
+          return;
         }
 
-        onCommitStroke(rect.pageId, {
-          id: createId('stk'),
-          tool: penTool,
-          color,
-          width: strokeWidth,
-          opacity: profile.opacity,
-          blendMode: profile.blendMode,
-          points: processedPoints,
-          bbox: computeStrokeBBox(processedPoints, strokeWidth * 1.5),
-          createdAt: strokeStartTimeRef.current || Date.now(),
-          isStraight,
-        });
-      }
-    }, [
-      clearHoldTimer,
-      checkOverscrollPull,
-      panX,
-      panY,
-      userZoom,
-      syncCameraSnapshotJS,
-      liveLassoSvg,
-      onSelectLasso,
-      onCommitPageState,
-      eraserVisible,
-      onCommitEraseBatch,
-      liveSvgPath,
-      tool,
-      scribbleToEraseEnabled,
-      onScribbleErase,
-      highlighterStraightAssist,
-      strokeSmoothingEnabled,
-      onCommitStroke,
-      color,
-      strokeWidth,
-    ]);
+        if (mode === 'lasso_draw') {
+          const polygon = lassoPointsRef.current;
+          lassoPointsRef.current = [];
+          liveLassoSvg.value = '';
+          if (!rect || polygon.length < 3) return;
+          const pStrokes = strokesMapRef.current[rect.pageId] ?? [];
+          const pObjects = objectsMapRef.current[rect.pageId] ?? [];
+          const found = findLassoSelection(polygon, pStrokes, pObjects);
+          if (found.strokeIds.length > 0 || found.objectIds.length > 0) {
+            void hapticSelection();
+            onSelectLasso({
+              pageId: rect.pageId,
+              strokeIds: found.strokeIds,
+              objectIds: found.objectIds,
+            });
+          } else {
+            onSelectLasso(null);
+          }
+          return;
+        }
+
+        if (mode === 'lasso_move' && lassoDragRef.current && lassoSelRef.current && rect) {
+          const drag = lassoDragRef.current;
+          lassoDragRef.current = null;
+          const dx = drag.lastDx;
+          const dy = drag.lastDy;
+          lassoDx.value = 0;
+          lassoDy.value = 0;
+          if (Math.hypot(dx, dy) > 0.5) {
+            const { strokes: movedS, objects: movedO } = translateSelection(
+              drag.beforeStrokes,
+              drag.beforeObjects,
+              lassoSelRef.current.strokeIds,
+              lassoSelRef.current.objectIds,
+              dx,
+              dy,
+            );
+            onCommitPageState(
+              rect.pageId,
+              drag.beforeStrokes,
+              drag.beforeObjects,
+              movedS,
+              movedO,
+              'Move Selection',
+            );
+          }
+          return;
+        }
+
+        if (mode === 'lasso_resize' && lassoDragRef.current && lassoSelRef.current && rect) {
+          const drag = lassoDragRef.current;
+          lassoDragRef.current = null;
+          const sc = drag.lastScale;
+          lassoScale.value = 1;
+          if (Math.abs(sc - 1) > 0.01) {
+            const { strokes: scaledS, objects: scaledO } = scaleSelection(
+              drag.beforeStrokes,
+              drag.beforeObjects,
+              lassoSelRef.current.strokeIds,
+              lassoSelRef.current.objectIds,
+              drag.originX,
+              drag.originY,
+              sc,
+            );
+            onCommitPageState(
+              rect.pageId,
+              drag.beforeStrokes,
+              drag.beforeObjects,
+              scaledS,
+              scaledO,
+              'Resize Selection',
+            );
+          }
+          return;
+        }
+
+        if (mode === 'erase' && rect) {
+          eraserVisible.value = false;
+          lastEraseLocalRef.current = null;
+          const before = eraseBeforeRef.current;
+          const after = eraseCurrentRef.current;
+          eraseBeforeRef.current = null;
+          if (before && before !== after) {
+            onCommitEraseBatch(rect.pageId, before, after);
+          }
+          return;
+        }
+
+        if (mode === 'draw' && rect) {
+          const rawPoints = activePointsRef.current;
+          const wasSnappedKind = wasHeldSnappedKindRef.current;
+          activePointsRef.current = [];
+          wasHeldSnappedKindRef.current = null;
+          liveSvgPath.value = '';
+
+          if (rawPoints.length === 0 || !isPenTool(tool)) return;
+
+          if (scribbleToEraseEnabled && tool !== 'highlighter' && wasSnappedKind === null) {
+            const existing = strokesMapRef.current[rect.pageId] ?? [];
+            const scribble = detectScribbleToErase(rawPoints, existing);
+            if (scribble.isScribble && scribble.erasedStrokeIds.length > 0) {
+              void hapticImpact('medium');
+              onScribbleErase(rect.pageId, scribble.erasedStrokeIds);
+              return;
+            }
+          }
+
+          const penTool: PenToolType = tool;
+          const profile = TOOL_DEFAULTS[penTool];
+          let processedPoints: StrokePoint[];
+          let isStraight = false;
+
+          if (wasSnappedKind !== null) {
+            processedPoints = rawPoints;
+            isStraight = wasSnappedKind === 'line';
+          } else if (penTool === 'highlighter' && highlighterStraightAssist && rawPoints.length >= 2) {
+            processedPoints = snapToStraightLine(rawPoints);
+            isStraight = true;
+          } else if (strokeSmoothingEnabled) {
+            const smoothed = smoothStrokePoints(rawPoints, profile.smoothingStrength);
+            processedPoints = simplifyPoints(smoothed, 0.12);
+          } else {
+            processedPoints = rawPoints.slice();
+          }
+
+          onCommitStroke(rect.pageId, {
+            id: createId('stk'),
+            tool: penTool,
+            color,
+            width: strokeWidth,
+            opacity: profile.opacity,
+            blendMode: profile.blendMode,
+            points: processedPoints,
+            bbox: computeStrokeBBox(processedPoints, strokeWidth * 1.5),
+            createdAt: strokeStartTimeRef.current || Date.now(),
+            isStraight,
+          });
+        }
+      },
+      [
+        clearHoldTimer,
+        liveSvgPath,
+        liveLassoSvg,
+        onSelectObject,
+        evaluatePullAddPage,
+        panX,
+        panY,
+        userZoom,
+        viewport.width,
+        viewport.height,
+        baseFit.scale,
+        viewMode,
+        syncCameraSnapshotJS,
+        onSelectLasso,
+        lassoDx,
+        lassoDy,
+        lassoScale,
+        onCommitPageState,
+        eraserVisible,
+        onCommitEraseBatch,
+        tool,
+        scribbleToEraseEnabled,
+        onScribbleErase,
+        highlighterStraightAssist,
+        strokeSmoothingEnabled,
+        onCommitStroke,
+        color,
+        strokeWidth,
+      ],
+    );
+
+    const handleTwoFingerPanEnd = useCallback(
+      (tx: number, ty: number, vx: number, vy: number, wasPinch: boolean) => {
+        if (wasPinch) {
+          setPullAddReady(false);
+          syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
+          return;
+        }
+        const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
+        if (!didAdd && viewport.width > 0) {
+          const bounds = computeCameraBounds({
+            totalWidth: worldLayoutRef.current.totalWidth,
+            totalHeight: worldLayoutRef.current.totalHeight,
+            viewportWidth: viewport.width,
+            viewportHeight: viewport.height,
+            fitScale: baseFit.scale,
+            zoom: userZoom.value,
+            viewMode,
+          });
+          panX.value = withDecay(
+            { velocity: vx, deceleration: 0.994, clamp: [bounds.minPanX, bounds.maxPanX] },
+            () => {
+              'worklet';
+              runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+            },
+          );
+          panY.value = withDecay(
+            { velocity: vy, deceleration: 0.994, clamp: [bounds.minPanY, bounds.maxPanY] },
+            () => {
+              'worklet';
+              runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+            },
+          );
+        } else {
+          syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
+        }
+      },
+      [evaluatePullAddPage, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
+    );
 
     const composedGesture = useMemo(() => {
       const singlePointer = Gesture.Pan()
@@ -1089,29 +1481,82 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         .minDistance(0)
         .onBegin((e) => {
           'worklet';
+          if (e.numberOfPointers > 1) return;
           runOnJS(handleSingleBegin)(e.x, e.y, e.pointerType);
         })
         .onUpdate((e) => {
           'worklet';
+          if (e.numberOfPointers > 1) {
+            runOnJS(abortSingleGesture)();
+            return;
+          }
           runOnJS(handleSingleUpdate)(e.x, e.y, e.translationX, e.translationY);
         })
-        .onFinalize(() => {
+        .onFinalize((e) => {
           'worklet';
-          runOnJS(handleSingleEnd)();
+          runOnJS(handleSingleEnd)(e.translationX, e.translationY, e.velocityX, e.velocityY);
         });
 
-      // Unified 2-finger pinch + focal-point zoom + simultaneous 2-finger pan!
+      // Dedicated fluid 2-finger inertial scroll (strictly 2 fingers -> 3+ fingers never glitch!)
+      const twoFingerPan = Gesture.Pan()
+        .minPointers(2)
+        .maxPointers(2)
+        .onBegin(() => {
+          'worklet';
+          cancelAnimation(panX);
+          cancelAnimation(panY);
+          twoFingerStartPanX.value = panX.value;
+          twoFingerStartPanY.value = panY.value;
+          wasPinchSV.value = false;
+        })
+        .onUpdate((e) => {
+          'worklet';
+          if (e.numberOfPointers !== 2 || wasPinchSV.value) return;
+          const nextX = twoFingerStartPanX.value + e.translationX;
+          const nextY = twoFingerStartPanY.value + e.translationY;
+          panX.value = nextX;
+          panY.value = nextY;
+          runOnJS(evaluatePullAddPage)(
+            nextX,
+            nextY,
+            userZoom.value,
+            e.translationX,
+            e.translationY,
+            false,
+            false,
+          );
+        })
+        .onEnd((e) => {
+          'worklet';
+          runOnJS(handleTwoFingerPanEnd)(
+            e.translationX,
+            e.translationY,
+            e.velocityX,
+            e.velocityY,
+            wasPinchSV.value,
+          );
+        });
+
+      // Exact focal-point 2-finger pinch zoom (strictly 2 fingers -> 3+ fingers frozen safely!)
       const pinchZoom = Gesture.Pinch()
         .onBegin((e) => {
           'worklet';
+          cancelAnimation(panX);
+          cancelAnimation(panY);
           pinchStartZoom.value = userZoom.value;
           pinchStartPanX.value = panX.value;
           pinchStartPanY.value = panY.value;
           pinchStartFocalX.value = e.focalX;
           pinchStartFocalY.value = e.focalY;
+          wasPinchSV.value = false;
         })
         .onUpdate((e) => {
           'worklet';
+          if (e.numberOfPointers !== 2) return;
+          if (Math.abs(e.scale - 1) > 0.035) {
+            wasPinchSV.value = true;
+          }
+          if (!wasPinchSV.value) return;
           const updated = computePinchCameraUpdate({
             startZoom: pinchStartZoom.value,
             startPanX: pinchStartPanX.value,
@@ -1131,54 +1576,42 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         })
         .onEnd(() => {
           'worklet';
-          runOnJS(checkOverscrollPull)(panX.value, panY.value, userZoom.value, true);
           runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
         });
 
+      // Crisp 2-finger tap Undo (strictly constrained so scrolling never triggers Undo)
       const twoFingerUndoTap = Gesture.Tap()
         .minPointers(2)
         .numberOfTaps(1)
-        .maxDuration(260)
+        .maxDistance(12)
+        .maxDuration(220)
         .onEnd((_e, success) => {
           'worklet';
           if (success) runOnJS(onUndoShortcut)();
         });
 
-      const threeFingerSwipeUndo = Gesture.Fling()
-        .numberOfPointers(3)
-        .direction(Directions.LEFT)
-        .onEnd((_e, success) => {
-          'worklet';
-          if (success) runOnJS(onUndoShortcut)();
-        });
-
-      const threeFingerSwipeRedo = Gesture.Fling()
-        .numberOfPointers(3)
-        .direction(Directions.RIGHT)
-        .onEnd((_e, success) => {
-          'worklet';
-          if (success) runOnJS(onRedoShortcut)();
-        });
-
-      const shortcuts = Gesture.Race(threeFingerSwipeUndo, threeFingerSwipeRedo, twoFingerUndoTap);
-      return Gesture.Simultaneous(shortcuts, pinchZoom, singlePointer);
+      return Gesture.Simultaneous(twoFingerUndoTap, pinchZoom, twoFingerPan, singlePointer);
     }, [
       handleSingleBegin,
+      abortSingleGesture,
       handleSingleUpdate,
       handleSingleEnd,
+      panX,
+      panY,
+      twoFingerStartPanX,
+      twoFingerStartPanY,
+      wasPinchSV,
+      evaluatePullAddPage,
+      userZoom,
+      handleTwoFingerPanEnd,
       pinchStartZoom,
       pinchStartPanX,
       pinchStartPanY,
       pinchStartFocalX,
       pinchStartFocalY,
-      userZoom,
-      panX,
-      panY,
       fitScaleSV,
-      checkOverscrollPull,
       syncCameraSnapshotJS,
       onUndoShortcut,
-      onRedoShortcut,
     ]);
 
     const onLayout = (e: LayoutChangeEvent) => {
@@ -1189,14 +1622,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const activeProfile = isPenTool(tool) ? TOOL_DEFAULTS[tool] : null;
     const eraserOpacity = useDerivedValue(() => (eraserVisible.value ? 1 : 0));
 
-    // Virtualize: only mount Skia layers for pages near the visible viewport
     const visibleRects = useMemo(() => {
       if (viewMode === 'single' || viewport.width <= 0) return worldLayout.rects;
       const totalScale = baseFit.scale * cameraSnapshot.zoom;
-      const viewMinX = -cameraSnapshot.panX / (totalScale || 1) - 400;
-      const viewMaxX = (viewport.width - cameraSnapshot.panX) / (totalScale || 1) + 400;
-      const viewMinY = -cameraSnapshot.panY / (totalScale || 1) - 500;
-      const viewMaxY = (viewport.height - cameraSnapshot.panY) / (totalScale || 1) + 500;
+      const viewMinX = -cameraSnapshot.panX / (totalScale || 1) - 420;
+      const viewMaxX = (viewport.width - cameraSnapshot.panX) / (totalScale || 1) + 420;
+      const viewMinY = -cameraSnapshot.panY / (totalScale || 1) - 520;
+      const viewMaxY = (viewport.height - cameraSnapshot.panY) / (totalScale || 1) + 520;
 
       const filtered = worldLayout.rects.filter(
         (r) =>
@@ -1208,7 +1640,15 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       return filtered.length > 0 ? filtered : worldLayout.rects.slice(0, 2);
     }, [viewMode, viewport, worldLayout.rects, baseFit.scale, cameraSnapshot]);
 
-    // Render crisp table cell text labels aligned over tables in screen space
+    const selectedStrokeSet = useMemo(
+      () => (lassoSelection ? new Set(lassoSelection.strokeIds) : null),
+      [lassoSelection],
+    );
+    const selectedObjectSet = useMemo(
+      () => (lassoSelection ? new Set(lassoSelection.objectIds) : null),
+      [lassoSelection],
+    );
+
     const tableOverlays = useMemo(() => {
       if (viewport.width <= 0) return [];
       const totalScale = baseFit.scale * cameraSnapshot.zoom;
@@ -1246,6 +1686,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       return items;
     }, [viewport.width, baseFit.scale, cameraSnapshot, visibleRects, pages, objectsByPageId]);
 
+    // Subtle page margin labels & tappable "+ Add Page" ghost card at the end of scroll
+    const totalScaleScreen = baseFit.scale * cameraSnapshot.zoom;
+    const lastRect = worldLayout.rects[worldLayout.rects.length - 1] ?? null;
+
     return (
       <View
         style={[styles.container, { backgroundColor: canvasBgColor }]}
@@ -1258,6 +1702,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
               {visibleRects.map((rect) => {
                 const pageMeta = pages[rect.pageIndex];
                 if (!pageMeta) return null;
+                const isLassoPage = lassoSelection?.pageId === pageMeta.id;
                 return (
                   <SkiaSinglePageLayer
                     key={pageMeta.id}
@@ -1265,6 +1710,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                     rect={rect}
                     strokes={strokesByPageId[pageMeta.id] ?? []}
                     objects={objectsByPageId[pageMeta.id] ?? []}
+                    selectedStrokeIds={isLassoPage ? selectedStrokeSet : null}
+                    selectedObjectIds={isLassoPage ? selectedObjectSet : null}
+                    lassoPreviewTransform={lassoPreviewTransform}
                   />
                 );
               })}
@@ -1295,9 +1743,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 <DashPathEffect intervals={[6, 5]} />
               </Path>
 
-              {/* Layer 4: Selected Lasso bounding box + bottom-right resize handle */}
+              {/* Layer 4: Live-gliding Lasso selection bounding box + resize handle */}
               {selectionWorldInfo ? (
-                <Group>
+                <Group transform={lassoPreviewTransform}>
                   <Rect
                     x={selectionWorldInfo.worldBBox.minX}
                     y={selectionWorldInfo.worldBBox.minY}
@@ -1320,17 +1768,17 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                   <Circle
                     cx={selectionWorldInfo.worldBBox.maxX}
                     cy={selectionWorldInfo.worldBBox.maxY}
-                    r={9}
+                    r={10}
                     color="#FFFFFF"
                     style="fill"
                   />
                   <Circle
                     cx={selectionWorldInfo.worldBBox.maxX}
                     cy={selectionWorldInfo.worldBBox.maxY}
-                    r={9}
+                    r={10}
                     color="#E2556E"
                     style="stroke"
-                    strokeWidth={2.2}
+                    strokeWidth={2.4}
                   />
                 </Group>
               ) : null}
@@ -1348,6 +1796,48 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             </Group>
           </Canvas>
         </GestureDetector>
+
+        {/* Subtle Page Number Margin Badges in Vertical / Horizontal Multi-Page Modes */}
+        {viewMode !== 'single' && pages.length > 1
+          ? visibleRects.map((rect) => {
+              const badgeTop = cameraSnapshot.panY + rect.y * totalScaleScreen - 20;
+              const badgeLeft = cameraSnapshot.panX + rect.x * totalScaleScreen;
+              if (badgeTop < -24 || badgeTop > viewport.height) return null;
+              return (
+                <View
+                  key={`badge_${rect.pageId}`}
+                  pointerEvents="none"
+                  style={[styles.pageTag, { top: badgeTop, left: badgeLeft }]}
+                >
+                  <Text style={styles.pageTagText}>Page {rect.pageIndex + 1}</Text>
+                </View>
+              );
+            })
+          : null}
+
+        {/* Tappable "+ Add Page" ghost card cleanly resting after the last page */}
+        {viewMode === 'vertical' && lastRect && viewport.width > 0 ? (
+          <Pressable
+            onPress={() => {
+              void hapticImpact('light');
+              onPullAddPage();
+            }}
+            accessibilityLabel={`Add Page ${pages.length + 1}`}
+            style={[
+              styles.addPageGhostBtn,
+              {
+                top: cameraSnapshot.panY + (lastRect.y + lastRect.height + 16) * totalScaleScreen,
+                left: cameraSnapshot.panX + lastRect.x * totalScaleScreen,
+                width: Math.max(160, lastRect.width * totalScaleScreen),
+              },
+            ]}
+          >
+            <Plus size={16} color="#E2556E" />
+            <Text style={styles.addPageGhostText}>
+              Tap or pull down to add Page {pages.length + 1}
+            </Text>
+          </Pressable>
+        ) : null}
 
         {/* Pointer-transparent Table Cell Text Overlay */}
         {tableOverlays.map((tbl) => (
@@ -1383,15 +1873,15 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           </View>
         ))}
 
-        {/* Pull-to-add-page visual affordance */}
+        {/* Pull-to-add-page visual confirmation */}
         {pullAddReady ? (
           <View pointerEvents="none" style={styles.pullBadgeWrap}>
-            <Pressable style={styles.pullBadge}>
+            <View style={styles.pullBadge}>
               <Plus size={16} color="#FFFFFF" />
               <Text style={styles.pullBadgeText}>
                 Release to add Page {pages.length + 1}
               </Text>
-            </Pressable>
+            </View>
           </View>
         ) : null}
       </View>
@@ -1406,6 +1896,37 @@ const styles = StyleSheet.create({
   },
   canvas: {
     flex: 1,
+  },
+  pageTag: {
+    position: 'absolute',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(26, 27, 32, 0.14)',
+  },
+  pageTagText: {
+    fontSize: 10,
+    fontWeight: typography.weight.semibold,
+    color: 'rgba(26, 27, 32, 0.72)',
+    fontVariant: ['tabular-nums'],
+  },
+  addPageGhostBtn: {
+    position: 'absolute',
+    height: 48,
+    borderRadius: radii.lg,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(226, 85, 110, 0.42)',
+    backgroundColor: 'rgba(226, 85, 110, 0.06)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  addPageGhostText: {
+    color: '#E2556E',
+    fontSize: typography.size.caption,
+    fontWeight: typography.weight.semibold,
   },
   tableTextBox: {
     position: 'absolute',

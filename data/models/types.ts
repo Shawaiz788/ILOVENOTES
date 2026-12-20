@@ -84,10 +84,20 @@ export interface Stroke {
  */
 export type CanvasObjectType = 'text' | 'image' | 'sticker' | 'shape' | 'link' | 'table';
 
+export interface ImageCropRect {
+  /** Normalized crop coordinates in 0..1 space */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ImageObjectPayload {
   uri: string;
   aspectRatio: number;
   caption?: string;
+  crop?: ImageCropRect;
+  rotation?: 0 | 90 | 180 | 270;
 }
 
 export interface TableObjectPayload {

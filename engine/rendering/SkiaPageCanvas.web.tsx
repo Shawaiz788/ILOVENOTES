@@ -58,6 +58,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       autoDetectStylus,
       lassoSelection,
       onSelectLasso,
+      onSelectObject,
       onCommitStroke,
       onLiveErasePreview,
       onCommitEraseBatch,
@@ -65,6 +66,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onCanvasTapOutside,
       onStylusDetected,
       onZoomChange,
+      onCameraChange,
       canvasBgColor,
     } = props;
 
@@ -142,6 +144,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const onLayout = (e: LayoutChangeEvent) => {
       const { width, height } = e.nativeEvent.layout;
       setViewport({ width, height });
+      onCameraChange?.(
+        { zoom, panX: originX, panY: originY, fitScale: baseScale },
+        worldLayout,
+        { width, height },
+      );
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -178,6 +185,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
       activeRectRef.current = hit.rect;
       const local = { x: hit.localX, y: hit.localY };
+
+      // Allow tapping an image/table directly on web preview too
+      const pageObjs = objectsByPageId[hit.rect.pageId] ?? [];
+      const tappedObj = pageObjs.find(
+        (o) =>
+          (o.type === 'image' || o.type === 'table') &&
+          local.x >= o.transform.x &&
+          local.x <= o.transform.x + o.transform.width &&
+          local.y >= o.transform.y &&
+          local.y <= o.transform.y + o.transform.height,
+      );
+      if (tappedObj && action === 'lasso') {
+        onSelectObject({ pageId: hit.rect.pageId, objectId: tappedObj.id });
+        return;
+      }
 
       if (action === 'lasso') {
         activeModeRef.current = 'lasso';

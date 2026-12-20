@@ -268,8 +268,8 @@ export function SettingsScreen() {
             />
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
             <ToggleRow
-              title="Hold to Smooth / Snap Shapes"
-              subtitle="Pause pen at end of stroke to smooth curves or snap lines/shapes"
+              title="Hold to Snap Shapes"
+              subtitle="Pause pen at stroke end to snap lines, circles, rectangles & triangles (leaves text untouched)"
               value={holdToSmoothEnabled}
               onChange={setHoldToSmoothEnabled}
             />

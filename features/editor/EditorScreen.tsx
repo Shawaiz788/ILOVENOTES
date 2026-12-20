@@ -48,7 +48,13 @@ import {
   ZoomIn,
 } from 'lucide-react-native';
 import { persistPickedImage } from '../../data/storage/mediaStorage';
-import { SkiaPageCanvas, type SkiaPageCanvasHandle } from '../../engine/rendering/SkiaPageCanvas';
+import type { ImageObjectPayload } from '../../data/models/types';
+import type { MultiPageWorldLayout } from '../../engine/gestures/cameraMath';
+import {
+  SkiaPageCanvas,
+  type SkiaCameraState,
+  type SkiaPageCanvasHandle,
+} from '../../engine/rendering/SkiaPageCanvas';
 import { useKeyboardShortcuts } from '../../native/keyboardShortcuts';
 import { IconButton } from '../../ui/components/IconButton';
 import { useLayout } from '../../ui/responsive/useLayout';
@@ -65,9 +71,11 @@ import { hapticImpact, hapticSelection, hapticSuccess } from '../../ui/utils/hap
 import { useLibraryStore } from '../library/libraryStore';
 import { exportNotebookToPdf } from '../pdf/pdfExporter';
 import { useSettingsStore } from '../settings/settingsStore';
+import { CanvasObjectOverlay } from './CanvasObjectOverlay';
 import { useEditorStore } from './editorStore';
 import { EditorToolbar } from './EditorToolbar';
 import { FavoritePensDock } from './FavoritePensDock';
+import { ImageCropModal } from './ImageCropModal';
 import { PageOptionsSheet } from './PageOptionsSheet';
 import { PageThumbnailsPanel } from './PageThumbnailsPanel';
 import { EditTableModal, InsertTableModal } from './TableModals';
@@ -98,6 +106,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     eraserRadius,
     eraserHighlighterOnly,
     lassoSelection,
+    selectedObject,
     clipboard,
     canUndo,
     canRedo,
@@ -112,9 +121,13 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     commitEraseBatchOnPage,
     commitScribbleEraseOnPage,
     setLassoSelection,
+    setSelectedObject,
     clearSelection,
     previewPageState,
     commitPageState,
+    updateObjectTransform,
+    updateImagePayload,
+    duplicateObject,
     duplicateLassoSelection,
     copyLassoSelection,
     pasteClipboard,
@@ -163,9 +176,26 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [insertTableOpen, setInsertTableOpen] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
+  const [croppingImageOpen, setCroppingImageOpen] = useState(false);
   const [lassoRecolorOpen, setLassoRecolorOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [canvasMeta, setCanvasMeta] = useState<{
+    camera: SkiaCameraState;
+    worldLayout: MultiPageWorldLayout;
+    viewport: { width: number; height: number };
+  } | null>(null);
+
+  const handleCameraChange = useCallback(
+    (
+      camera: SkiaCameraState,
+      worldLayout: MultiPageWorldLayout,
+      viewport: { width: number; height: number },
+    ) => {
+      setCanvasMeta({ camera, worldLayout, viewport });
+    },
+    [],
+  );
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -348,9 +378,21 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
   const editingTableObj = useMemo(() => {
     if (!editingTableId || !currentPage) return null;
-    const pageId = lassoSelection?.pageId ?? currentPage.id;
+    const pageId = selectedObject?.pageId ?? lassoSelection?.pageId ?? currentPage.id;
     return (objectsByPageId[pageId] ?? []).find((o) => o.id === editingTableId) ?? null;
-  }, [editingTableId, currentPage, lassoSelection, objectsByPageId]);
+  }, [editingTableId, currentPage, selectedObject, lassoSelection, objectsByPageId]);
+
+  const activeDirectObject = useMemo(() => {
+    if (!selectedObject || !canvasMeta) return null;
+    const obj = (objectsByPageId[selectedObject.pageId] ?? []).find(
+      (o) => o.id === selectedObject.objectId,
+    );
+    const pageRect = canvasMeta.worldLayout.rects.find(
+      (r) => r.pageId === selectedObject.pageId,
+    );
+    if (!obj || !pageRect) return null;
+    return { obj, pageRect, pageId: selectedObject.pageId };
+  }, [selectedObject, canvasMeta, objectsByPageId]);
 
   // Refined studio desk backdrop so both White & Cream papers pop cleanly
   const canvasBackdrop = palette.mode === 'dark' ? '#0F1116' : '#E2DDD4';
@@ -429,26 +471,45 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         </View>
 
         <View style={styles.headerRight}>
-          <IconButton
+          <Pressable
             testID="editor-viewmode-btn"
-            icon={<ViewModeIcon size={18} color={palette.textSecondary} />}
             onPress={handleCycleViewMode}
+            accessibilityRole="button"
             accessibilityLabel={`Page view mode: ${defaultViewMode} (tap to switch)`}
-          />
-          <IconButton
-            testID="editor-undo-btn"
-            disabled={!canUndo}
-            icon={<Undo2 size={20} color={palette.textPrimary} />}
-            onPress={undo}
-            accessibilityLabel="Undo"
-          />
-          <IconButton
-            testID="editor-redo-btn"
-            disabled={!canRedo}
-            icon={<Redo2 size={20} color={palette.textPrimary} />}
-            onPress={redo}
-            accessibilityLabel="Redo"
-          />
+            style={[
+              styles.viewModePill,
+              { backgroundColor: palette.bgCanvas, borderColor: palette.border },
+            ]}
+          >
+            <ViewModeIcon size={15} color={palette.textSecondary} />
+            {!layout.isCompact ? (
+              <Text style={[styles.viewModePillText, { color: palette.textPrimary }]}>
+                {defaultViewMode[0]!.toUpperCase()}
+                {defaultViewMode.slice(1)}
+              </Text>
+            ) : null}
+          </Pressable>
+          <View
+            style={[
+              styles.undoGroup,
+              { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+            ]}
+          >
+            <IconButton
+              testID="editor-undo-btn"
+              disabled={!canUndo}
+              icon={<Undo2 size={19} color={palette.textPrimary} />}
+              onPress={undo}
+              accessibilityLabel="Undo"
+            />
+            <IconButton
+              testID="editor-redo-btn"
+              disabled={!canRedo}
+              icon={<Redo2 size={19} color={palette.textPrimary} />}
+              onPress={redo}
+              accessibilityLabel="Redo"
+            />
+          </View>
           {!layout.isCompact ? (
             <IconButton
               testID="editor-export-btn"
@@ -528,8 +589,13 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 stylusOnlyMode={stylusOnlyMode}
                 autoDetectStylus={autoDetectStylus}
                 lassoSelection={lassoSelection}
+                selectedObject={selectedObject}
                 onSelectLasso={(sel) => {
                   setLassoSelection(sel);
+                  setLassoRecolorOpen(false);
+                }}
+                onSelectObject={(sel) => {
+                  setSelectedObject(sel);
                   setLassoRecolorOpen(false);
                 }}
                 onCommitStroke={commitStrokeOnPage}
@@ -559,14 +625,55 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                         ? 'Snapped to smooth ellipse'
                         : kind === 'rectangle'
                           ? 'Snapped to rectangle'
-                          : kind === 'triangle'
-                            ? 'Snapped to triangle'
-                            : 'Stroke smoothed';
+                          : 'Snapped to triangle';
                   showToast(label);
                 }}
                 onZoomChange={setZoomPercent}
+                onCameraChange={handleCameraChange}
                 canvasBgColor={canvasBackdrop}
               />
+
+              {/* Direct Tap-to-Edit Interactive Overlay for Images & Tables */}
+              {activeDirectObject && canvasMeta ? (
+                <CanvasObjectOverlay
+                  pageId={activeDirectObject.pageId}
+                  object={activeDirectObject.obj}
+                  pageRect={activeDirectObject.pageRect}
+                  camera={canvasMeta.camera}
+                  viewport={canvasMeta.viewport}
+                  onCommitTransform={updateObjectTransform}
+                  onCropImage={() => setCroppingImageOpen(true)}
+                  onRotateImage={() => {
+                    const p = activeDirectObject.obj.payload as unknown as ImageObjectPayload;
+                    const nextRot = (((p.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270;
+                    updateImagePayload(activeDirectObject.pageId, activeDirectObject.obj.id, {
+                      rotation: nextRot,
+                    });
+                  }}
+                  onEditTable={() => setEditingTableId(activeDirectObject.obj.id)}
+                  onAddTableRow={() =>
+                    updateTableStructure(
+                      activeDirectObject.pageId,
+                      activeDirectObject.obj.id,
+                      'add_row',
+                    )
+                  }
+                  onAddTableCol={() =>
+                    updateTableStructure(
+                      activeDirectObject.pageId,
+                      activeDirectObject.obj.id,
+                      'add_col',
+                    )
+                  }
+                  onDuplicate={() =>
+                    duplicateObject(activeDirectObject.pageId, activeDirectObject.obj.id)
+                  }
+                  onDelete={() =>
+                    deleteObject(activeDirectObject.pageId, activeDirectObject.obj.id)
+                  }
+                  onDone={() => setSelectedObject(null)}
+                />
+              ) : null}
 
               {/* Floating Top Toolbar on Tablets (>=600dp) */}
               {layout.editorToolbarMode === 'floating-top' ? (
@@ -948,23 +1055,40 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         }}
       />
 
-      {/* Insert & Edit Table Modals */}
+      {/* Insert & Edit Table Modals + Visual Image Crop Studio */}
       <InsertTableModal
         visible={insertTableOpen}
         onClose={() => setInsertTableOpen(false)}
         onInsert={(cfg) => {
           addTableObject(cfg);
-          showToast('Table inserted — drag with Lasso or tap Edit Table');
+          showToast('Table inserted — drag corners to resize or tap Edit Cells');
         }}
       />
       <EditTableModal
         visible={editingTableId !== null}
-        pageId={lassoSelection?.pageId ?? currentPage?.id ?? ''}
+        pageId={selectedObject?.pageId ?? lassoSelection?.pageId ?? currentPage?.id ?? ''}
         tableObject={editingTableObj}
         onClose={() => setEditingTableId(null)}
         onUpdateCell={updateTableCell}
         onUpdateStructure={updateTableStructure}
         onDelete={deleteObject}
+      />
+      <ImageCropModal
+        visible={croppingImageOpen}
+        object={activeDirectObject?.obj ?? null}
+        onClose={() => setCroppingImageOpen(false)}
+        onApply={(crop, newAspectRatio) => {
+          if (!activeDirectObject) return;
+          const prevT = activeDirectObject.obj.transform;
+          const nextHeight = Math.max(48, prevT.width / Math.max(newAspectRatio, 0.15));
+          updateImagePayload(
+            activeDirectObject.pageId,
+            activeDirectObject.obj.id,
+            { crop },
+            { ...prevT, height: nextHeight },
+          );
+          showToast('Image cropped');
+        }}
       />
     </View>
   );
@@ -1015,6 +1139,28 @@ const styles = StyleSheet.create({
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+  },
+  viewModePill: {
+    minHeight: 36,
+    minWidth: 36,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  viewModePillText: {
+    fontSize: 11,
+    fontWeight: typography.weight.semibold,
+  },
+  undoGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   workspace: {
     flex: 1,

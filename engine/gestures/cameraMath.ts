@@ -167,3 +167,87 @@ export function findPageAtWorldPoint(
   }
   return null;
 }
+
+export interface CameraBoundsInput {
+  totalWidth: number;
+  totalHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  fitScale: number;
+  zoom: number;
+  viewMode: ViewMode;
+}
+
+export interface CameraBounds {
+  minPanX: number;
+  maxPanX: number;
+  minPanY: number;
+  maxPanY: number;
+}
+
+/**
+ * Computes safe pan clamping bounds for smooth inertial scrolling (`withDecay`)
+ * so pages glide fluidly without ever flying off-screen.
+ */
+export function computeCameraBounds(input: CameraBoundsInput): CameraBounds {
+  'worklet';
+  const totalScale = Math.max(input.fitScale * input.zoom, 0.001);
+  const contentW = input.totalWidth * totalScale;
+  const contentH = input.totalHeight * totalScale;
+  const padX = Math.max(36, input.viewportWidth * 0.14);
+  const padY = Math.max(72, input.viewportHeight * 0.18);
+
+  let minPanX: number;
+  let maxPanX: number;
+  if (contentW <= input.viewportWidth - 24 && input.viewMode === 'vertical') {
+    const centeredX = (input.viewportWidth - contentW) * 0.5;
+    minPanX = centeredX - 40;
+    maxPanX = centeredX + 40;
+  } else {
+    minPanX = Math.min(padX, input.viewportWidth - contentW - padX);
+    maxPanX = Math.max(padX, (input.viewportWidth - contentW) * 0.5 + padX);
+  }
+
+  let minPanY: number;
+  let maxPanY: number;
+  if (contentH <= input.viewportHeight - 40 && input.viewMode === 'horizontal') {
+    const centeredY = (input.viewportHeight - contentH) * 0.5;
+    minPanY = centeredY - 40;
+    maxPanY = centeredY + 40;
+  } else {
+    minPanY = Math.min(padY, input.viewportHeight - contentH - padY);
+    maxPanY = Math.max(padY, (input.viewportHeight - contentH) * 0.5 + 32);
+  }
+
+  return { minPanX, maxPanX, minPanY, maxPanY };
+}
+
+export interface PullAddPageInput {
+  viewMode: ViewMode;
+  currentPageIndex: number;
+  pageCount: number;
+  zoom: number;
+  wasPinch: boolean;
+  dragDeltaX: number;
+  dragDeltaY: number;
+  overscrollX: number;
+  overscrollY: number;
+}
+
+/**
+ * Bulletproof guard for Pull-to-Add-Page:
+ * Only returns true when the user is ALREADY viewing the last page, is NOT
+ * pinching/zooming out, and deliberately drags past the end of the last page.
+ */
+export function shouldTriggerPullAddPage(input: PullAddPageInput): boolean {
+  if (input.viewMode === 'single') return false;
+  if (input.pageCount <= 0) return false;
+  if (input.currentPageIndex !== input.pageCount - 1) return false;
+  if (input.wasPinch) return false;
+  if (input.zoom < 0.85 || input.zoom > 1.18) return false;
+
+  if (input.viewMode === 'vertical') {
+    return input.dragDeltaY <= -95 && input.overscrollY >= 78;
+  }
+  return input.dragDeltaX <= -95 && input.overscrollX >= 78;
+}

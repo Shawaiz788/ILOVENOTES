@@ -9,7 +9,7 @@
  * - Direct toolbar buttons for Lasso, Insert Image, and Insert Table!
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -19,6 +19,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import Svg, { Path as SvgPath } from 'react-native-svg';
 import {
   Eraser,
   Hand,
@@ -30,7 +31,13 @@ import {
   Table as TableIcon,
   Trash2,
 } from 'lucide-react-native';
-import type { PenToolType } from '../../data/models/types';
+import type { PenToolType, StrokePoint } from '../../data/models/types';
+import {
+  buildSmoothCenterlineSvgPath,
+  buildVariableWidthOutline,
+  outlineToSvgPath,
+  TOOL_DEFAULTS,
+} from '../../engine/ink/smoothing';
 import { ColorPickerPanel } from '../../ui/components/ColorPickerPanel';
 import { IconButton } from '../../ui/components/IconButton';
 import {
@@ -73,6 +80,17 @@ const ERASER_SIZE_PRESETS = [
   { label: 'Medium', radius: 18 },
   { label: 'Large', radius: 32 },
 ];
+
+const PREVIEW_SAMPLE_POINTS: StrokePoint[] = Array.from({ length: 24 }, (_, i) => {
+  const frac = i / 23;
+  return {
+    x: 20 + frac * 260,
+    y: 26 + Math.sin(frac * Math.PI * 2.2) * 11,
+    pressure: 0.35 + 0.55 * Math.sin(frac * Math.PI),
+    tilt: 0.1,
+    t: i * 16,
+  };
+});
 
 export function EditorToolbar({
   mode,
@@ -168,6 +186,24 @@ export function EditorToolbar({
     : recentColors.slice(0, 3);
   const activeColor = isHighlighterActive ? activeHiColor : activePenColor;
 
+  const livePreviewStroke = useMemo(() => {
+    const profile = TOOL_DEFAULTS[currentPenKey];
+    if (profile.usesVariableWidth) {
+      return {
+        isFilled: true,
+        d: outlineToSvgPath(
+          buildVariableWidthOutline(PREVIEW_SAMPLE_POINTS, activePenWidth, currentPenKey),
+        ),
+        opacity: profile.opacity,
+      };
+    }
+    return {
+      isFilled: false,
+      d: buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS),
+      opacity: profile.opacity,
+    };
+  }, [currentPenKey, activePenWidth]);
+
   return (
     <>
       <View
@@ -202,12 +238,20 @@ export function EditorToolbar({
               onPress={handleTapPen}
               accessibilityLabel="Pen tool (tap again for nib & color options)"
               icon={
-                <PenToolSymbol
-                  tool={currentPenKey}
-                  size={20}
-                  color={isPenActive ? palette.accent : palette.textPrimary}
-                  inkColor={activePenColor}
-                />
+                <View style={styles.iconWithDot}>
+                  <PenToolSymbol
+                    tool={currentPenKey}
+                    size={20}
+                    color={isPenActive ? palette.accent : palette.textPrimary}
+                    inkColor={activePenColor}
+                  />
+                  <View
+                    style={[
+                      styles.toolColorDot,
+                      { backgroundColor: activePenColor, borderColor: palette.bgSurface },
+                    ]}
+                  />
+                </View>
               }
             />
             <IconButton
@@ -216,11 +260,19 @@ export function EditorToolbar({
               onPress={handleTapHighlighter}
               accessibilityLabel="Highlighter tool (tap again for options)"
               icon={
-                <HighlighterNibIcon
-                  size={20}
-                  color={isHighlighterActive ? palette.accent : palette.textPrimary}
-                  inkColor={activeHiColor}
-                />
+                <View style={styles.iconWithDot}>
+                  <HighlighterNibIcon
+                    size={20}
+                    color={isHighlighterActive ? palette.accent : palette.textPrimary}
+                    inkColor={activeHiColor}
+                  />
+                  <View
+                    style={[
+                      styles.toolColorDot,
+                      { backgroundColor: activeHiColor, borderColor: palette.bgSurface },
+                    ]}
+                  />
+                </View>
               }
             />
             <IconButton
@@ -366,6 +418,41 @@ export function EditorToolbar({
             >
               {popover === 'pen' ? (
                 <View>
+                  {/* Live Calligraphic Ink Preview Banner */}
+                  <View
+                    style={[
+                      styles.previewBanner,
+                      {
+                        backgroundColor:
+                          activePenColor.toUpperCase() === '#F5F4F0' ||
+                          activePenColor.toUpperCase() === '#FFFFFF'
+                            ? '#1C1F26'
+                            : '#FCF9F2',
+                        borderColor: palette.border,
+                      },
+                    ]}
+                  >
+                    <Svg width="100%" height={52} viewBox="0 0 300 52">
+                      {livePreviewStroke.isFilled ? (
+                        <SvgPath
+                          d={livePreviewStroke.d}
+                          fill={activePenColor}
+                          opacity={livePreviewStroke.opacity}
+                        />
+                      ) : (
+                        <SvgPath
+                          d={livePreviewStroke.d}
+                          fill="none"
+                          stroke={activePenColor}
+                          strokeWidth={activePenWidth}
+                          strokeOpacity={livePreviewStroke.opacity}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
+                    </Svg>
+                  </View>
+
                   <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
                     PEN NIB STYLE
                   </Text>
@@ -533,10 +620,10 @@ export function EditorToolbar({
                   <View style={styles.switchRow}>
                     <View style={{ flex: 1, marginRight: spacing.sm }}>
                       <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                        Hold to Smooth / Snap
+                        Hold to Snap Shapes
                       </Text>
                       <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
-                        Pause at the end of a stroke to smooth or snap shapes
+                        Pause at stroke end to snap lines, circles, rectangles & triangles
                       </Text>
                     </View>
                     <Switch
@@ -861,6 +948,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
+  },
+  iconWithDot: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolColorDot: {
+    position: 'absolute',
+    bottom: -3,
+    right: -4,
+    width: 9,
+    height: 9,
+    borderRadius: radii.pill,
+    borderWidth: 1.5,
+  },
+  previewBanner: {
+    height: 54,
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: spacing.md,
+    overflow: 'hidden',
+    justifyContent: 'center',
   },
   vertDivider: {
     width: StyleSheet.hairlineWidth,

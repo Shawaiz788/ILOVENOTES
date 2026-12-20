@@ -1,12 +1,14 @@
 /**
- * Scribble-to-Erase gesture detector for "I Love Notes".
+ * Cursive-safe Scribble-to-Erase gesture detector for "I Love Notes".
  *
- * Detects when a user rapidly scratches back-and-forth over existing ink to erase it:
- * 1. Resamples the candidate stroke at a steady spatial step so speed jitter doesn't cause false reversals.
- * 2. Counts sharp direction reversals (>= 110 degrees).
- * 3. Requires high spatial density (pathLength / maxDimension >= 2.2) so normal cursive writing
- *    (like "mmm" or "www") progressing across the page is NEVER falsely erased!
- * 4. Requires overlapping at least one existing stroke — scratching on blank paper stays ink.
+ * Key distinction between joined cursive handwriting and an intentional scratch-out:
+ * - Cursive writing advances steadily along its writing axis (e.g. left-to-right),
+ *   so forward progress vastly exceeds backward travel along the principal axis
+ *   (bidirectional ratio ~0.05–0.28).
+ * - An intentional scribble oscillates aggressively back-and-forth OVER THE SAME AREA:
+ *   >= 4 sharp reversals (>= 122 degrees), high path density (>= 3.1x bbox span),
+ *   strong bidirectional symmetry (>= 0.48 along the stroke's dominant axis), AND
+ *   multiple crossings over existing ink strokes.
  */
 
 import type { Stroke, StrokePoint } from '../../data/models/types';
@@ -29,9 +31,10 @@ function resamplePoints(points: Point2D[], step: number): Point2D[] {
     let dist = distanceBetween(prev, curr);
     while (acc + dist >= step) {
       const ratio = (step - acc) / (dist || 1);
-      const nx = prev.x + (curr.x - prev.x) * ratio;
-      const ny = prev.y + (curr.y - prev.y) * ratio;
-      const nextPt = { x: nx, y: ny };
+      const nextPt = {
+        x: prev.x + (curr.x - prev.x) * ratio,
+        y: prev.y + (curr.y - prev.y) * ratio,
+      };
       out.push(nextPt);
       prev = nextPt;
       dist = distanceBetween(prev, curr);
@@ -44,11 +47,40 @@ function resamplePoints(points: Point2D[], step: number): Point2D[] {
   return out;
 }
 
+/**
+ * Computes the principal axis (eigenvector of max variance) of a point cloud
+ * so diagonal, horizontal, and vertical scribbles are all evaluated symmetrically.
+ */
+function principalAxis(points: Point2D[]): Point2D {
+  let mx = 0;
+  let my = 0;
+  for (const p of points) {
+    mx += p.x;
+    my += p.y;
+  }
+  mx /= points.length;
+  my /= points.length;
+
+  let cxx = 0;
+  let cyy = 0;
+  let cxy = 0;
+  for (const p of points) {
+    const dx = p.x - mx;
+    const dy = p.y - my;
+    cxx += dx * dx;
+    cyy += dy * dy;
+    cxy += dx * dy;
+  }
+
+  const angle = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+  return { x: Math.cos(angle), y: Math.sin(angle) };
+}
+
 export function detectScribbleToErase(
   candidatePoints: StrokePoint[],
   existingStrokes: Stroke[],
 ): ScribbleDetectionResult {
-  if (candidatePoints.length < 8 || existingStrokes.length === 0) {
+  if (candidatePoints.length < 12 || existingStrokes.length === 0) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
@@ -62,67 +94,102 @@ export function detectScribbleToErase(
   const bh = Math.max(bbox.maxY - bbox.minY, 1);
   const maxDim = Math.max(bw, bh);
 
-  // Must travel enough distance and be densely scribbled back-and-forth over a bounded area
-  if (totalLength < 60 || maxDim < 14) {
+  if (totalLength < 95 || maxDim < 18) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
   const density = totalLength / maxDim;
-  if (density < 2.2) {
+  if (density < 3.1) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
-  // Resample to 7pt steps so micro-jitter never registers as a reversal
-  const resampled = resamplePoints(candidatePoints, 7);
-  if (resampled.length < 6) {
+  const resampled = resamplePoints(candidatePoints, 8);
+  if (resampled.length < 10) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
-  let reversals = 0;
-  let prevDirX = 0;
-  let prevDirY = 0;
-  let hasPrevDir = false;
+  // 1. Check bidirectional symmetry along the dominant (principal) axis
+  const axis = principalAxis(resampled);
+  let posProj = 0;
+  let negProj = 0;
+  let axisFlips = 0;
+  let lastSign = 0;
+  let runDistance = 0;
 
   for (let i = 1; i < resampled.length; i++) {
-    const a = resampled[i - 1]!;
-    const b = resampled[i]!;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 3) continue;
-    const ux = dx / len;
-    const uy = dy / len;
+    const dx = resampled[i]!.x - resampled[i - 1]!.x;
+    const dy = resampled[i]!.y - resampled[i - 1]!.y;
+    const proj = dx * axis.x + dy * axis.y;
+    if (proj > 0) posProj += proj;
+    else negProj += -proj;
 
-    if (hasPrevDir) {
-      const dot = prevDirX * ux + prevDirY * uy;
-      // cos(110°) ≈ -0.342 — sharp back-and-forth reversal
-      if (dot <= -0.34) {
-        reversals += 1;
-        prevDirX = ux;
-        prevDirY = uy;
-      } else if (dot > 0.7) {
-        // Keep tracking dominant sweep direction smoothly
-        prevDirX = ux;
-        prevDirY = uy;
-      }
+    const sign = proj >= 0 ? 1 : -1;
+    if (lastSign === 0) {
+      lastSign = sign;
+      runDistance = Math.abs(proj);
+    } else if (sign === lastSign) {
+      runDistance += Math.abs(proj);
     } else {
-      prevDirX = ux;
-      prevDirY = uy;
-      hasPrevDir = true;
+      if (runDistance >= 10) {
+        axisFlips += 1;
+        lastSign = sign;
+        runDistance = Math.abs(proj);
+      } else {
+        runDistance += Math.abs(proj);
+      }
     }
   }
 
-  if (reversals < 3) {
+  const maxSide = Math.max(posProj, negProj, 1);
+  const minSide = Math.min(posProj, negProj);
+  const symmetry = minSide / maxSide;
+
+  if (symmetry < 0.48 || axisFlips < 4) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
-  // Collect all existing strokes overlapped by the scribble path
+  // 2. Confirm >= 4 sharp angular reversals (>= 122 degrees)
+  let sharpReversals = 0;
+  let prevUx = 0;
+  let prevUy = 0;
+  let hasPrev = false;
+
+  for (let i = 1; i < resampled.length; i++) {
+    const dx = resampled[i]!.x - resampled[i - 1]!.x;
+    const dy = resampled[i]!.y - resampled[i - 1]!.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 4) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+
+    if (hasPrev) {
+      const dot = prevUx * ux + prevUy * uy;
+      // cos(122°) ≈ -0.53
+      if (dot <= -0.53) {
+        sharpReversals += 1;
+        prevUx = ux;
+        prevUy = uy;
+      } else if (dot > 0.72) {
+        prevUx = ux;
+        prevUy = uy;
+      }
+    } else {
+      prevUx = ux;
+      prevUy = uy;
+      hasPrev = true;
+    }
+  }
+
+  if (sharpReversals < 4) {
+    return { isScribble: false, erasedStrokeIds: [] };
+  }
+
+  // 3. Collect existing strokes actually crossed at least twice by the scribble
   const hitIds = new Set<string>();
-  const padRadius = 8;
+  const padRadius = 7;
 
   for (let s = 0; s < existingStrokes.length; s++) {
     const existing = existingStrokes[s]!;
-    // Fast bbox pre-check
     if (
       existing.bbox.maxX < bbox.minX - padRadius ||
       existing.bbox.minX > bbox.maxX + padRadius ||
@@ -132,10 +199,14 @@ export function detectScribbleToErase(
       continue;
     }
 
+    let hitSegments = 0;
     for (let i = 1; i < resampled.length; i++) {
       if (doesEraserSegmentHitStroke(existing, resampled[i - 1]!, resampled[i]!, padRadius)) {
-        hitIds.add(existing.id);
-        break;
+        hitSegments += 1;
+        if (hitSegments >= 2) {
+          hitIds.add(existing.id);
+          break;
+        }
       }
     }
   }

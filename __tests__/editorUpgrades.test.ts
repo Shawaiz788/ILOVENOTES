@@ -1,8 +1,10 @@
 import {
+  computeCameraBounds,
   computeMultiPageLayout,
   computePinchCameraUpdate,
   findPageAtWorldPoint,
   PAGE_GAP,
+  shouldTriggerPullAddPage,
 } from '../engine/gestures/cameraMath';
 import {
   cloneSelectionWithOffset,
@@ -102,9 +104,83 @@ describe('Focal-Point Pinch Zoom & Multi-Page Layout', () => {
     expect(hitH?.rect.pageId).toBe('p3');
     expect(hitH?.localX).toBe(50);
   });
+
+  test('shouldTriggerPullAddPage NEVER triggers on page 1, during pinch, or when zoomed out', () => {
+    // Page 1 of 3-page notebook -> MUST be false!
+    expect(
+      shouldTriggerPullAddPage({
+        viewMode: 'vertical',
+        currentPageIndex: 0,
+        pageCount: 3,
+        zoom: 1.0,
+        wasPinch: false,
+        dragDeltaX: 0,
+        dragDeltaY: -140,
+        overscrollX: 0,
+        overscrollY: 120,
+      }),
+    ).toBe(false);
+
+    // During pinch on last page -> MUST be false!
+    expect(
+      shouldTriggerPullAddPage({
+        viewMode: 'vertical',
+        currentPageIndex: 2,
+        pageCount: 3,
+        zoom: 1.0,
+        wasPinch: true,
+        dragDeltaX: 0,
+        dragDeltaY: -140,
+        overscrollX: 0,
+        overscrollY: 120,
+      }),
+    ).toBe(false);
+
+    // Zoomed out to 55% -> MUST be false!
+    expect(
+      shouldTriggerPullAddPage({
+        viewMode: 'vertical',
+        currentPageIndex: 2,
+        pageCount: 3,
+        zoom: 0.55,
+        wasPinch: false,
+        dragDeltaX: 0,
+        dragDeltaY: -140,
+        overscrollX: 0,
+        overscrollY: 120,
+      }),
+    ).toBe(false);
+
+    // Deliberate pull past last page at normal zoom -> true!
+    expect(
+      shouldTriggerPullAddPage({
+        viewMode: 'vertical',
+        currentPageIndex: 2,
+        pageCount: 3,
+        zoom: 1.0,
+        wasPinch: false,
+        dragDeltaX: 0,
+        dragDeltaY: -120,
+        overscrollX: 0,
+        overscrollY: 95,
+      }),
+    ).toBe(true);
+
+    const bounds = computeCameraBounds({
+      totalWidth: 595,
+      totalHeight: 2580,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      fitScale: 0.6,
+      zoom: 1,
+      viewMode: 'vertical',
+    });
+    expect(bounds.minPanX).toBeLessThanOrEqual(bounds.maxPanX);
+    expect(bounds.minPanY).toBeLessThanOrEqual(bounds.maxPanY);
+  });
 });
 
-describe('Hold-to-Smooth / Shape Snapping', () => {
+describe('Hold-to-Snap Shape Recognizer', () => {
   test('snaps nearly straight held stroke into a crisp line', () => {
     const wobblyLine: StrokePoint[] = Array.from({ length: 12 }, (_, i) => ({
       x: 40 + i * 20,
@@ -114,14 +190,15 @@ describe('Hold-to-Smooth / Shape Snapping', () => {
       t: i * 16,
     }));
     const res = smoothOrSnapHeldStroke(wobblyLine);
-    expect(res.kind).toBe('line');
-    expect(res.points[0]!.y).toBeCloseTo(res.points[res.points.length - 1]!.y, 1);
+    expect(res).not.toBeNull();
+    expect(res!.kind).toBe('line');
+    expect(res!.points[0]!.y).toBeCloseTo(res!.points[res!.points.length - 1]!.y, 1);
   });
 
   test('snaps hand-drawn closed circle into a smooth ellipse', () => {
     const roughCircle: StrokePoint[] = Array.from({ length: 36 }, (_, i) => {
       const a = (i / 35) * Math.PI * 2;
-      const jitter = (i % 3 - 1) * 2.5;
+      const jitter = ((i % 3) - 1) * 2.5;
       return {
         x: 200 + Math.cos(a) * (60 + jitter),
         y: 200 + Math.sin(a) * (60 - jitter),
@@ -131,12 +208,38 @@ describe('Hold-to-Smooth / Shape Snapping', () => {
       };
     });
     const res = smoothOrSnapHeldStroke(roughCircle);
-    expect(res.kind).toBe('ellipse');
-    expect(res.points.length).toBeGreaterThan(30);
+    expect(res).not.toBeNull();
+    expect(res!.kind).toBe('ellipse');
+    expect(res!.points.length).toBeGreaterThan(30);
+  });
+
+  test('leaves handwritten text and small letter loops untouched (returns null)', () => {
+    // Small lowercase 'o' loop (14pt wide)
+    const smallO: StrokePoint[] = Array.from({ length: 16 }, (_, i) => {
+      const a = (i / 15) * Math.PI * 2;
+      return {
+        x: 100 + Math.cos(a) * 7,
+        y: 100 + Math.sin(a) * 7,
+        pressure: 0.5,
+        tilt: 0,
+        t: i * 12,
+      };
+    });
+    expect(smoothOrSnapHeldStroke(smallO)).toBeNull();
+
+    // Cursive word "hello"
+    const cursiveWord: StrokePoint[] = Array.from({ length: 40 }, (_, i) => ({
+      x: 40 + i * 4.5 + Math.cos(i * 0.8) * 4,
+      y: 120 + Math.sin(i * 0.8) * 14,
+      pressure: 0.5,
+      tilt: 0,
+      t: i * 12,
+    }));
+    expect(smoothOrSnapHeldStroke(cursiveWord)).toBeNull();
   });
 });
 
-describe('Scribble-to-Erase Gesture Detector', () => {
+describe('Cursive-Safe Scribble-to-Erase Gesture Detector', () => {
   test('detects dense back-and-forth scratch over ink and erases only hit strokes', () => {
     const targetStroke = makeStroke('target', [
       { x: 100, y: 120, pressure: 0.5, tilt: 0, t: 0 },
@@ -147,12 +250,12 @@ describe('Scribble-to-Erase Gesture Detector', () => {
       { x: 160, y: 350, pressure: 0.5, tilt: 0, t: 30 },
     ]);
 
-    // Rapid 5-pass zig-zag directly across (100..160, 110..135)
+    // Rapid 6-pass horizontal zig-zag directly across (95..165, 112..132)
     const scribblePts: StrokePoint[] = [];
-    for (let pass = 0; pass < 5; pass++) {
+    for (let pass = 0; pass < 6; pass++) {
       const xStart = pass % 2 === 0 ? 95 : 165;
       const xEnd = pass % 2 === 0 ? 165 : 95;
-      const y = 112 + pass * 5;
+      const y = 112 + pass * 3.5;
       for (let s = 0; s <= 6; s++) {
         scribblePts.push({
           x: xStart + ((xEnd - xStart) * s) / 6,
@@ -169,21 +272,22 @@ describe('Scribble-to-Erase Gesture Detector', () => {
     expect(res.erasedStrokeIds).toEqual(['target']);
   });
 
-  test('does NOT falsely erase normal left-to-right cursive writing', () => {
-    const existing = makeStroke('line1', [
-      { x: 50, y: 120, pressure: 0.5, tilt: 0, t: 0 },
-      { x: 300, y: 120, pressure: 0.5, tilt: 0, t: 50 },
+  test('does NOT falsely erase joined cursive writing with loops over an existing line', () => {
+    const existingUnderline = makeStroke('line1', [
+      { x: 40, y: 124, pressure: 0.5, tilt: 0, t: 0 },
+      { x: 260, y: 124, pressure: 0.5, tilt: 0, t: 50 },
     ]);
 
-    const cursiveWave: StrokePoint[] = Array.from({ length: 40 }, (_, i) => ({
-      x: 50 + i * 6,
-      y: 120 + Math.sin(i * 0.9) * 10,
+    // Joined cursive "minimum" with tight up-down loops progressing left-to-right
+    const cursiveLoops: StrokePoint[] = Array.from({ length: 65 }, (_, i) => ({
+      x: 45 + i * 3.2 - Math.sin(i * 1.1) * 3.5,
+      y: 120 + Math.sin(i * 1.1) * 14,
       pressure: 0.5,
       tilt: 0,
-      t: i * 12,
+      t: i * 10,
     }));
 
-    const res = detectScribbleToErase(cursiveWave, [existing]);
+    const res = detectScribbleToErase(cursiveLoops, [existingUnderline]);
     expect(res.isScribble).toBe(false);
   });
 });

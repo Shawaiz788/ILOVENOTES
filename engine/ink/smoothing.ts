@@ -378,7 +378,7 @@ export function snapToStraightLine(points: StrokePoint[]): StrokePoint[] {
   ];
 }
 
-export type HoldSnapKind = 'line' | 'ellipse' | 'rectangle' | 'triangle' | 'smoothed_curve';
+export type HoldSnapKind = 'line' | 'ellipse' | 'rectangle' | 'triangle';
 
 export interface HoldSnapResult {
   kind: HoldSnapKind;
@@ -386,15 +386,14 @@ export interface HoldSnapResult {
 }
 
 /**
- * Hold-to-Smooth & Shape Snapper:
- * Triggered when the user holds the pen still at the end of a stroke (~450ms).
- * Detects straight lines, circles/ellipses, triangles, and rectangles — otherwise
- * cleanly smooths open arcs!
+ * Hold-to-Snap Shape Recognizer:
+ * Triggered when the user holds the pen still at the end of a stroke (~480ms).
+ * Recognizes genuine geometric shapes (straight lines, circles/ellipses,
+ * rectangles, triangles). Returns `null` for handwriting/text so pausing mid-word
+ * NEVER distorts letters into mushy strokes!
  */
-export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult {
-  if (points.length < 3) {
-    return { kind: 'line', points: snapToStraightLine(points) };
-  }
+export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult | null {
+  if (points.length < 4) return null;
 
   const start = points[0]!;
   const end = points[points.length - 1]!;
@@ -402,20 +401,21 @@ export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult {
   for (let i = 1; i < points.length; i++) {
     pathLength += distanceBetween(points[i - 1]!, points[i]!);
   }
+  if (pathLength < 28) return null;
+
   const directDist = distanceBetween(start, end);
   const avgPressure =
     points.reduce((acc, p) => acc + p.pressure, 0) / Math.max(points.length, 1);
 
   // 1. Check for Straight Line
-  if (directDist > 16) {
+  if (directDist > 26) {
     let maxDev = 0;
     for (let i = 1; i < points.length - 1; i++) {
       const d = perpendicularDistance(points[i]!, start, end);
       if (d > maxDev) maxDev = d;
     }
-    if (maxDev <= Math.max(8, directDist * 0.08) && pathLength <= directDist * 1.18) {
+    if (maxDev <= Math.max(7, directDist * 0.065) && pathLength <= directDist * 1.12) {
       const snapped = snapToStraightLine(points);
-      // Sample intermediate points so variable-width pens render evenly along the snapped line
       const a = snapped[0]!;
       const b = snapped[1]!;
       const linePts: StrokePoint[] = [];
@@ -439,44 +439,39 @@ export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult {
   const bw = bbox.maxX - bbox.minX;
   const bh = bbox.maxY - bbox.minY;
   const diag = Math.hypot(bw, bh);
-  const isClosed = diag > 24 && directDist <= Math.max(26, diag * 0.28);
+  const isClosed = diag >= 42 && directDist <= Math.max(28, diag * 0.3);
 
-  if (isClosed && bw > 12 && bh > 12) {
+  if (isClosed && bw >= 22 && bh >= 22) {
     const cx = (bbox.minX + bbox.maxX) * 0.5;
     const cy = (bbox.minY + bbox.maxY) * 0.5;
     const rx = bw * 0.5;
     const ry = bh * 0.5;
 
-    // Measure fit error against an ellipse of (cx, cy, rx, ry)
     let ellipseErrSum = 0;
     for (let i = 0; i < points.length; i++) {
       const p = points[i]!;
       const nx = (p.x - cx) / rx;
       const ny = (p.y - cy) / ry;
-      const rNorm = Math.hypot(nx, ny);
-      ellipseErrSum += Math.abs(rNorm - 1);
+      ellipseErrSum += Math.abs(Math.hypot(nx, ny) - 1);
     }
     const meanEllipseErr = ellipseErrSum / points.length;
 
-    // Check simplified polygon corners for Triangle / Rectangle
     const closedCopy = [...points, { ...start }];
-    const simplified = simplifyPoints(closedCopy, Math.max(diag * 0.065, 8));
-    // Strip duplicate closing vertex for vertex count
+    const simplified = simplifyPoints(closedCopy, Math.max(diag * 0.07, 9));
     const vertices =
       simplified.length > 2 &&
-      distanceBetween(simplified[0]!, simplified[simplified.length - 1]!) < 20
+      distanceBetween(simplified[0]!, simplified[simplified.length - 1]!) < 24
         ? simplified.slice(0, -1)
         : simplified;
 
-    if (vertices.length === 3 && meanEllipseErr > 0.12) {
+    if (vertices.length === 3 && meanEllipseErr > 0.13) {
       return {
         kind: 'triangle',
         points: buildClosedPolygonStroke(vertices, avgPressure),
       };
     }
 
-    if (vertices.length === 4 && meanEllipseErr > 0.14) {
-      // Snap to clean axis-aligned rectangle if close to upright, else keep quad
+    if (vertices.length === 4 && meanEllipseErr > 0.15) {
       const rectCorners: Point2D[] = [
         { x: bbox.minX, y: bbox.minY },
         { x: bbox.maxX, y: bbox.minY },
@@ -489,8 +484,7 @@ export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult {
       };
     }
 
-    if (meanEllipseErr < 0.24) {
-      // Snap near-circles into perfect circles
+    if (meanEllipseErr <= 0.24) {
       const aspect = rx / ry;
       const finalRx = aspect > 0.85 && aspect < 1.18 ? (rx + ry) * 0.5 : rx;
       const finalRy = aspect > 0.85 && aspect < 1.18 ? finalRx : ry;
@@ -510,11 +504,7 @@ export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult {
     }
   }
 
-  // 3. Fallback: gentle multi-pass curve smoothing (for open arcs & deliberate smoothing)
-  let smoothed = smoothStrokePoints(points, 0.5);
-  smoothed = smoothStrokePoints(smoothed, 0.45);
-  smoothed = interpolateCatmullRom(simplifyPoints(smoothed, 1.2), 3);
-  return { kind: 'smoothed_curve', points: smoothed };
+  return null;
 }
 
 function buildClosedPolygonStroke(corners: Point2D[], pressure: number): StrokePoint[] {

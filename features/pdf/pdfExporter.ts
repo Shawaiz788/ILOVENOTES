@@ -9,9 +9,14 @@
 
 import {
   BlendMode,
+  clip,
   degrees,
+  endPath,
   LineCapStyle,
   PDFDocument,
+  popGraphicsState,
+  pushGraphicsState,
+  rectangle,
   rgb,
   StandardFonts,
   type PDFFont,
@@ -196,12 +201,42 @@ async function drawImageToPdf(
     const bytes = await file.bytes();
     const isPng = payload.uri.toLowerCase().endsWith('.png');
     const embedded = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
-    pdfPage.drawImage(embedded, {
-      x: obj.transform.x,
-      y: pageHeight - (obj.transform.y + obj.transform.height),
-      width: obj.transform.width,
-      height: obj.transform.height,
-    });
+
+    const destX = obj.transform.x;
+    const destY = pageHeight - (obj.transform.y + obj.transform.height);
+    const destW = obj.transform.width;
+    const destH = obj.transform.height;
+    const crop = payload.crop;
+
+    if (crop) {
+      const fullW = destW / Math.max(crop.width, 0.05);
+      const fullH = destH / Math.max(crop.height, 0.05);
+      const imgX = destX - crop.x * fullW;
+      // PDF Y grows upward; crop.y is measured from top of image
+      const imgY = destY - (1 - (crop.y + crop.height)) * fullH;
+
+      pdfPage.pushOperators(
+        pushGraphicsState(),
+        rectangle(destX, destY, destW, destH),
+        clip(),
+        endPath(),
+      );
+      pdfPage.drawImage(embedded, {
+        x: imgX,
+        y: imgY,
+        width: fullW,
+        height: fullH,
+      });
+      pdfPage.pushOperators(popGraphicsState());
+    } else {
+      pdfPage.drawImage(embedded, {
+        x: destX,
+        y: destY,
+        width: destW,
+        height: destH,
+        rotate: payload.rotation ? degrees(-payload.rotation) : undefined,
+      });
+    }
   } catch {
     // Skip unreadable/corrupt image gracefully during PDF export
   }

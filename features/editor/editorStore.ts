@@ -42,6 +42,11 @@ export interface ActiveLassoState {
   objectIds: string[];
 }
 
+export interface ActiveObjectSelection {
+  pageId: string;
+  objectId: string;
+}
+
 export interface EditorClipboard {
   strokes: Stroke[];
   objects: CanvasObject[];
@@ -100,9 +105,9 @@ interface EditorState {
   eraserRadius: number;
   eraserHighlighterOnly: boolean;
 
-  // Lasso selection, object selection & global clipboard
+  // Lasso selection, direct object selection & global clipboard
   lassoSelection: ActiveLassoState | null;
-  selectedObjectId: string | null;
+  selectedObject: ActiveObjectSelection | null;
   clipboard: EditorClipboard | null;
 
   // History flags
@@ -132,7 +137,19 @@ interface EditorState {
   // Lasso selection & object manipulation
   setLassoSelection: (sel: ActiveLassoState | null) => void;
   clearSelection: () => void;
-  setSelectedObjectId: (id: string | null) => void;
+  setSelectedObject: (sel: ActiveObjectSelection | null) => void;
+  updateObjectTransform: (
+    pageId: string,
+    objectId: string,
+    transform: CanvasObject['transform'],
+  ) => void;
+  updateImagePayload: (
+    pageId: string,
+    objectId: string,
+    patch: Partial<ImageObjectPayload>,
+    nextTransform?: CanvasObject['transform'],
+  ) => void;
+  duplicateObject: (pageId: string, objectId: string) => void;
   previewPageState: (pageId: string, strokes: Stroke[], objects: CanvasObject[]) => void;
   commitPageState: (
     pageId: string,
@@ -227,7 +244,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     eraserHighlighterOnly: false,
 
     lassoSelection: null,
-    selectedObjectId: null,
+    selectedObject: null,
     clipboard: null,
 
     canUndo: false,
@@ -244,7 +261,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         objectsByPageId: {},
         loadedPageIds: {},
         lassoSelection: null,
-        selectedObjectId: null,
+        selectedObject: null,
         canUndo: false,
         canRedo: false,
         zoomPercent: 100,
@@ -314,7 +331,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (index < 0 || index >= pages.length) return;
       await get().flushSaveNow();
       const target = pages[index]!;
-      set({ currentPageIndex: index, lassoSelection: null, selectedObjectId: null });
+      set({ currentPageIndex: index, lassoSelection: null, selectedObject: null });
       await get().ensurePageLoaded(target.id);
       // Preload neighbors for smooth vertical/horizontal scrolling
       const next = pages[index + 1];
@@ -342,7 +359,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         activeTool: tool,
         lastPenTool: getActivePenKey(tool, state.lastPenTool),
         lassoSelection: tool === 'lasso' ? state.lassoSelection : null,
-        selectedObjectId: tool === 'lasso' || tool === 'pan' ? state.selectedObjectId : null,
+        selectedObject: null,
       })),
 
     setActiveColor: (color) =>
@@ -377,7 +394,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         activeTool: preset.tool,
         lastPenTool: preset.tool,
         lassoSelection: null,
-        selectedObjectId: null,
+        selectedObject: null,
         toolSettings: {
           ...state.toolSettings,
           [preset.tool]: { color: preset.color, width: preset.width },
@@ -451,9 +468,81 @@ export const useEditorStore = create<EditorState>((set, get) => {
       scheduleAutosave(pageId);
     },
 
-    setLassoSelection: (lassoSelection) => set({ lassoSelection }),
-    clearSelection: () => set({ lassoSelection: null, selectedObjectId: null }),
-    setSelectedObjectId: (selectedObjectId) => set({ selectedObjectId }),
+    setLassoSelection: (lassoSelection) =>
+      set((state) => ({
+        lassoSelection,
+        selectedObject: lassoSelection ? null : state.selectedObject,
+      })),
+    clearSelection: () => set({ lassoSelection: null, selectedObject: null }),
+    setSelectedObject: (selectedObject) =>
+      set((state) => ({
+        selectedObject,
+        lassoSelection: selectedObject ? null : state.lassoSelection,
+      })),
+
+    updateObjectTransform: (pageId, objectId, transform) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const afterObjects = beforeObjects.map((o) =>
+        o.id === objectId ? { ...o, transform } : o,
+      );
+      get().commitPageState(
+        pageId,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        afterObjects,
+        'Transform Object',
+      );
+    },
+
+    updateImagePayload: (pageId, objectId, patch, nextTransform) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const afterObjects = beforeObjects.map((o) => {
+        if (o.id !== objectId || o.type !== 'image') return o;
+        const currentPayload = o.payload as unknown as ImageObjectPayload;
+        return {
+          ...o,
+          transform: nextTransform ?? o.transform,
+          payload: { ...currentPayload, ...patch } as unknown as Record<string, unknown>,
+        };
+      });
+      get().commitPageState(
+        pageId,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        afterObjects,
+        'Edit Image',
+      );
+    },
+
+    duplicateObject: (pageId, objectId) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const source = beforeObjects.find((o) => o.id === objectId);
+      if (!source) return;
+      const clone: CanvasObject = {
+        ...source,
+        id: createId('obj'),
+        transform: {
+          ...source.transform,
+          x: source.transform.x + 24,
+          y: source.transform.y + 24,
+        },
+        payload: JSON.parse(JSON.stringify(source.payload)) as Record<string, unknown>,
+      };
+      get().commitPageState(
+        pageId,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        [...beforeObjects, clone],
+        'Duplicate Object',
+      );
+      set({ selectedObject: { pageId, objectId: clone.id }, lassoSelection: null });
+    },
 
     previewPageState: (pageId, strokes, objects) => {
       set((state) => ({
@@ -573,7 +662,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const afterStrokes = beforeStrokes.filter((s) => !sSet.has(s.id));
       const afterObjects = beforeObjects.filter((o) => !oSet.has(o.id));
       get().commitPageState(pageId, beforeStrokes, beforeObjects, afterStrokes, afterObjects, 'Delete');
-      set({ lassoSelection: null, selectedObjectId: null });
+      set({ lassoSelection: null, selectedObject: null });
     },
 
     addImageObject: (uri, aspectRatio) => {
@@ -596,6 +685,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         payload: {
           uri,
           aspectRatio: safeRatio,
+          rotation: 0,
         } satisfies ImageObjectPayload as unknown as Record<string, unknown>,
       };
 
@@ -609,10 +699,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
         [...beforeObjects, obj],
         'Insert Image',
       );
+      // Select directly in Object Edit Mode without hijacking active Pen tool
       set({
-        activeTool: 'lasso',
-        selectedObjectId: obj.id,
-        lassoSelection: { pageId: page.id, strokeIds: [], objectIds: [obj.id] },
+        selectedObject: { pageId: page.id, objectId: obj.id },
+        lassoSelection: null,
       });
     },
 
@@ -659,8 +749,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
         'Insert Table',
       );
       set({
-        selectedObjectId: obj.id,
-        lassoSelection: { pageId: page.id, strokeIds: [], objectIds: [obj.id] },
+        selectedObject: { pageId: page.id, objectId: obj.id },
+        lassoSelection: null,
       });
     },
 
@@ -729,7 +819,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const beforeObjects = get().objectsByPageId[pageId] ?? [];
       const afterObjects = beforeObjects.filter((o) => o.id !== objectId);
       get().commitPageState(pageId, beforeStrokes, beforeObjects, beforeStrokes, afterObjects, 'Delete Object');
-      set({ selectedObjectId: null, lassoSelection: null });
+      set({ selectedObject: null, lassoSelection: null });
     },
 
     undo: () => {
@@ -792,7 +882,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         objectsByPageId: { ...state.objectsByPageId, [page.id]: [] },
         pages: state.pages.map((p) => (p.id === page.id ? { ...p, strokeCount: 0 } : p)),
         lassoSelection: null,
-        selectedObjectId: null,
+        selectedObject: null,
       }));
       syncHistoryFlags(page.id);
       scheduleAutosave(page.id);
