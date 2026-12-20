@@ -378,7 +378,62 @@ export function snapToStraightLine(points: StrokePoint[]): StrokePoint[] {
   ];
 }
 
-export type HoldSnapKind = 'line' | 'ellipse' | 'rectangle' | 'triangle';
+export type StabilizerPresetId = 'off' | 'basic' | 'soft' | 'silky' | 'fluid';
+
+export const STABILIZER_PRESETS: { id: StabilizerPresetId; label: string; value: number }[] = [
+  { id: 'off', label: 'Off', value: 0 },
+  { id: 'basic', label: 'Basic', value: 20 },
+  { id: 'soft', label: 'Soft', value: 40 },
+  { id: 'silky', label: 'Silky', value: 68 },
+  { id: 'fluid', label: 'Fluid', value: 90 },
+];
+
+export const HOLD_SNAP_PRESETS: { id: string; label: string; delayMs: number }[] = [
+  { id: 'off', label: 'Off', delayMs: 0 },
+  { id: 'short', label: 'Short', delayMs: 260 },
+  { id: 'default', label: 'Default', delayMs: 460 },
+  { id: 'long', label: 'Long', delayMs: 760 },
+];
+
+/**
+ * Real-time velocity-adaptive stroke stabilizer (One-Euro style low-pass filter).
+ * - `stabilizerLevel === 0`: exact raw pointer coordinates (zero smoothing).
+ * - `20` (Basic) -> `40` (Soft) -> `68` (Silky) -> `90` (Fluid): progressively
+ *   stronger hand-tremor damping while fast intentional strokes stay responsive.
+ */
+export function stabilizeLivePoint(
+  prev: StrokePoint | null,
+  raw: Point2D,
+  dtMs: number,
+  stabilizerLevel: number,
+): Point2D {
+  if (!prev || stabilizerLevel <= 0) {
+    return { x: raw.x, y: raw.y };
+  }
+  const s = clamp(stabilizerLevel / 100, 0, 1);
+  const dist = distanceBetween(prev, raw);
+  const speed = dist / Math.max(dtMs, 4); // pt per ms
+
+  // Base alpha decreases as stabilizer increases; fast movement boosts alpha slightly so it never feels sluggish
+  const minAlpha = 0.88 - s * 0.74; // 0.88 (low) .. 0.14 (fluid)
+  const speedBoost = clamp(speed * 0.18, 0, 0.24);
+  const alpha = clamp(minAlpha + speedBoost, 0.12, 0.95);
+
+  return {
+    x: prev.x + (raw.x - prev.x) * alpha,
+    y: prev.y + (raw.y - prev.y) * alpha,
+  };
+}
+
+export type HoldSnapKind =
+  | 'line'
+  | 'circle'
+  | 'ellipse'
+  | 'square'
+  | 'rectangle'
+  | 'triangle'
+  | 'star'
+  | 'heart';
 
 export interface HoldSnapResult {
   kind: HoldSnapKind;
@@ -387,10 +442,11 @@ export interface HoldSnapResult {
 
 /**
  * Hold-to-Snap Shape Recognizer:
- * Triggered when the user holds the pen still at the end of a stroke (~480ms).
- * Recognizes genuine geometric shapes (straight lines, circles/ellipses,
- * rectangles, triangles). Returns `null` for handwriting/text so pausing mid-word
- * NEVER distorts letters into mushy strokes!
+ * Triggered when the user holds the pen still at the end of a stroke.
+ * Reliably recognizes straight lines, circles, ellipses, squares, rectangles,
+ * triangles, 5-pointed stars (both 1-stroke crossing pentagrams & outline stars),
+ * and hearts — while returning `null` for handwriting/text so pausing mid-word
+ * never distorts letters!
  */
 export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult | null {
   if (points.length < 4) return null;
@@ -407,14 +463,14 @@ export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult | 
   const avgPressure =
     points.reduce((acc, p) => acc + p.pressure, 0) / Math.max(points.length, 1);
 
-  // 1. Check for Straight Line
+  // 1. Straight Line
   if (directDist > 26) {
     let maxDev = 0;
     for (let i = 1; i < points.length - 1; i++) {
       const d = perpendicularDistance(points[i]!, start, end);
       if (d > maxDev) maxDev = d;
     }
-    if (maxDev <= Math.max(7, directDist * 0.065) && pathLength <= directDist * 1.12) {
+    if (maxDev <= Math.max(8, directDist * 0.07) && pathLength <= directDist * 1.14) {
       const snapped = snapToStraightLine(points);
       const a = snapped[0]!;
       const b = snapped[1]!;
@@ -434,77 +490,432 @@ export function smoothOrSnapHeldStroke(points: StrokePoint[]): HoldSnapResult | 
     }
   }
 
-  // 2. Check for Closed Shape (Ellipse/Circle, Triangle, Rectangle)
   const bbox = computeStrokeBBox(points, 0);
   const bw = bbox.maxX - bbox.minX;
   const bh = bbox.maxY - bbox.minY;
   const diag = Math.hypot(bw, bh);
-  const isClosed = diag >= 42 && directDist <= Math.max(28, diag * 0.3);
+  if (diag < 38 || bw < 20 || bh < 20) return null;
 
-  if (isClosed && bw >= 22 && bh >= 22) {
-    const cx = (bbox.minX + bbox.maxX) * 0.5;
-    const cy = (bbox.minY + bbox.maxY) * 0.5;
-    const rx = bw * 0.5;
-    const ry = bh * 0.5;
+  const cx = (bbox.minX + bbox.maxX) * 0.5;
+  const cy = (bbox.minY + bbox.maxY) * 0.5;
+  const rx = bw * 0.5;
+  const ry = bh * 0.5;
 
-    let ellipseErrSum = 0;
-    for (let i = 0; i < points.length; i++) {
-      const p = points[i]!;
-      const nx = (p.x - cx) / rx;
-      const ny = (p.y - cy) / ry;
-      ellipseErrSum += Math.abs(Math.hypot(nx, ny) - 1);
-    }
-    const meanEllipseErr = ellipseErrSum / points.length;
-
-    const closedCopy = [...points, { ...start }];
-    const simplified = simplifyPoints(closedCopy, Math.max(diag * 0.07, 9));
-    const vertices =
-      simplified.length > 2 &&
-      distanceBetween(simplified[0]!, simplified[simplified.length - 1]!) < 24
-        ? simplified.slice(0, -1)
-        : simplified;
-
-    if (vertices.length === 3 && meanEllipseErr > 0.13) {
-      return {
-        kind: 'triangle',
-        points: buildClosedPolygonStroke(vertices, avgPressure),
-      };
-    }
-
-    if (vertices.length === 4 && meanEllipseErr > 0.15) {
-      const rectCorners: Point2D[] = [
-        { x: bbox.minX, y: bbox.minY },
-        { x: bbox.maxX, y: bbox.minY },
-        { x: bbox.maxX, y: bbox.maxY },
-        { x: bbox.minX, y: bbox.maxY },
-      ];
-      return {
-        kind: 'rectangle',
-        points: buildClosedPolygonStroke(rectCorners, avgPressure),
-      };
-    }
-
-    if (meanEllipseErr <= 0.24) {
-      const aspect = rx / ry;
-      const finalRx = aspect > 0.85 && aspect < 1.18 ? (rx + ry) * 0.5 : rx;
-      const finalRy = aspect > 0.85 && aspect < 1.18 ? finalRx : ry;
-      const steps = 48;
-      const ellipsePts: StrokePoint[] = [];
-      for (let i = 0; i <= steps; i++) {
-        const theta = (i / steps) * Math.PI * 2;
-        ellipsePts.push({
-          x: cx + Math.cos(theta) * finalRx,
-          y: cy + Math.sin(theta) * finalRy,
-          pressure: avgPressure,
-          tilt: 0,
-          t: i * 8,
-        });
+  // 2. Classic 1-Stroke Crossing 5-Point Star (pentagram)
+  // A 5-point pentagram has pathLength/diag ~ 3.8..5.0 and sharp acute tip reversals (dot < -0.35, turn > 110°)
+  if (pathLength / diag >= 3.4 && pathLength / diag <= 5.6 && directDist <= Math.max(46, diag * 0.45)) {
+    const simpStar = simplifyPoints(points, Math.max(diag * 0.08, 10));
+    const sharpCorners: Point2D[] = [];
+    for (let i = 1; i < simpStar.length - 1; i++) {
+      const p0 = simpStar[i - 1]!;
+      const p1 = simpStar[i]!;
+      const p2 = simpStar[i + 1]!;
+      const v1x = p1.x - p0.x;
+      const v1y = p1.y - p0.y;
+      const v2x = p2.x - p1.x;
+      const v2y = p2.y - p1.y;
+      const l1 = Math.hypot(v1x, v1y);
+      const l2 = Math.hypot(v2x, v2y);
+      if (l1 > diag * 0.25 && l2 > diag * 0.25) {
+        const dot = (v1x * v2x + v1y * v2y) / (l1 * l2);
+        // Acute star tip reversal: dot < -0.35 (turn angle > 110° — never matches 90° square corners!)
+        if (dot < -0.35) {
+          sharpCorners.push(p1);
+        }
       }
-      return { kind: 'ellipse', points: ellipsePts };
+    }
+    if (sharpCorners.length >= 4 && sharpCorners.length <= 6 && bw / bh > 0.55 && bw / bh < 1.8) {
+      return {
+        kind: 'star',
+        points: buildStarStroke(cx, cy, Math.max(rx, ry), avgPressure),
+      };
     }
   }
 
+  // 3. Closed Geometric Shapes (Star outline, Heart, Square, Rectangle, Triangle, Circle, Ellipse)
+  const isClosed = directDist <= Math.max(36, diag * 0.38);
+  if (!isClosed) return null;
+
+  // Guard against dense multi-loop cursive scribbles
+  if (pathLength > diag * 3.9) return null;
+
+  const resampled = resamplePolylineUniform([...points, { ...start }], 64);
+
+  // 3a. 10-vertex Outline Star (5 radial peaks + 5 radial valleys around centroid)
+  if (detectOutlineStar(resampled, cx, cy, rx, ry)) {
+    return {
+      kind: 'star',
+      points: buildStarStroke(cx, cy, (rx + ry) * 0.5, avgPressure),
+    };
+  }
+
+  // 3b. Heart detector (symmetric Chamfer fit + top-center cleft & bottom point cues)
+  if (detectHeartShape(resampled, bbox, diag)) {
+    return {
+      kind: 'heart',
+      points: buildHeartStroke(bbox.minX, bbox.minY, bw, bh, avgPressure),
+    };
+  }
+
+  // 3c. Competition between Square/Rectangle, Triangle, and Circle/Ellipse
+  let rectErrSum = 0;
+  let ellipseErrSum = 0;
+  for (let i = 0; i < resampled.length; i++) {
+    const p = resampled[i]!;
+    const dLeft = Math.abs(p.x - bbox.minX);
+    const dRight = Math.abs(bbox.maxX - p.x);
+    const dTop = Math.abs(p.y - bbox.minY);
+    const dBottom = Math.abs(bbox.maxY - p.y);
+    rectErrSum += Math.min(dLeft, dRight, dTop, dBottom) / diag;
+
+    const nx = (p.x - cx) / rx;
+    const ny = (p.y - cy) / ry;
+    ellipseErrSum += Math.abs(Math.hypot(nx, ny) - 1) * 0.36;
+  }
+  const rectErr = rectErrSum / resampled.length;
+  const ellipseErr = ellipseErrSum / resampled.length;
+
+  // Count how many of the 4 bbox corners the stroke actually visits
+  const bboxCorners: Point2D[] = [
+    { x: bbox.minX, y: bbox.minY },
+    { x: bbox.maxX, y: bbox.minY },
+    { x: bbox.maxX, y: bbox.maxY },
+    { x: bbox.minX, y: bbox.maxY },
+  ];
+  let cornersVisited = 0;
+  let maxCornerDist = 0;
+  for (const c of bboxCorners) {
+    let minD = Infinity;
+    for (let i = 0; i < resampled.length; i++) {
+      const d = distanceBetween(resampled[i]!, c);
+      if (d < minD) minD = d;
+    }
+    // A circle is ~0.146*diag away from bbox corners; true rectangles/squares pass within <=0.105*diag
+    if (minD <= diag * 0.105) cornersVisited++;
+    if (minD > maxCornerDist) maxCornerDist = minD;
+  }
+
+  // Best 3-vertex Triangle fit (works regardless of where user started drawing!)
+  const triVerts = findBestTriangleVertices(resampled);
+  const triErr = computePolygonFitError(resampled, triVerts, diag);
+
+  // Reject shapes that fit none of the geometric primitives (e.g. handwriting/letters)
+  if (Math.min(rectErr, ellipseErr, triErr) > 0.088) {
+    return null;
+  }
+
+  // Triangle wins when it fits noticeably tighter than both rectangle and ellipse
+  if (triErr <= 0.068 && triErr < rectErr * 0.86 && triErr < ellipseErr * 0.88 && cornersVisited <= 2) {
+    return {
+      kind: 'triangle',
+      points: buildClosedPolygonStroke(triVerts, avgPressure),
+    };
+  }
+
+  // Square / Rectangle wins when stroke hugs the 4 edges & visits at least 3 corners
+  if (
+    rectErr <= 0.065 &&
+    cornersVisited >= 3 &&
+    (rectErr < ellipseErr * 0.96 || maxCornerDist <= diag * 0.095)
+  ) {
+    const aspect = Math.min(bw, bh) / Math.max(bw, bh);
+    if (aspect >= 0.84) {
+      const halfSide = (bw + bh) * 0.25;
+      const sqCorners: Point2D[] = [
+        { x: cx - halfSide, y: cy - halfSide },
+        { x: cx + halfSide, y: cy - halfSide },
+        { x: cx + halfSide, y: cy + halfSide },
+        { x: cx - halfSide, y: cy + halfSide },
+      ];
+      return {
+        kind: 'square',
+        points: buildClosedPolygonStroke(sqCorners, avgPressure),
+      };
+    }
+    const rectCorners: Point2D[] = [
+      { x: bbox.minX, y: bbox.minY },
+      { x: bbox.maxX, y: bbox.minY },
+      { x: bbox.maxX, y: bbox.maxY },
+      { x: bbox.minX, y: bbox.maxY },
+    ];
+    return {
+      kind: 'rectangle',
+      points: buildClosedPolygonStroke(rectCorners, avgPressure),
+    };
+  }
+
+  // Circle / Ellipse
+  if (ellipseErr <= 0.085) {
+    const aspect = Math.min(rx, ry) / Math.max(rx, ry);
+    const isCircle = aspect >= 0.86;
+    const finalRx = isCircle ? (rx + ry) * 0.5 : rx;
+    const finalRy = isCircle ? finalRx : ry;
+    const steps = 48;
+    const ellipsePts: StrokePoint[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const theta = (i / steps) * Math.PI * 2;
+      ellipsePts.push({
+        x: cx + Math.cos(theta) * finalRx,
+        y: cy + Math.sin(theta) * finalRy,
+        pressure: avgPressure,
+        tilt: 0,
+        t: i * 8,
+      });
+    }
+    return { kind: isCircle ? 'circle' : 'ellipse', points: ellipsePts };
+  }
+
   return null;
+}
+
+function resamplePolylineUniform(points: Point2D[], count: number): Point2D[] {
+  if (points.length === 0) return [];
+  if (points.length === 1) return Array.from({ length: count }, () => ({ ...points[0]! }));
+
+  const cumDist: number[] = [0];
+  for (let i = 1; i < points.length; i++) {
+    cumDist.push(cumDist[i - 1]! + distanceBetween(points[i - 1]!, points[i]!));
+  }
+  const totalLen = cumDist[cumDist.length - 1]!;
+  if (totalLen <= 0.001) return Array.from({ length: count }, () => ({ ...points[0]! }));
+
+  const out: Point2D[] = [];
+  let segIdx = 0;
+  for (let i = 0; i < count; i++) {
+    const target = (i / count) * totalLen;
+    while (segIdx < cumDist.length - 2 && cumDist[segIdx + 1]! < target) {
+      segIdx++;
+    }
+    const segStart = cumDist[segIdx]!;
+    const segEnd = cumDist[segIdx + 1]!;
+    const frac = segEnd > segStart ? (target - segStart) / (segEnd - segStart) : 0;
+    const a = points[segIdx]!;
+    const b = points[segIdx + 1]!;
+    out.push({
+      x: a.x + (b.x - a.x) * frac,
+      y: a.y + (b.y - a.y) * frac,
+    });
+  }
+  return out;
+}
+
+function detectOutlineStar(
+  pts: Point2D[],
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+): boolean {
+  const n = pts.length;
+  if (n < 32) return false;
+  const radii: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i]!;
+    radii.push(Math.hypot((p.x - cx) / rx, (p.y - cy) / ry));
+  }
+  // Circularly smooth radial profile
+  const smoothR: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = radii[(i - 1 + n) % n]!;
+    const curr = radii[i]!;
+    const next = radii[(i + 1) % n]!;
+    smoothR.push((prev + curr * 2 + next) * 0.25);
+  }
+  const peaks: number[] = [];
+  const valleys: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = smoothR[(i - 1 + n) % n]!;
+    const curr = smoothR[i]!;
+    const next = smoothR[(i + 1) % n]!;
+    if (curr > prev && curr >= next && curr > 0.72) {
+      peaks.push(curr);
+    } else if (curr < prev && curr <= next && curr < 0.72) {
+      valleys.push(curr);
+    }
+  }
+  if (peaks.length !== 5 || valleys.length !== 5) return false;
+  const avgPeak = peaks.reduce((a, b) => a + b, 0) / peaks.length;
+  const avgValley = valleys.reduce((a, b) => a + b, 0) / valleys.length;
+  return avgValley > 0.1 && avgPeak / avgValley >= 1.28;
+}
+
+function buildCanonicalHeartPoints(
+  minX: number,
+  minY: number,
+  w: number,
+  h: number,
+  steps = 64,
+): Point2D[] {
+  const raw: Point2D[] = [];
+  let rMinX = Infinity;
+  let rMaxX = -Infinity;
+  let rMinY = Infinity;
+  let rMaxY = -Infinity;
+  for (let i = 0; i < steps; i++) {
+    const t = (i / steps) * Math.PI * 2;
+    const hx = 16 * Math.pow(Math.sin(t), 3);
+    const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+    if (hx < rMinX) rMinX = hx;
+    if (hx > rMaxX) rMaxX = hx;
+    if (hy < rMinY) rMinY = hy;
+    if (hy > rMaxY) rMaxY = hy;
+    raw.push({ x: hx, y: hy });
+  }
+  const rw = Math.max(rMaxX - rMinX, 1);
+  const rh = Math.max(rMaxY - rMinY, 1);
+  return raw.map((p) => ({
+    x: minX + ((p.x - rMinX) / rw) * w,
+    y: minY + ((p.y - rMinY) / rh) * h,
+  }));
+}
+
+function detectHeartShape(pts: Point2D[], bbox: BoundingBox, diag: number): boolean {
+  const bw = bbox.maxX - bbox.minX;
+  const bh = bbox.maxY - bbox.minY;
+  const aspect = bw / bh;
+  if (aspect < 0.62 || aspect > 1.65) return false;
+
+  const cx = (bbox.minX + bbox.maxX) * 0.5;
+  const midY = (bbox.minY + bbox.maxY) * 0.5;
+
+  // Verify upper-center cleft: point closest to x = cx in upper half dips below left & right lobes
+  let topCenterY = Infinity;
+  let bestCenterDx = Infinity;
+  let leftUpperMinY = Infinity;
+  let rightUpperMinY = Infinity;
+  for (const p of pts) {
+    if (p.y < midY + bh * 0.08) {
+      const dxC = Math.abs(p.x - cx);
+      if (dxC < bestCenterDx) {
+        bestCenterDx = dxC;
+        topCenterY = p.y;
+      }
+      if (p.x < cx - bw * 0.14 && p.y < leftUpperMinY) {
+        leftUpperMinY = p.y;
+      }
+      if (p.x > cx + bw * 0.14 && p.y < rightUpperMinY) {
+        rightUpperMinY = p.y;
+      }
+    }
+  }
+  if (!Number.isFinite(topCenterY) || !Number.isFinite(leftUpperMinY) || !Number.isFinite(rightUpperMinY)) {
+    return false;
+  }
+  const cleftDrop = topCenterY - Math.max(leftUpperMinY, rightUpperMinY);
+  if (cleftDrop < bh * 0.06) return false;
+
+  // Bidirectional Chamfer distance against canonical parametric heart
+  const template = buildCanonicalHeartPoints(bbox.minX, bbox.minY, bw, bh, 64);
+  let sumA = 0;
+  for (const p of pts) {
+    let minD = Infinity;
+    for (const q of template) {
+      const d = distanceBetween(p, q);
+      if (d < minD) minD = d;
+    }
+    sumA += minD;
+  }
+  let sumB = 0;
+  for (const q of template) {
+    let minD = Infinity;
+    for (const p of pts) {
+      const d = distanceBetween(p, q);
+      if (d < minD) minD = d;
+    }
+    sumB += minD;
+  }
+  const chamfer = (sumA / pts.length + sumB / template.length) * 0.5 / diag;
+  return chamfer <= 0.078;
+}
+
+function buildStarStroke(cx: number, cy: number, radius: number, pressure: number): StrokePoint[] {
+  const innerR = radius * 0.4;
+  const corners: Point2D[] = [];
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const r = i % 2 === 0 ? radius : innerR;
+    corners.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+  }
+  return buildClosedPolygonStroke(corners, pressure);
+}
+
+function buildHeartStroke(
+  minX: number,
+  minY: number,
+  w: number,
+  h: number,
+  pressure: number,
+): StrokePoint[] {
+  const pts = buildCanonicalHeartPoints(minX, minY, w, h, 64);
+  const out: StrokePoint[] = pts.map((p, idx) => ({
+    x: p.x,
+    y: p.y,
+    pressure,
+    tilt: 0,
+    t: idx * 8,
+  }));
+  if (out.length > 0) {
+    out.push({ ...out[0]!, t: out.length * 8 });
+  }
+  return out;
+}
+
+function findBestTriangleVertices(pts: Point2D[]): Point2D[] {
+  if (pts.length < 3) return pts;
+  // Find furthest pair (a, b), then point c maximizing triangle area
+  let bestA = pts[0]!;
+  let bestB = pts[Math.floor(pts.length / 3)]!;
+  let maxDist = -1;
+  for (let i = 0; i < pts.length; i += 2) {
+    for (let j = i + 2; j < pts.length; j += 2) {
+      const d = distanceBetween(pts[i]!, pts[j]!);
+      if (d > maxDist) {
+        maxDist = d;
+        bestA = pts[i]!;
+        bestB = pts[j]!;
+      }
+    }
+  }
+  let bestC = pts[Math.floor((pts.length * 2) / 3)]!;
+  let maxArea = -1;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!;
+    const area = Math.abs(
+      (bestB.x - bestA.x) * (p.y - bestA.y) - (bestB.y - bestA.y) * (p.x - bestA.x),
+    );
+    if (area > maxArea) {
+      maxArea = area;
+      bestC = p;
+    }
+  }
+  // Refine vertex A maximizing area with (bestB, bestC)
+  let refinedA = bestA;
+  maxArea = -1;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!;
+    const area = Math.abs(
+      (bestC.x - bestB.x) * (p.y - bestB.y) - (bestC.y - bestB.y) * (p.x - bestB.x),
+    );
+    if (area > maxArea) {
+      maxArea = area;
+      refinedA = p;
+    }
+  }
+  return [refinedA, bestB, bestC];
+}
+
+function computePolygonFitError(pts: Point2D[], verts: Point2D[], diag: number): number {
+  if (verts.length < 3 || pts.length === 0) return Infinity;
+  let errSum = 0;
+  for (const p of pts) {
+    let minD = Infinity;
+    for (let i = 0; i < verts.length; i++) {
+      const d = perpendicularDistance(p, verts[i]!, verts[(i + 1) % verts.length]!);
+      if (d < minD) minD = d;
+    }
+    errSum += minD / diag;
+  }
+  return errSum / pts.length;
 }
 
 function buildClosedPolygonStroke(corners: Point2D[], pressure: number): StrokePoint[] {

@@ -31,9 +31,11 @@ import type {
   Notebook,
   PageContent,
   PageMetadata,
+  ShapeObjectPayload,
   Stroke,
   TableObjectPayload,
 } from '../../data/models/types';
+import { buildShapeSvgPath } from '../../engine/ink/shapes';
 import {
   buildSmoothCenterlineSvgPath,
   buildVariableWidthOutline,
@@ -86,14 +88,82 @@ export async function buildNotebookPdfBytes(
 
   const sortedPages = pages.slice().sort((a, b) => a.pageIndex - b.pageIndex);
   const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const loadedSourcePdfs = new Map<string, PDFDocument | null>();
+
+  const loadSourcePdf = async (uri: string): Promise<PDFDocument | null> => {
+    if (loadedSourcePdfs.has(uri)) return loadedSourcePdfs.get(uri) ?? null;
+    if (Platform.OS === 'web') {
+      loadedSourcePdfs.set(uri, null);
+      return null;
+    }
+    try {
+      const file = new File(uri);
+      if (!file.exists) {
+        loadedSourcePdfs.set(uri, null);
+        return null;
+      }
+      const bytes = await file.bytes();
+      const srcDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      loadedSourcePdfs.set(uri, srcDoc);
+      return srcDoc;
+    } catch {
+      loadedSourcePdfs.set(uri, null);
+      return null;
+    }
+  };
 
   for (const pageMeta of sortedPages) {
-    const pdfPage = pdfDoc.addPage([pageMeta.width, pageMeta.height]);
-    if (pageMeta.rotation !== 0) {
-      pdfPage.setRotation(degrees(pageMeta.rotation));
+    let pdfPage: PDFPage | null = null;
+    let effectivePageHeight = pageMeta.height;
+
+    // Preserve original vector PDF page when exporting an imported PDF notebook!
+    if (
+      pageMeta.pdfSourcePath &&
+      pageMeta.pdfPageIndex !== null &&
+      pageMeta.pdfPageIndex !== undefined
+    ) {
+      const srcDoc = await loadSourcePdf(pageMeta.pdfSourcePath);
+      if (srcDoc && pageMeta.pdfPageIndex < srcDoc.getPageCount()) {
+        try {
+          const [copied] = await pdfDoc.copyPages(srcDoc, [pageMeta.pdfPageIndex]);
+          if (copied) {
+            pdfPage = pdfDoc.addPage(copied);
+            effectivePageHeight = pdfPage.getHeight();
+          }
+        } catch {
+          pdfPage = null;
+        }
+      }
     }
 
-    drawPaperTemplateToPdf(pdfPage, pageMeta);
+    if (!pdfPage) {
+      pdfPage = pdfDoc.addPage([pageMeta.width, pageMeta.height]);
+      if (pageMeta.rotation !== 0) {
+        pdfPage.setRotation(degrees(pageMeta.rotation));
+      }
+
+      if (pageMeta.pdfImagePath && Platform.OS !== 'web') {
+        try {
+          const bgFile = new File(pageMeta.pdfImagePath);
+          if (bgFile.exists) {
+            const bgBytes = await bgFile.bytes();
+            const embeddedBg = await pdfDoc.embedPng(bgBytes);
+            pdfPage.drawImage(embeddedBg, {
+              x: 0,
+              y: 0,
+              width: pageMeta.width,
+              height: pageMeta.height,
+            });
+          } else {
+            drawPaperTemplateToPdf(pdfPage, pageMeta);
+          }
+        } catch {
+          drawPaperTemplateToPdf(pdfPage, pageMeta);
+        }
+      } else {
+        drawPaperTemplateToPdf(pdfPage, pageMeta);
+      }
+    }
 
     const content = contentsByPageId[pageMeta.id];
     const objects = content?.objects ?? [];
@@ -101,17 +171,57 @@ export async function buildNotebookPdfBytes(
       if (obj.type === 'table') {
         drawTableToPdf(pdfPage, obj, pageMeta, helvetica);
       } else if (obj.type === 'image') {
-        await drawImageToPdf(pdfDoc, pdfPage, obj, pageMeta.height);
+        await drawImageToPdf(pdfDoc, pdfPage, obj, effectivePageHeight);
+      } else if (obj.type === 'shape') {
+        drawShapeToPdf(pdfPage, obj, effectivePageHeight);
       }
     }
 
     const strokes = content?.strokes ?? [];
     for (const stroke of strokes) {
-      drawStrokeToPdf(pdfPage, stroke, pageMeta.height);
+      drawStrokeToPdf(pdfPage, stroke, effectivePageHeight);
     }
   }
 
   return pdfDoc.save();
+}
+
+function drawShapeToPdf(pdfPage: PDFPage, obj: CanvasObject, pageHeight: number): void {
+  const payload = obj.payload as unknown as ShapeObjectPayload;
+  if (!payload?.kind) return;
+  const { x, y, width, height } = obj.transform;
+  const svgPath = buildShapeSvgPath(
+    payload.kind,
+    x,
+    y,
+    width,
+    height,
+    payload.cornerRadius,
+  );
+  if (!svgPath) return;
+
+  const isOpen = payload.kind === 'line' || payload.kind === 'arrow';
+  const strokeRgb = parseHexToPdfRgb(payload.strokeColor || '#1A1B20');
+  const fillRgb = !isOpen && payload.fillColor ? parseHexToPdfRgb(payload.fillColor) : undefined;
+  const sw = Math.max(payload.strokeWidth || 2, 0.5);
+  const dashArray =
+    payload.strokeStyle === 'dashed'
+      ? [sw * 3.5, sw * 2.2]
+      : payload.strokeStyle === 'dotted'
+        ? [sw * 0.8, sw * 2.2]
+        : undefined;
+
+  pdfPage.drawSvgPath(svgPath, {
+    x: 0,
+    y: pageHeight,
+    scale: 1,
+    color: fillRgb,
+    opacity: fillRgb ? Math.max(0.05, Math.min(1, payload.fillOpacity ?? 0.25)) : undefined,
+    borderColor: strokeRgb,
+    borderWidth: sw,
+    borderLineCap: LineCapStyle.Round,
+    borderDashArray: dashArray,
+  });
 }
 
 function drawTableToPdf(

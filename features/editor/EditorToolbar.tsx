@@ -27,6 +27,8 @@ import {
   Minus,
   Palette,
   Plus,
+  Ruler,
+  Shapes,
   Star,
   Table as TableIcon,
   Trash2,
@@ -35,15 +37,21 @@ import type { PenToolType, StrokePoint } from '../../data/models/types';
 import {
   buildSmoothCenterlineSvgPath,
   buildVariableWidthOutline,
+  HOLD_SNAP_PRESETS,
   outlineToSvgPath,
+  STABILIZER_PRESETS,
   TOOL_DEFAULTS,
 } from '../../engine/ink/smoothing';
 import { ColorPickerPanel } from '../../ui/components/ColorPickerPanel';
 import { IconButton } from '../../ui/components/IconButton';
+import { StudioSlider } from '../../ui/components/StudioSlider';
 import {
   HighlighterNibIcon,
+  LaserPointerIcon,
   LassoLoopIcon,
   PenToolSymbol,
+  StylusOnlyIcon,
+  TouchWriteIcon,
 } from '../../ui/components/ToolIcons';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
@@ -62,9 +70,20 @@ import { useEditorStore } from './editorStore';
 interface EditorToolbarProps {
   mode: 'bottom' | 'docked-top';
   bottomInset?: number;
+  rulerVisible: boolean;
+  onToggleRuler: () => void;
+  onInsertShape: () => void;
   onInsertImage: () => void;
   onInsertTable: () => void;
+  onToggleStylusOnly?: (nextValue: boolean) => void;
 }
+
+const LASER_SWATCHES = ['#FF2E54', '#2F80FF', '#1AD17A', '#FFB800', '#A855F7'];
+const LASER_DURATION_PRESETS = [
+  { label: '0.5s', ms: 500 },
+  { label: '0.9s', ms: 900 },
+  { label: '1.5s', ms: 1500 },
+];
 
 const PEN_STYLES: { id: PenToolType; label: string }[] = [
   { id: 'fountain', label: 'Fountain' },
@@ -95,11 +114,15 @@ const PREVIEW_SAMPLE_POINTS: StrokePoint[] = Array.from({ length: 24 }, (_, i) =
 export function EditorToolbar({
   mode,
   bottomInset = 0,
+  rulerVisible,
+  onToggleRuler,
+  onInsertShape,
   onInsertImage,
   onInsertTable,
+  onToggleStylusOnly,
 }: EditorToolbarProps) {
   const { palette } = useTheme();
-  const [popover, setPopover] = useState<'pen' | 'highlighter' | 'eraser' | null>(null);
+  const [popover, setPopover] = useState<'pen' | 'highlighter' | 'eraser' | 'laser' | null>(null);
   const [showColorWheel, setShowColorWheel] = useState(false);
 
   const {
@@ -118,12 +141,18 @@ export function EditorToolbar({
   } = useEditorStore();
 
   const {
-    strokeSmoothingEnabled,
-    holdToSmoothEnabled,
+    stabilizerLevel,
+    holdToSnapDelayMs,
+    laserColor,
+    laserDurationMs,
+    stylusOnlyMode,
     scribbleToEraseEnabled,
     highlighterStraightAssist,
-    setStrokeSmoothingEnabled,
-    setHoldToSmoothEnabled,
+    setStabilizerLevel,
+    setHoldToSnapDelayMs,
+    setLaserColor,
+    setLaserDurationMs,
+    setStylusOnlyMode,
     setScribbleToEraseEnabled,
     setHighlighterStraightAssist,
     addFavoritePen,
@@ -137,6 +166,7 @@ export function EditorToolbar({
   const isHighlighterActive = activeTool === 'highlighter';
   const isEraserActive = activeTool === 'eraser_stroke' || activeTool === 'eraser_pixel';
   const isLassoActive = activeTool === 'lasso';
+  const isLaserActive = activeTool === 'laser';
   const isPanActive = activeTool === 'pan';
 
   const currentPenKey: PenToolType = isPenActive
@@ -177,6 +207,16 @@ export function EditorToolbar({
       setPopover((prev) => (prev === 'eraser' ? null : 'eraser'));
     } else {
       setActiveTool('eraser_stroke');
+      setPopover(null);
+    }
+  };
+
+  const handleTapLaser = () => {
+    void hapticSelection();
+    if (isLaserActive) {
+      setPopover((prev) => (prev === 'laser' ? null : 'laser'));
+    } else {
+      setActiveTool('laser');
       setPopover(null);
     }
   };
@@ -302,10 +342,43 @@ export function EditorToolbar({
                 />
               }
             />
+            <IconButton
+              testID="tool-laser"
+              active={isLaserActive}
+              onPress={handleTapLaser}
+              accessibilityLabel="Laser pointer tool (tap again for color & fade options)"
+              icon={
+                <LaserPointerIcon
+                  size={20}
+                  color={isLaserActive ? palette.accent : palette.textPrimary}
+                  beamColor={laserColor}
+                />
+              }
+            />
 
             <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
 
-            {/* Insert objects: Image & Table + Hand Pan */}
+            {/* Insert objects & studio tools: Shapes, Ruler, Image, Table, Touch/Pen Toggle, Pan */}
+            <IconButton
+              testID="tool-shapes"
+              onPress={() => {
+                setPopover(null);
+                onInsertShape();
+              }}
+              accessibilityLabel="Insert customizable shape"
+              icon={<Shapes size={19} color={palette.textPrimary} />}
+            />
+            <IconButton
+              testID="tool-ruler"
+              active={rulerVisible}
+              onPress={() => {
+                void hapticSelection();
+                setPopover(null);
+                onToggleRuler();
+              }}
+              accessibilityLabel={rulerVisible ? 'Hide ruler' : 'Show magnetic ruler'}
+              icon={<Ruler size={19} color={rulerVisible ? palette.accent : palette.textPrimary} />}
+            />
             <IconButton
               testID="tool-image"
               onPress={() => {
@@ -323,6 +396,28 @@ export function EditorToolbar({
               }}
               accessibilityLabel="Insert table"
               icon={<TableIcon size={19} color={palette.textPrimary} />}
+            />
+            <IconButton
+              testID="tool-stylus-toggle"
+              active={stylusOnlyMode}
+              onPress={() => {
+                void hapticSelection();
+                const next = !stylusOnlyMode;
+                setStylusOnlyMode(next);
+                onToggleStylusOnly?.(next);
+              }}
+              accessibilityLabel={
+                stylusOnlyMode
+                  ? 'Pen Only writing active (tap to allow finger touch writing)'
+                  : 'Touch + Pen writing active (tap to switch to Pen Only mode)'
+              }
+              icon={
+                stylusOnlyMode ? (
+                  <StylusOnlyIcon size={19} color={palette.accent} />
+                ) : (
+                  <TouchWriteIcon size={19} color={palette.textPrimary} />
+                )
+              }
             />
             <IconButton
               testID="tool-pan"
@@ -598,39 +693,118 @@ export function EditorToolbar({
                     />
                   </View>
 
-                  {/* Ink Engine Controls: Smoothing, Hold-to-Smooth, Scribble-to-Erase */}
+                  {/* Advanced Pen Controls: Stabilizer & Hold-to-Draw-Shape Timing */}
                   <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
-                  <View style={styles.switchRow}>
-                    <View style={{ flex: 1, marginRight: spacing.sm }}>
-                      <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                        Stroke Smoothing
-                      </Text>
-                      <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
-                        Off keeps raw handwriting untouched; On gently removes jitter
-                      </Text>
-                    </View>
-                    <Switch
-                      value={strokeSmoothingEnabled}
-                      onValueChange={setStrokeSmoothingEnabled}
-                      trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+                  <View style={{ marginTop: spacing.sm }}>
+                    <StudioSlider
+                      label="STABILIZER"
+                      valueLabel={
+                        stabilizerLevel === 0
+                          ? 'Off'
+                          : `${
+                              STABILIZER_PRESETS.reduce((best, p) =>
+                                Math.abs(p.value - stabilizerLevel) < Math.abs(best.value - stabilizerLevel)
+                                  ? p
+                                  : best,
+                              ).label
+                            } (${stabilizerLevel}%)`
+                      }
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={stabilizerLevel}
+                      onChange={setStabilizerLevel}
                     />
+                    <View style={styles.pillRow}>
+                      {STABILIZER_PRESETS.map((p) => {
+                        const selected = Math.abs(stabilizerLevel - p.value) <= 5;
+                        return (
+                          <Pressable
+                            key={p.id}
+                            onPress={() => {
+                              void hapticSelection();
+                              setStabilizerLevel(p.value);
+                            }}
+                            style={[
+                              styles.miniPresetPill,
+                              {
+                                backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                                borderColor: selected ? palette.accent : palette.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.miniPresetText,
+                                {
+                                  color: selected ? palette.accent : palette.textPrimary,
+                                  fontWeight: selected
+                                    ? typography.weight.semibold
+                                    : typography.weight.regular,
+                                },
+                              ]}
+                            >
+                              {p.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
                   </View>
 
-                  <View style={styles.switchRow}>
-                    <View style={{ flex: 1, marginRight: spacing.sm }}>
-                      <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                        Hold to Snap Shapes
-                      </Text>
-                      <Text style={[styles.switchSub, { color: palette.textSecondary }]}>
-                        Pause at stroke end to snap lines, circles, rectangles & triangles
-                      </Text>
-                    </View>
-                    <Switch
-                      value={holdToSmoothEnabled}
-                      onValueChange={setHoldToSmoothEnabled}
-                      trackColor={{ false: palette.bgSubtle, true: palette.accent }}
+                  <View style={{ marginTop: spacing.md }}>
+                    <StudioSlider
+                      label="HOLD TO DRAW SHAPE"
+                      valueLabel={
+                        holdToSnapDelayMs <= 0
+                          ? 'Disabled'
+                          : `${(holdToSnapDelayMs / 1000).toFixed(2)}s`
+                      }
+                      min={0}
+                      max={950}
+                      step={50}
+                      value={holdToSnapDelayMs}
+                      onChange={(v) => setHoldToSnapDelayMs(v < 180 ? 0 : v)}
                     />
+                    <View style={styles.pillRow}>
+                      {HOLD_SNAP_PRESETS.map((p) => {
+                        const selected =
+                          p.delayMs === 0
+                            ? holdToSnapDelayMs === 0
+                            : Math.abs(holdToSnapDelayMs - p.delayMs) <= 60;
+                        return (
+                          <Pressable
+                            key={p.id}
+                            onPress={() => {
+                              void hapticSelection();
+                              setHoldToSnapDelayMs(p.delayMs);
+                            }}
+                            style={[
+                              styles.miniPresetPill,
+                              {
+                                backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                                borderColor: selected ? palette.accent : palette.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.miniPresetText,
+                                {
+                                  color: selected ? palette.accent : palette.textPrimary,
+                                  fontWeight: selected
+                                    ? typography.weight.semibold
+                                    : typography.weight.regular,
+                                },
+                              ]}
+                            >
+                              {p.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
                   </View>
 
                   <View style={styles.switchRow}>
@@ -780,7 +954,7 @@ export function EditorToolbar({
                     </Text>
                   </Pressable>
                 </View>
-              ) : (
+              ) : popover === 'eraser' ? (
                 <View>
                   <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
                     ERASER MODE
@@ -909,7 +1083,84 @@ export function EditorToolbar({
                     <Text style={[styles.clearPageText, { color: palette.danger }]}>Clear Page</Text>
                   </Pressable>
                 </View>
-              )}
+              ) : null}
+              {popover === 'laser' ? (
+                <View>
+                  <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
+                    LASER POINTER COLOR
+                  </Text>
+                  <View style={styles.swatchGrid}>
+                    {LASER_SWATCHES.map((hex) => {
+                      const selected = laserColor.toLowerCase() === hex.toLowerCase();
+                      return (
+                        <Pressable
+                          key={hex}
+                          onPress={() => {
+                            void hapticSelection();
+                            setLaserColor(hex);
+                          }}
+                          style={[
+                            styles.colorCircle,
+                            {
+                              backgroundColor: hex,
+                              borderColor: selected ? palette.textPrimary : palette.border,
+                              borderWidth: selected ? 3 : 1,
+                            },
+                          ]}
+                        />
+                      );
+                    })}
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.popLabel,
+                      { color: palette.textSecondary, marginTop: spacing.md },
+                    ]}
+                  >
+                    TRAIL FADE TIME
+                  </Text>
+                  <View style={styles.pillRow}>
+                    {LASER_DURATION_PRESETS.map((opt) => {
+                      const selected = Math.abs(laserDurationMs - opt.ms) <= 120;
+                      return (
+                        <Pressable
+                          key={opt.ms}
+                          onPress={() => {
+                            void hapticSelection();
+                            setLaserDurationMs(opt.ms);
+                          }}
+                          style={[
+                            styles.pill,
+                            {
+                              flex: 1,
+                              backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
+                              borderColor: selected ? palette.accent : palette.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.pillText,
+                              {
+                                color: selected ? palette.accent : palette.textPrimary,
+                                fontWeight: selected
+                                  ? typography.weight.semibold
+                                  : typography.weight.regular,
+                              },
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Text style={[styles.switchSub, { color: palette.textSecondary, marginTop: spacing.sm }]}>
+                    Laser trails glow on-screen and automatically vanish — nothing is saved to your page.
+                  </Text>
+                </View>
+              ) : null}
             </ScrollView>
           </Pressable>
         </Pressable>
@@ -1096,6 +1347,18 @@ const styles = StyleSheet.create({
   },
   pillText: {
     fontSize: typography.size.caption,
+  },
+  miniPresetPill: {
+    flex: 1,
+    minHeight: 32,
+    paddingHorizontal: 6,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniPresetText: {
+    fontSize: 11,
   },
   switchRow: {
     flexDirection: 'row',

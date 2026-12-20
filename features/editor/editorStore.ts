@@ -17,6 +17,7 @@ import type {
   PaperBackgroundId,
   PaperTemplateId,
   PenToolType,
+  ShapeObjectPayload,
   Stroke,
   TableObjectPayload,
   ToolType,
@@ -28,6 +29,7 @@ import {
   recolorSelectedStrokes,
 } from '../../engine/ink/lasso';
 import { HIGHLIGHTER_SWATCHES, PEN_COLOR_SWATCHES } from '../../ui/theme/tokens';
+import { pickAndAppendPdfToNotebook, renderAndCachePdfPage } from '../pdf/pdfImporter';
 
 export type SaveStatus = 'saved' | 'saving' | 'dirty';
 
@@ -165,7 +167,7 @@ interface EditorState {
   recolorLassoSelection: (color: string) => void;
   deleteLassoSelection: () => void;
 
-  // Images & Tables
+  // Images, Tables & Custom Shapes
   addImageObject: (uri: string, aspectRatio: number) => void;
   addTableObject: (config: {
     rows: number;
@@ -174,6 +176,16 @@ interface EditorState {
     borderColor: string;
     headerFill: string;
   }) => void;
+  addShapeObject: (
+    payload: ShapeObjectPayload,
+    size?: { width: number; height: number },
+  ) => void;
+  updateShapePayload: (
+    pageId: string,
+    objectId: string,
+    patch: Partial<ShapeObjectPayload>,
+    nextTransform?: CanvasObject['transform'],
+  ) => void;
   updateTableCell: (pageId: string, objectId: string, row: number, col: number, text: string) => void;
   updateTableStructure: (
     pageId: string,
@@ -188,6 +200,7 @@ interface EditorState {
 
   addPageAfterCurrent: () => Promise<PageMetadata | null>;
   appendNewPage: () => Promise<PageMetadata | null>;
+  appendImportedPdfPages: (afterCurrent?: boolean) => Promise<number>;
   duplicateCurrentPage: () => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
   movePage: (fromIndex: number, toIndex: number) => Promise<void>;
@@ -292,6 +305,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
             strokesMap[p.id] = content.strokes;
             objectsMap[p.id] = content.objects;
             loadedMap[p.id] = true;
+            if (p.pdfSourcePath && !p.pdfImagePath) {
+              const renderedUri = await renderAndCachePdfPage(p);
+              if (renderedUri) {
+                p.pdfImagePath = renderedUri;
+              }
+            }
           }),
         );
 
@@ -317,6 +336,17 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
 
     ensurePageLoaded: async (pageId) => {
+      const pageMeta = get().pages.find((p) => p.id === pageId);
+      if (pageMeta?.pdfSourcePath && !pageMeta.pdfImagePath) {
+        void renderAndCachePdfPage(pageMeta).then((renderedUri) => {
+          if (!renderedUri) return;
+          set((state) => ({
+            pages: state.pages.map((p) =>
+              p.id === pageId ? { ...p, pdfImagePath: renderedUri } : p,
+            ),
+          }));
+        });
+      }
       if (get().loadedPageIds[pageId]) return;
       const content = await loadPageContent(pageId);
       set((state) => ({
@@ -706,6 +736,63 @@ export const useEditorStore = create<EditorState>((set, get) => {
       });
     },
 
+    addShapeObject: (payload, size) => {
+      const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
+      const page = pages[currentPageIndex];
+      if (!page) return;
+      const width = Math.min(page.width - 60, Math.max(40, size?.width ?? 160));
+      const height = Math.min(page.height - 60, Math.max(24, size?.height ?? 140));
+      const obj: CanvasObject = {
+        id: createId('obj'),
+        type: 'shape',
+        transform: {
+          x: (page.width - width) * 0.5,
+          y: Math.max(96, (page.height - height) * 0.34),
+          width,
+          height,
+          rotation: 0,
+        },
+        payload: { ...payload } as unknown as Record<string, unknown>,
+      };
+
+      const beforeStrokes = strokesByPageId[page.id] ?? [];
+      const beforeObjects = objectsByPageId[page.id] ?? [];
+      get().commitPageState(
+        page.id,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        [...beforeObjects, obj],
+        'Insert Shape',
+      );
+      set({
+        selectedObject: { pageId: page.id, objectId: obj.id },
+        lassoSelection: null,
+      });
+    },
+
+    updateShapePayload: (pageId, objectId, patch, nextTransform) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const afterObjects = beforeObjects.map((o) => {
+        if (o.id !== objectId || o.type !== 'shape') return o;
+        const curr = o.payload as unknown as ShapeObjectPayload;
+        return {
+          ...o,
+          transform: nextTransform ?? o.transform,
+          payload: { ...curr, ...patch } as unknown as Record<string, unknown>,
+        };
+      });
+      get().commitPageState(
+        pageId,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        afterObjects,
+        'Edit Shape',
+      );
+    },
+
     addTableObject: ({ rows, cols, headerRow, borderColor, headerFill }) => {
       const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
       const page = pages[currentPageIndex];
@@ -894,10 +981,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
       await get().flushSaveNow();
 
       const currentPage = pages[currentPageIndex];
+      const isPdfPage = Boolean(currentPage?.pdfSourcePath);
       const added = await notesDb.addPage(notebook.id, {
         afterIndex: currentPageIndex,
-        templateId: currentPage?.templateId ?? notebook.defaultTemplateId,
-        background: currentPage?.background ?? notebook.defaultPaperBackground,
+        templateId: isPdfPage
+          ? notebook.defaultTemplateId
+          : (currentPage?.templateId ?? notebook.defaultTemplateId),
+        background: isPdfPage
+          ? notebook.defaultPaperBackground
+          : (currentPage?.background ?? notebook.defaultPaperBackground),
         paperSize: currentPage?.paperSize ?? notebook.paperSize,
       });
 
@@ -921,10 +1013,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
       await get().flushSaveNow();
 
       const lastPage = pages[pages.length - 1];
+      const isPdfPage = Boolean(lastPage?.pdfSourcePath);
       const added = await notesDb.addPage(notebook.id, {
         afterIndex: pages.length - 1,
-        templateId: lastPage?.templateId ?? notebook.defaultTemplateId,
-        background: lastPage?.background ?? notebook.defaultPaperBackground,
+        templateId: isPdfPage
+          ? notebook.defaultTemplateId
+          : (lastPage?.templateId ?? notebook.defaultTemplateId),
+        background: isPdfPage
+          ? notebook.defaultPaperBackground
+          : (lastPage?.background ?? notebook.defaultPaperBackground),
         paperSize: lastPage?.paperSize ?? notebook.paperSize,
       });
 
@@ -939,6 +1036,40 @@ export const useEditorStore = create<EditorState>((set, get) => {
       }));
       syncHistoryFlags(added.id);
       return added;
+    },
+
+    appendImportedPdfPages: async (afterCurrent = true) => {
+      const { notebook, currentPageIndex, pages } = get();
+      if (!notebook) return 0;
+      await get().flushSaveNow();
+
+      const afterIdx = afterCurrent ? currentPageIndex : pages.length - 1;
+      const inserted = await pickAndAppendPdfToNotebook(notebook.id, afterIdx);
+      if (inserted.length === 0) return 0;
+
+      const refreshed = await notesDb.listPages(notebook.id);
+      const firstInsertedIdx = refreshed.findIndex((p) => p.id === inserted[0]!.id);
+      set((state) => {
+        const nextStrokes = { ...state.strokesByPageId };
+        const nextObjects = { ...state.objectsByPageId };
+        const nextLoaded = { ...state.loadedPageIds };
+        for (const p of inserted) {
+          nextStrokes[p.id] = [];
+          nextObjects[p.id] = [];
+          nextLoaded[p.id] = true;
+        }
+        return {
+          pages: refreshed,
+          currentPageIndex: firstInsertedIdx >= 0 ? firstInsertedIdx : state.currentPageIndex,
+          strokesByPageId: nextStrokes,
+          objectsByPageId: nextObjects,
+          loadedPageIds: nextLoaded,
+          lassoSelection: null,
+          selectedObject: null,
+        };
+      });
+      syncHistoryFlags(inserted[0]!.id);
+      return inserted.length;
     },
 
     duplicateCurrentPage: async () => {

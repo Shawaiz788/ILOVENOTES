@@ -20,9 +20,11 @@ import {
 import type {
   CanvasObject,
   PageMetadata,
+  ShapeObjectPayload,
   Stroke,
   TableObjectPayload,
 } from '../../data/models/types';
+import { buildShapeSvgPath } from '../ink/shapes';
 import {
   adaptStrokeColorForSmartDark,
   getEffectivePaperPalette,
@@ -46,10 +48,12 @@ export function buildPaperPicture(
   drawPaperBackground(canvas, page, smartDarkActive);
   drawPaperTemplate(canvas, page, smartDarkActive);
 
-  // Draw vector tables cleanly onto the paper layer (underneath ink so users can write inside cells!)
+  // Draw vector tables & customizable shapes cleanly onto the paper layer (underneath ink!)
   for (const obj of objects) {
     if (obj.type === 'table') {
       drawTableObject(canvas, obj, page, smartDarkActive);
+    } else if (obj.type === 'shape') {
+      drawShapeObject(canvas, obj, page, smartDarkActive);
     }
   }
 
@@ -88,6 +92,8 @@ export function buildPagePicture(
   for (const obj of objects) {
     if (obj.type === 'table') {
       drawTableObject(canvas, obj, page, smartDarkActive);
+    } else if (obj.type === 'shape') {
+      drawShapeObject(canvas, obj, page, smartDarkActive);
     }
   }
   for (let i = 0; i < strokes.length; i++) {
@@ -245,6 +251,67 @@ function drawTableObject(
     const lx = x + c * cellW;
     canvas.drawLine(lx, y, lx, y + height, gridPaint);
   }
+}
+
+function drawShapeObject(
+  canvas: SkCanvas,
+  obj: CanvasObject,
+  page: PageMetadata,
+  smartDarkActive: boolean,
+): void {
+  const payload = obj.payload as unknown as ShapeObjectPayload;
+  if (!payload?.kind) return;
+
+  const { x, y, width, height, rotation } = obj.transform;
+  const svg = buildShapeSvgPath(payload.kind, x, y, width, height, payload.cornerRadius);
+  if (!svg) return;
+  const skPath = Skia.Path.MakeFromSVGString(svg);
+  if (!skPath) return;
+
+  const cx = x + width * 0.5;
+  const cy = y + height * 0.5;
+  const isOpen = payload.kind === 'line' || payload.kind === 'arrow';
+
+  canvas.save();
+  if (rotation && rotation !== 0) {
+    canvas.translate(cx, cy);
+    canvas.rotate(rotation, 0, 0);
+    canvas.translate(-cx, -cy);
+  }
+
+  // Optional Fill pass
+  if (!isOpen && payload.fillColor) {
+    const fillPaint = Skia.Paint();
+    fillPaint.setAntiAlias(true);
+    fillPaint.setStyle(PaintStyle.Fill);
+    fillPaint.setColor(Skia.Color(payload.fillColor));
+    fillPaint.setAlphaf(Math.max(0.05, Math.min(1, payload.fillOpacity ?? 0.25)));
+    canvas.drawPath(skPath, fillPaint);
+  }
+
+  // Stroke pass
+  const sw = Math.max(payload.strokeWidth || 2, 0.5);
+  const strokeColor = adaptStrokeColorForSmartDark(
+    payload.strokeColor || '#1A1B20',
+    page.background,
+    smartDarkActive,
+  );
+  const strokePaint = Skia.Paint();
+  strokePaint.setAntiAlias(true);
+  strokePaint.setStyle(PaintStyle.Stroke);
+  strokePaint.setColor(Skia.Color(strokeColor));
+  strokePaint.setStrokeWidth(sw);
+  strokePaint.setStrokeCap(StrokeCap.Round);
+  strokePaint.setStrokeJoin(StrokeJoin.Round);
+
+  if (payload.strokeStyle === 'dashed') {
+    strokePaint.setPathEffect(Skia.PathEffect.MakeDash([sw * 3.5, sw * 2.2], 0));
+  } else if (payload.strokeStyle === 'dotted') {
+    strokePaint.setPathEffect(Skia.PathEffect.MakeDash([0.5, sw * 2.4], 0));
+  }
+
+  canvas.drawPath(skPath, strokePaint);
+  canvas.restore();
 }
 
 function drawCommittedStroke(

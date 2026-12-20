@@ -22,11 +22,12 @@ import {
   CopyPlus,
   Crop,
   Edit3,
+  Palette,
   Plus,
   RotateCw,
   Trash2,
 } from 'lucide-react-native';
-import type { CanvasObject } from '../../data/models/types';
+import type { CanvasObject, ShapeObjectPayload } from '../../data/models/types';
 import type { PageWorldRect } from '../../engine/gestures/cameraMath';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import { createSoftShadow, radii, spacing, typography } from '../../ui/theme/tokens';
@@ -45,6 +46,8 @@ interface CanvasObjectOverlayProps {
   ) => void;
   onCropImage: () => void;
   onRotateImage: () => void;
+  onEditShape: () => void;
+  onRotateShape: () => void;
   onEditTable: () => void;
   onAddTableRow: () => void;
   onAddTableCol: () => void;
@@ -64,6 +67,8 @@ export function CanvasObjectOverlay({
   onCommitTransform,
   onCropImage,
   onRotateImage,
+  onEditShape,
+  onRotateShape,
   onEditTable,
   onAddTableRow,
   onAddTableCol,
@@ -90,8 +95,11 @@ export function CanvasObjectOverlay({
   const screenH = activeTransform.height * totalScale;
 
   const isImage = object.type === 'image';
-  const minW = isImage ? 48 : 120;
-  const minH = isImage ? 48 : 72;
+  const isShape = object.type === 'shape';
+  const shapeKind = isShape ? (object.payload as unknown as ShapeObjectPayload)?.kind : null;
+  const lockAspect = isImage || shapeKind === 'square' || shapeKind === 'circle';
+  const minW = isImage || isShape ? 36 : 120;
+  const minH = isImage || isShape ? 24 : 72;
 
   const beginDrag = (mode: HandleMode, evt: GestureResponderEvent) => {
     dragRef.current = {
@@ -126,18 +134,18 @@ export function CanvasObjectOverlay({
 
     if (drag.mode === 'br') {
       nextW = Math.max(minW, st.width + dxWorld);
-      nextH = isImage ? nextW / aspect : Math.max(minH, st.height + dyWorld);
+      nextH = lockAspect ? nextW / aspect : Math.max(minH, st.height + dyWorld);
     } else if (drag.mode === 'bl') {
       nextW = Math.max(minW, st.width - dxWorld);
-      nextH = isImage ? nextW / aspect : Math.max(minH, st.height + dyWorld);
+      nextH = lockAspect ? nextW / aspect : Math.max(minH, st.height + dyWorld);
       nextX = st.x + (st.width - nextW);
     } else if (drag.mode === 'tr') {
       nextW = Math.max(minW, st.width + dxWorld);
-      nextH = isImage ? nextW / aspect : Math.max(minH, st.height - dyWorld);
+      nextH = lockAspect ? nextW / aspect : Math.max(minH, st.height - dyWorld);
       nextY = st.y + (st.height - nextH);
     } else if (drag.mode === 'tl') {
       nextW = Math.max(minW, st.width - dxWorld);
-      nextH = isImage ? nextW / aspect : Math.max(minH, st.height - dyWorld);
+      nextH = lockAspect ? nextW / aspect : Math.max(minH, st.height - dyWorld);
       nextX = st.x + (st.width - nextW);
       nextY = st.y + (st.height - nextH);
     }
@@ -245,6 +253,30 @@ export function CanvasObjectOverlay({
                 }}
                 style={styles.barBtn}
                 accessibilityLabel="Rotate image 90 degrees"
+              >
+                <RotateCw size={15} color={palette.textPrimary} />
+              </Pressable>
+            </>
+          ) : isShape ? (
+            <>
+              <Pressable
+                onPress={() => {
+                  void hapticSelection();
+                  onEditShape();
+                }}
+                style={styles.barBtn}
+                accessibilityLabel="Customize shape style"
+              >
+                <Palette size={15} color={palette.accent} />
+                <Text style={[styles.barBtnText, { color: palette.accent }]}>Style</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  void hapticSelection();
+                  onRotateShape();
+                }}
+                style={styles.barBtn}
+                accessibilityLabel="Rotate shape 45 degrees"
               >
                 <RotateCw size={15} color={palette.textPrimary} />
               </Pressable>

@@ -15,6 +15,7 @@ import {
 import {
   BookOpen,
   Clock,
+  FileUp,
   Folder as FolderIcon,
   FolderPlus,
   Heart,
@@ -37,6 +38,7 @@ interface LibrarySidebarProps {
   trashCount: number;
   onSelectSection: (section: LibrarySection, folderId?: string | null) => void;
   onCreateFolder: () => void;
+  onImportPdf: () => void;
   onOpenSettings: () => void;
   topInset?: number;
   bottomInset?: number;
@@ -51,6 +53,7 @@ export function LibrarySidebar({
   trashCount,
   onSelectSection,
   onCreateFolder,
+  onImportPdf,
   onOpenSettings,
   topInset = 0,
   bottomInset = 0,
@@ -196,8 +199,17 @@ export function LibrarySidebar({
         )}
       </ScrollView>
 
-      {/* Bottom settings trigger */}
+      {/* Bottom quick actions */}
       <View style={[styles.footer, { borderTopColor: palette.borderSubtle }]}>
+        <SidebarRow
+          label="Import PDF"
+          active={false}
+          icon={<FileUp size={18} color={palette.accent} />}
+          onPress={() => {
+            void hapticSelection();
+            onImportPdf();
+          }}
+        />
         <SidebarRow
           label="Settings"
           active={false}

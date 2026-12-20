@@ -20,6 +20,7 @@ import {
 import {
   Copy,
   FileDown,
+  FilePlus2,
   Plus,
   RotateCw,
   X,
@@ -52,6 +53,7 @@ interface PageOptionsSheetProps {
   stylusOnlyMode: boolean;
   showFavoriteDock: boolean;
   isExporting: boolean;
+  isImportingPdf?: boolean;
   onClose: () => void;
   onChangeViewMode: (mode: ViewMode) => void;
   onChangeTemplate: (templateId: PaperTemplateId) => void;
@@ -59,6 +61,7 @@ interface PageOptionsSheetProps {
   onRotatePage: () => void;
   onDuplicatePage: () => void;
   onAddPage: () => void;
+  onImportPdfPages?: () => void;
   onToggleStylusOnly: (val: boolean) => void;
   onToggleFavoriteDock: (val: boolean) => void;
   onExportPdf: () => void;
@@ -78,6 +81,7 @@ export function PageOptionsSheet({
   stylusOnlyMode,
   showFavoriteDock,
   isExporting,
+  isImportingPdf = false,
   onClose,
   onChangeViewMode,
   onChangeTemplate,
@@ -85,6 +89,7 @@ export function PageOptionsSheet({
   onRotatePage,
   onDuplicatePage,
   onAddPage,
+  onImportPdfPages,
   onToggleStylusOnly,
   onToggleFavoriteDock,
   onExportPdf,
@@ -235,6 +240,15 @@ export function PageOptionsSheet({
                 icon={<RotateCw size={16} color={palette.textPrimary} />}
                 onPress={onRotatePage}
               />
+              {onImportPdfPages ? (
+                <AppButton
+                  label={isImportingPdf ? 'Importing…' : 'Import PDF Pages'}
+                  variant="secondary"
+                  loading={isImportingPdf}
+                  icon={<FilePlus2 size={16} color={palette.accent} />}
+                  onPress={onImportPdfPages}
+                />
+              ) : null}
             </View>
 
             {/* Floating Favorites Dock toggle */}

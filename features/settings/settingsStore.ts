@@ -52,7 +52,11 @@ interface PersistedSettingsPayload {
   leftHandedMode: boolean;
   hapticsEnabled: boolean;
   strokeSmoothingEnabled: boolean;
+  stabilizerLevel: number;
   holdToSmoothEnabled: boolean;
+  holdToSnapDelayMs: number;
+  laserColor: string;
+  laserDurationMs: number;
   scribbleToEraseEnabled: boolean;
   highlighterStraightAssist: boolean;
   defaultPaperSize: PaperSizeId;
@@ -79,7 +83,11 @@ export interface SettingsState extends PersistedSettingsPayload {
   setLeftHandedMode: (enabled: boolean) => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setStrokeSmoothingEnabled: (enabled: boolean) => void;
+  setStabilizerLevel: (level: number) => void;
   setHoldToSmoothEnabled: (enabled: boolean) => void;
+  setHoldToSnapDelayMs: (ms: number) => void;
+  setLaserColor: (color: string) => void;
+  setLaserDurationMs: (ms: number) => void;
   setScribbleToEraseEnabled: (enabled: boolean) => void;
   setHighlighterStraightAssist: (enabled: boolean) => void;
   setDefaultPaperBackground: (bg: PaperBackgroundId) => void;
@@ -105,7 +113,11 @@ function extractPersisted(state: SettingsState): PersistedSettingsPayload {
     leftHandedMode: state.leftHandedMode,
     hapticsEnabled: state.hapticsEnabled,
     strokeSmoothingEnabled: state.strokeSmoothingEnabled,
+    stabilizerLevel: state.stabilizerLevel,
     holdToSmoothEnabled: state.holdToSmoothEnabled,
+    holdToSnapDelayMs: state.holdToSnapDelayMs,
+    laserColor: state.laserColor,
+    laserDurationMs: state.laserDurationMs,
     scribbleToEraseEnabled: state.scribbleToEraseEnabled,
     highlighterStraightAssist: state.highlighterStraightAssist,
     defaultPaperSize: state.defaultPaperSize,
@@ -144,7 +156,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     leftHandedMode: false,
     hapticsEnabled: true,
     strokeSmoothingEnabled: true,
+    stabilizerLevel: 35,
     holdToSmoothEnabled: true,
+    holdToSnapDelayMs: 460,
+    laserColor: '#FF2E54',
+    laserDurationMs: 900,
     scribbleToEraseEnabled: true,
     highlighterStraightAssist: true,
     defaultPaperSize: 'a4',
@@ -195,8 +211,35 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     setAutoDetectStylus: (autoDetectStylus) => update({ autoDetectStylus }),
     setLeftHandedMode: (leftHandedMode) => update({ leftHandedMode }),
     setHapticsEnabled: (hapticsEnabled) => update({ hapticsEnabled }),
-    setStrokeSmoothingEnabled: (strokeSmoothingEnabled) => update({ strokeSmoothingEnabled }),
-    setHoldToSmoothEnabled: (holdToSmoothEnabled) => update({ holdToSmoothEnabled }),
+    setStrokeSmoothingEnabled: (strokeSmoothingEnabled) =>
+      update({
+        strokeSmoothingEnabled,
+        stabilizerLevel: strokeSmoothingEnabled
+          ? get().stabilizerLevel > 0
+            ? get().stabilizerLevel
+            : 35
+          : 0,
+      }),
+    setStabilizerLevel: (level) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(level)));
+      update({ stabilizerLevel: clamped, strokeSmoothingEnabled: clamped > 0 });
+    },
+    setHoldToSmoothEnabled: (holdToSmoothEnabled) =>
+      update({
+        holdToSmoothEnabled,
+        holdToSnapDelayMs: holdToSmoothEnabled
+          ? get().holdToSnapDelayMs > 0
+            ? get().holdToSnapDelayMs
+            : 460
+          : 0,
+      }),
+    setHoldToSnapDelayMs: (ms) => {
+      const clamped = ms <= 0 ? 0 : Math.max(180, Math.min(1000, Math.round(ms)));
+      update({ holdToSnapDelayMs: clamped, holdToSmoothEnabled: clamped > 0 });
+    },
+    setLaserColor: (laserColor) => update({ laserColor }),
+    setLaserDurationMs: (ms) =>
+      update({ laserDurationMs: Math.max(400, Math.min(2000, Math.round(ms))) }),
     setScribbleToEraseEnabled: (scribbleToEraseEnabled) => update({ scribbleToEraseEnabled }),
     setHighlighterStraightAssist: (highlighterStraightAssist) =>
       update({ highlighterStraightAssist }),

@@ -50,8 +50,9 @@ import {
   ZoomIn,
 } from 'lucide-react-native';
 import { persistPickedImage } from '../../data/storage/mediaStorage';
-import type { ImageObjectPayload } from '../../data/models/types';
+import type { ImageObjectPayload, ShapeObjectPayload } from '../../data/models/types';
 import type { MultiPageWorldLayout } from '../../engine/gestures/cameraMath';
+import { DEFAULT_RULER_STATE, type RulerState } from '../../engine/gestures/rulerMath';
 import {
   SkiaPageCanvas,
   type SkiaCameraState,
@@ -83,6 +84,8 @@ import { ImageCropModal } from './ImageCropModal';
 import { PageOptionsSheet } from './PageOptionsSheet';
 import { PageThumbnailsPanel } from './PageThumbnailsPanel';
 import { QuickOptionsMenu } from './QuickOptionsMenu';
+import { RulerOverlay } from './RulerOverlay';
+import { ShapeStudioModal } from './ShapeStudioModal';
 import { EditTableModal, InsertTableModal } from './TableModals';
 
 interface EditorScreenProps {
@@ -140,6 +143,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     deleteLassoSelection,
     addImageObject,
     addTableObject,
+    addShapeObject,
+    updateShapePayload,
     updateTableCell,
     updateTableStructure,
     deleteObject,
@@ -147,6 +152,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     redo,
     addPageAfterCurrent,
     appendNewPage,
+    appendImportedPdfPages,
     duplicateCurrentPage,
     deletePage,
     movePage,
@@ -163,7 +169,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     stylusOnlyMode,
     autoDetectStylus,
     strokeSmoothingEnabled,
+    stabilizerLevel,
     holdToSmoothEnabled,
+    holdToSnapDelayMs,
+    laserColor,
+    laserDurationMs,
     scribbleToEraseEnabled,
     highlighterStraightAssist,
     defaultViewMode,
@@ -190,6 +200,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [insertTableOpen, setInsertTableOpen] = useState(false);
+  const [shapeStudioMode, setShapeStudioMode] = useState<null | 'insert' | 'edit'>(null);
+  const [rulerState, setRulerState] = useState<RulerState>(DEFAULT_RULER_STATE);
+  const [importingPdf, setImportingPdf] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
   const [croppingImageOpen, setCroppingImageOpen] = useState(false);
   const [lassoRecolorOpen, setLassoRecolorOpen] = useState(false);
@@ -330,6 +343,45 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       { text: 'Cancel', style: 'cancel' },
     ]);
   }, [handlePickImageFromSource]);
+
+  const handleToggleRuler = useCallback(() => {
+    setRulerState((prev) => {
+      if (prev.visible) {
+        return { ...prev, visible: false };
+      }
+      const vw = canvasMeta?.viewport.width || 390;
+      const vh = canvasMeta?.viewport.height || 700;
+      return {
+        visible: true,
+        cx: vw * 0.5,
+        cy: vh * 0.45,
+        angleDeg: 0,
+        length: Math.max(vw, vh) * 1.35,
+        thickness: 58,
+      };
+    });
+  }, [canvasMeta?.viewport.width, canvasMeta?.viewport.height]);
+
+  const handleImportPdfPages = useCallback(async () => {
+    if (importingPdf) return;
+    setImportingPdf(true);
+    try {
+      const count = await appendImportedPdfPages(true);
+      if (count > 0) {
+        setOptionsOpen(false);
+        const idx = useEditorStore.getState().currentPageIndex;
+        setTimeout(() => canvasRef.current?.scrollToPage(idx), 80);
+        showToast(`Imported ${count} PDF ${count === 1 ? 'page' : 'pages'}`);
+      }
+    } catch (err) {
+      Alert.alert(
+        'PDF Import Failed',
+        err instanceof Error ? err.message : 'Unable to import PDF right now.',
+      );
+    } finally {
+      setImportingPdf(false);
+    }
+  }, [importingPdf, appendImportedPdfPages, showToast]);
 
   const handlePullAddPage = useCallback(async () => {
     const added = await appendNewPage();
@@ -585,8 +637,18 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       {isToolbarTop ? (
         <EditorToolbar
           mode="docked-top"
+          rulerVisible={rulerState.visible}
+          onToggleRuler={handleToggleRuler}
+          onInsertShape={() => setShapeStudioMode('insert')}
           onInsertImage={handleInsertImagePrompt}
           onInsertTable={() => setInsertTableOpen(true)}
+          onToggleStylusOnly={(isPenOnly) =>
+            showToast(
+              isPenOnly
+                ? 'Pen Only mode — finger scrolls & zooms'
+                : 'Touch + Pen writing enabled',
+            )
+          }
         />
       ) : null}
 
@@ -643,7 +705,12 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 eraserRadius={eraserRadius}
                 eraserHighlighterOnly={eraserHighlighterOnly}
                 strokeSmoothingEnabled={strokeSmoothingEnabled}
+                stabilizerLevel={stabilizerLevel}
                 holdToSmoothEnabled={holdToSmoothEnabled}
+                holdToSnapDelayMs={holdToSnapDelayMs}
+                laserColor={laserColor}
+                laserDurationMs={laserDurationMs}
+                rulerState={rulerState}
                 scribbleToEraseEnabled={scribbleToEraseEnabled}
                 highlighterStraightAssist={highlighterStraightAssist}
                 stylusOnlyMode={stylusOnlyMode}
@@ -678,15 +745,17 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 onRedoShortcut={redo}
                 onStylusDetected={() => showToast('Stylus detected — palm rejection active')}
                 onHoldSnapFeedback={(kind) => {
-                  const label =
-                    kind === 'line'
-                      ? 'Snapped to straight line'
-                      : kind === 'ellipse'
-                        ? 'Snapped to smooth ellipse'
-                        : kind === 'rectangle'
-                          ? 'Snapped to rectangle'
-                          : 'Snapped to triangle';
-                  showToast(label);
+                  const labels: Record<typeof kind, string> = {
+                    line: 'Snapped to straight line',
+                    circle: 'Snapped to circle',
+                    ellipse: 'Snapped to smooth ellipse',
+                    square: 'Snapped to square',
+                    rectangle: 'Snapped to rectangle',
+                    triangle: 'Snapped to triangle',
+                    star: 'Snapped to 5-point star',
+                    heart: 'Snapped to heart',
+                  };
+                  showToast(labels[kind]);
                 }}
                 onZoomChange={setZoomPercent}
                 onCameraChange={handleCameraChange}
@@ -694,7 +763,17 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 smartDarkMode={smartDarkMode}
               />
 
-              {/* Direct Tap-to-Edit Interactive Overlay for Images & Tables */}
+              {/* Interactive Magnetic Studio Ruler Overlay */}
+              {rulerState.visible && canvasMeta ? (
+                <RulerOverlay
+                  ruler={rulerState}
+                  viewport={canvasMeta.viewport}
+                  onChange={setRulerState}
+                  onClose={() => setRulerState((prev) => ({ ...prev, visible: false }))}
+                />
+              ) : null}
+
+              {/* Direct Tap-to-Edit Interactive Overlay for Images, Tables & Custom Shapes */}
               {activeDirectObject && canvasMeta ? (
                 <CanvasObjectOverlay
                   pageId={activeDirectObject.pageId}
@@ -709,6 +788,14 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     const nextRot = (((p.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270;
                     updateImagePayload(activeDirectObject.pageId, activeDirectObject.obj.id, {
                       rotation: nextRot,
+                    });
+                  }}
+                  onEditShape={() => setShapeStudioMode('edit')}
+                  onRotateShape={() => {
+                    const t = activeDirectObject.obj.transform;
+                    updateObjectTransform(activeDirectObject.pageId, activeDirectObject.obj.id, {
+                      ...t,
+                      rotation: ((t.rotation ?? 0) + 45) % 360,
                     });
                   }}
                   onEditTable={() => setEditingTableId(activeDirectObject.obj.id)}
@@ -1042,8 +1129,18 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           <EditorToolbar
             mode="bottom"
             bottomInset={insets.bottom}
+            rulerVisible={rulerState.visible}
+            onToggleRuler={handleToggleRuler}
+            onInsertShape={() => setShapeStudioMode('insert')}
             onInsertImage={handleInsertImagePrompt}
             onInsertTable={() => setInsertTableOpen(true)}
+            onToggleStylusOnly={(isPenOnly) =>
+              showToast(
+                isPenOnly
+                  ? 'Pen Only mode — finger scrolls & zooms'
+                  : 'Touch + Pen writing enabled',
+              )
+            }
           />
         </View>
       ) : null}
@@ -1104,6 +1201,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         onAddPage={() => {
           void addPageAfterCurrent();
         }}
+        onImportPdfPages={() => {
+          void handleImportPdfPages();
+        }}
+        isImportingPdf={importingPdf}
         onToggleStylusOnly={setStylusOnlyMode}
         onToggleFavoriteDock={setShowFavoriteDock}
         onExportPdf={() => {
@@ -1150,6 +1251,44 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         onClose={() => setExportModalOpen(false)}
         onExport={(indices) => {
           void handleExportPdf(indices);
+        }}
+      />
+
+      {/* Insert & Customize Shape Studio Modal */}
+      <ShapeStudioModal
+        visible={shapeStudioMode !== null}
+        mode={shapeStudioMode ?? 'insert'}
+        initialPayload={
+          shapeStudioMode === 'edit' && activeDirectObject?.obj.type === 'shape'
+            ? (activeDirectObject.obj.payload as unknown as ShapeObjectPayload)
+            : null
+        }
+        initialSize={
+          shapeStudioMode === 'edit' && activeDirectObject?.obj.type === 'shape'
+            ? {
+                width: activeDirectObject.obj.transform.width,
+                height: activeDirectObject.obj.transform.height,
+              }
+            : null
+        }
+        onClose={() => setShapeStudioMode(null)}
+        onConfirm={(payload, size) => {
+          if (shapeStudioMode === 'edit' && activeDirectObject?.obj.type === 'shape') {
+            updateShapePayload(
+              activeDirectObject.pageId,
+              activeDirectObject.obj.id,
+              payload,
+              {
+                ...activeDirectObject.obj.transform,
+                width: size.width,
+                height: size.height,
+              },
+            );
+            showToast('Shape updated');
+          } else {
+            addShapeObject(payload, size);
+            showToast('Shape added — drag corners to resize or tap Style');
+          }
         }}
       />
 

@@ -96,6 +96,11 @@ export interface NotesDatabase {
       templateId?: PaperTemplateId;
       background?: PaperBackgroundId;
       paperSize?: PaperSizeId;
+      width?: number;
+      height?: number;
+      pdfSourcePath?: string | null;
+      pdfPageIndex?: number | null;
+      pdfImagePath?: string | null;
     },
   ): Promise<PageMetadata>;
   duplicatePage(pageId: string): Promise<PageMetadata | null>;
@@ -104,7 +109,10 @@ export interface NotesDatabase {
   updatePageMeta(
     pageId: string,
     patch: Partial<
-      Pick<PageMetadata, 'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount'>
+      Pick<
+        PageMetadata,
+        'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount' | 'pdfImagePath'
+      >
     >,
   ): Promise<void>;
 
@@ -162,6 +170,9 @@ interface PageRow {
   stroke_count: number;
   data_path: string;
   thumbnail_path: string | null;
+  pdf_source_path?: string | null;
+  pdf_page_index?: number | null;
+  pdf_image_path?: string | null;
   updated_at: number;
 }
 
@@ -212,6 +223,9 @@ function mapPage(row: PageRow): PageMetadata {
     strokeCount: row.stroke_count,
     dataPath: row.data_path,
     thumbnailPath: row.thumbnail_path,
+    pdfSourcePath: row.pdf_source_path ?? null,
+    pdfPageIndex: row.pdf_page_index ?? null,
+    pdfImagePath: row.pdf_image_path ?? null,
     updatedAt: row.updated_at,
   };
 }
@@ -291,6 +305,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
           stroke_count INTEGER NOT NULL DEFAULT 0,
           data_path TEXT NOT NULL,
           thumbnail_path TEXT,
+          pdf_source_path TEXT,
+          pdf_page_index INTEGER,
+          pdf_image_path TEXT,
           updated_at INTEGER NOT NULL,
           FOREIGN KEY (notebook_id) REFERENCES notebooks(id) ON DELETE CASCADE
         );
@@ -307,6 +324,19 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
           updated_at INTEGER NOT NULL
         );
       `);
+
+      // Idempotent migration for existing databases created prior to PDF import support
+      const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(pages)');
+      const colNames = new Set(cols.map((c) => c.name));
+      if (!colNames.has('pdf_source_path')) {
+        await db.execAsync('ALTER TABLE pages ADD COLUMN pdf_source_path TEXT');
+      }
+      if (!colNames.has('pdf_page_index')) {
+        await db.execAsync('ALTER TABLE pages ADD COLUMN pdf_page_index INTEGER');
+      }
+      if (!colNames.has('pdf_image_path')) {
+        await db.execAsync('ALTER TABLE pages ADD COLUMN pdf_image_path TEXT');
+      }
 
       await this.purgeExpiredTrash();
       await this.seedWelcomeDataIfFirstLaunch();
@@ -630,8 +660,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       await db.runAsync(
         `INSERT INTO pages (
           id, notebook_id, page_index, template_id, paper_size, width, height,
-          background, rotation, line_spacing, stroke_count, data_path, thumbnail_path, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          background, rotation, line_spacing, stroke_count, data_path, thumbnail_path,
+          pdf_source_path, pdf_page_index, pdf_image_path, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
         newPageId,
         newId,
         p.pageIndex,
@@ -644,6 +675,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
         p.lineSpacing,
         p.strokeCount,
         dataPath,
+        p.pdfSourcePath ?? null,
+        p.pdfPageIndex ?? null,
+        p.pdfImagePath ?? null,
         now,
       );
     }
@@ -743,6 +777,11 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       templateId?: PaperTemplateId;
       background?: PaperBackgroundId;
       paperSize?: PaperSizeId;
+      width?: number;
+      height?: number;
+      pdfSourcePath?: string | null;
+      pdfPageIndex?: number | null;
+      pdfImagePath?: string | null;
     },
   ): Promise<PageMetadata> {
     const db = await this.ensureDb();
@@ -777,22 +816,26 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       pageIndex: insertIndex,
       templateId,
       paperSize,
-      width: sizeSpec.width,
-      height: sizeSpec.height,
+      width: options?.width ?? sizeSpec.width,
+      height: options?.height ?? sizeSpec.height,
       background,
       rotation: 0,
       lineSpacing: 28,
       strokeCount: 0,
       dataPath,
       thumbnailPath: null,
+      pdfSourcePath: options?.pdfSourcePath ?? null,
+      pdfPageIndex: options?.pdfPageIndex ?? null,
+      pdfImagePath: options?.pdfImagePath ?? null,
       updatedAt: now,
     };
 
     await db.runAsync(
       `INSERT INTO pages (
         id, notebook_id, page_index, template_id, paper_size, width, height,
-        background, rotation, line_spacing, stroke_count, data_path, thumbnail_path, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 28, 0, ?, NULL, ?)`,
+        background, rotation, line_spacing, stroke_count, data_path, thumbnail_path,
+        pdf_source_path, pdf_page_index, pdf_image_path, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 28, 0, ?, NULL, ?, ?, ?, ?)`,
       page.id,
       page.notebookId,
       page.pageIndex,
@@ -802,6 +845,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       page.height,
       page.background,
       page.dataPath,
+      page.pdfSourcePath ?? null,
+      page.pdfPageIndex ?? null,
+      page.pdfImagePath ?? null,
       page.updatedAt,
     );
 
@@ -839,8 +885,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
     await db.runAsync(
       `INSERT INTO pages (
         id, notebook_id, page_index, template_id, paper_size, width, height,
-        background, rotation, line_spacing, stroke_count, data_path, thumbnail_path, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+        background, rotation, line_spacing, stroke_count, data_path, thumbnail_path,
+        pdf_source_path, pdf_page_index, pdf_image_path, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
       copy.id,
       copy.notebookId,
       copy.pageIndex,
@@ -853,6 +900,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       copy.lineSpacing,
       copy.strokeCount,
       copy.dataPath,
+      copy.pdfSourcePath ?? null,
+      copy.pdfPageIndex ?? null,
+      copy.pdfImagePath ?? null,
       copy.updatedAt,
     );
 
@@ -900,13 +950,16 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
   async updatePageMeta(
     pageId: string,
     patch: Partial<
-      Pick<PageMetadata, 'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount'>
+      Pick<
+        PageMetadata,
+        'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount' | 'pdfImagePath'
+      >
     >,
   ): Promise<void> {
     const db = await this.ensureDb();
     const now = Date.now();
     const sets: string[] = ['updated_at = ?'];
-    const args: (string | number)[] = [now];
+    const args: (string | number | null)[] = [now];
 
     if (patch.templateId !== undefined) {
       sets.push('template_id = ?');
@@ -927,6 +980,10 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
     if (patch.strokeCount !== undefined) {
       sets.push('stroke_count = ?');
       args.push(patch.strokeCount);
+    }
+    if (patch.pdfImagePath !== undefined) {
+      sets.push('pdf_image_path = ?');
+      args.push(patch.pdfImagePath);
     }
 
     args.push(pageId);
@@ -1302,6 +1359,11 @@ class WebNotesDatabase implements NotesDatabase {
       templateId?: PaperTemplateId;
       background?: PaperBackgroundId;
       paperSize?: PaperSizeId;
+      width?: number;
+      height?: number;
+      pdfSourcePath?: string | null;
+      pdfPageIndex?: number | null;
+      pdfImagePath?: string | null;
     },
   ): Promise<PageMetadata> {
     const existing = await this.listPages(notebookId);
@@ -1327,14 +1389,17 @@ class WebNotesDatabase implements NotesDatabase {
       pageIndex: insertIndex,
       templateId: options?.templateId ?? nb?.defaultTemplateId ?? 'lined',
       paperSize,
-      width: spec.width,
-      height: spec.height,
+      width: options?.width ?? spec.width,
+      height: options?.height ?? spec.height,
       background: options?.background ?? nb?.defaultPaperBackground ?? 'cream',
       rotation: 0,
       lineSpacing: 28,
       strokeCount: 0,
       dataPath: dataPath || getPageFilePath(pageId),
       thumbnailPath: null,
+      pdfSourcePath: options?.pdfSourcePath ?? null,
+      pdfPageIndex: options?.pdfPageIndex ?? null,
+      pdfImagePath: options?.pdfImagePath ?? null,
       updatedAt: Date.now(),
     };
     this.state.pages.push(page);
@@ -1392,7 +1457,10 @@ class WebNotesDatabase implements NotesDatabase {
   async updatePageMeta(
     pageId: string,
     patch: Partial<
-      Pick<PageMetadata, 'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount'>
+      Pick<
+        PageMetadata,
+        'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount' | 'pdfImagePath'
+      >
     >,
   ): Promise<void> {
     const target = this.state.pages.find((p) => p.id === pageId);

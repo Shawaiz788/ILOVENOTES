@@ -41,6 +41,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-sqlite',
     'expo-font',
     'expo-sharing',
+    'expo-document-picker',
     [
       'expo-image-picker',
       {

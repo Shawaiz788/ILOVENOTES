@@ -28,8 +28,10 @@ import {
   type LayoutChangeEvent,
 } from 'react-native';
 import {
+  BlurMask,
   Canvas,
   Circle,
+  ColorMatrix,
   DashPathEffect,
   Group,
   Image as SkiaImage,
@@ -83,6 +85,11 @@ import {
   decidePointerAction,
   isPenTool,
 } from '../gestures/palmRejection';
+import {
+  hitTestRulerEdge,
+  projectPointOntoRulerEdge,
+  type RulerState,
+} from '../gestures/rulerMath';
 import { applyPrecisionEraser, applyStrokeEraser } from '../ink/eraser';
 import {
   computeSelectionBBox,
@@ -99,6 +106,7 @@ import {
   smoothOrSnapHeldStroke,
   smoothStrokePoints,
   snapToStraightLine,
+  stabilizeLivePoint,
   TOOL_DEFAULTS,
   type HoldSnapKind,
   type Point2D,
@@ -134,7 +142,12 @@ export interface SkiaPageCanvasProps {
   eraserRadius: number;
   eraserHighlighterOnly: boolean;
   strokeSmoothingEnabled: boolean;
+  stabilizerLevel: number;
   holdToSmoothEnabled: boolean;
+  holdToSnapDelayMs: number;
+  laserColor: string;
+  laserDurationMs: number;
+  rulerState: RulerState;
   scribbleToEraseEnabled: boolean;
   highlighterStraightAssist: boolean;
   stylusOnlyMode: boolean;
@@ -175,6 +188,45 @@ export interface SkiaPageCanvasProps {
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
+
+const SMART_DARK_INVERT_MATRIX = [
+  -0.92, 0, 0, 0, 0.94,
+  0, -0.92, 0, 0, 0.94,
+  0, 0, -0.92, 0, 0.96,
+  0, 0, 0, 1, 0,
+];
+
+interface LaserTrail {
+  id: string;
+  color: string;
+  points: { x: number; y: number; t: number }[];
+  liftedAt: number | null;
+}
+
+function SkiaPdfBackdropImage({
+  uri,
+  rect,
+  smartDarkMode,
+}: {
+  uri: string;
+  rect: PageWorldRect;
+  smartDarkMode: boolean;
+}) {
+  const img = useImage(uri);
+  if (!img) return null;
+  return (
+    <SkiaImage
+      image={img}
+      x={rect.x}
+      y={rect.y}
+      width={rect.width}
+      height={rect.height}
+      fit="fill"
+    >
+      {smartDarkMode ? <ColorMatrix matrix={SMART_DARK_INVERT_MATRIX} /> : null}
+    </SkiaImage>
+  );
+}
 
 function SkiaPageImageItem({ obj, rect }: { obj: CanvasObject; rect: PageWorldRect }) {
   const payload = obj.payload as unknown as ImageObjectPayload;
@@ -291,6 +343,15 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
         <Picture picture={paperPicture} />
       </Group>
 
+      {/* Imported PDF page backdrop (when page originates from a PDF) */}
+      {page.pdfImagePath ? (
+        <SkiaPdfBackdropImage
+          uri={page.pdfImagePath}
+          rect={rect}
+          smartDarkMode={smartDarkMode}
+        />
+      ) : null}
+
       {/* Unselected images under ink */}
       {unselectedImages.map((obj) => (
         <SkiaPageImageItem key={obj.id} obj={obj} rect={rect} />
@@ -332,7 +393,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       eraserRadius,
       eraserHighlighterOnly,
       strokeSmoothingEnabled,
+      stabilizerLevel,
       holdToSmoothEnabled,
+      holdToSnapDelayMs,
+      laserColor,
+      laserDurationMs,
+      rulerState,
       scribbleToEraseEnabled,
       highlighterStraightAssist,
       stylusOnlyMode,
@@ -553,8 +619,49 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const strokeStartTimeRef = useRef<number>(0);
     const lastPressureRef = useRef<number>(0.55);
     const activeModeRef = useRef<
-      'draw' | 'erase' | 'lasso_draw' | 'lasso_move' | 'lasso_resize' | 'pan' | 'ignore'
+      'draw' | 'erase' | 'lasso_draw' | 'lasso_move' | 'lasso_resize' | 'laser' | 'pan' | 'ignore'
     >('ignore');
+    const activeRulerEdgeRef = useRef<-1 | 1 | null>(null);
+    const lastRawLocalRef = useRef<Point2D | null>(null);
+    const laserTrailsRef = useRef<LaserTrail[]>([]);
+    const activeLaserIdRef = useRef<string | null>(null);
+    const laserRafRef = useRef<number | null>(null);
+    const [laserFrameNow, setLaserFrameNow] = useState(0);
+
+    const startLaserFadeLoop = useCallback(() => {
+      if (laserRafRef.current !== null) return;
+      const tick = () => {
+        const now = Date.now();
+        const fadeDur = Math.max(laserDurationMs, 350);
+        const kept: LaserTrail[] = [];
+        for (const tr of laserTrailsRef.current) {
+          // Prune old tail points while actively drawing so the laser acts like a glowing comet
+          const recentPts = tr.liftedAt
+            ? tr.points
+            : tr.points.filter((pt) => now - pt.t <= fadeDur * 1.15);
+          if (recentPts.length === 0) continue;
+          if (tr.liftedAt !== null && now - tr.liftedAt >= fadeDur) continue;
+          kept.push({ ...tr, points: recentPts });
+        }
+        laserTrailsRef.current = kept;
+        setLaserFrameNow(now);
+        if (kept.length > 0) {
+          laserRafRef.current = requestAnimationFrame(tick);
+        } else {
+          laserRafRef.current = null;
+        }
+      };
+      laserRafRef.current = requestAnimationFrame(tick);
+    }, [laserDurationMs]);
+
+    useEffect(() => {
+      return () => {
+        if (laserRafRef.current !== null) {
+          cancelAnimationFrame(laserRafRef.current);
+          laserRafRef.current = null;
+        }
+      };
+    }, []);
     const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const holdAnchorPtRef = useRef<Point2D | null>(null);
     const wasHeldSnappedKindRef = useRef<HoldSnapKind | null>(null);
@@ -801,8 +908,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const scheduleHoldToSnap = useCallback(() => {
       clearHoldTimer();
-      if (!holdToSmoothEnabled || wasHeldSnappedKindRef.current !== null) return;
+      const effectiveDelay = holdToSmoothEnabled ? holdToSnapDelayMs : 0;
+      if (effectiveDelay <= 0 || wasHeldSnappedKindRef.current !== null) return;
       if (tool === 'highlighter' && highlighterStraightAssist) return;
+      if (activeRulerEdgeRef.current !== null) return;
 
       holdTimerRef.current = setTimeout(() => {
         const pts = activePointsRef.current;
@@ -817,10 +926,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         updateLivePathWorld(snapped.points, rect);
         void hapticImpact('medium');
         onHoldSnapFeedback?.(snapped.kind);
-      }, 480);
+      }, effectiveDelay);
     }, [
       clearHoldTimer,
       holdToSmoothEnabled,
+      holdToSnapDelayMs,
       tool,
       highlighterStraightAssist,
       updateLivePathWorld,
@@ -868,7 +978,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       const objs = objectsMapRef.current[pageId] ?? [];
       for (let i = objs.length - 1; i >= 0; i--) {
         const o = objs[i]!;
-        if (o.type !== 'image' && o.type !== 'table') continue;
+        if (o.type !== 'image' && o.type !== 'table' && o.type !== 'shape') continue;
         const t = o.transform;
         if (
           localX >= t.x - 6 &&
@@ -1022,14 +1132,49 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
 
-        // INK DRAWING TOOL
+        // LASER POINTER TOOL (temporary glowing ink trail that fades automatically!)
+        if (action === 'laser') {
+          activeModeRef.current = 'laser';
+          const trailId = createId('lsr');
+          activeLaserIdRef.current = trailId;
+          const now = Date.now();
+          laserTrailsRef.current = [
+            ...laserTrailsRef.current,
+            {
+              id: trailId,
+              color: laserColor,
+              points: [{ x: hit.rect.x + localPt.x, y: hit.rect.y + localPt.y, t: now }],
+              liftedAt: null,
+            },
+          ];
+          startLaserFadeLoop();
+          return;
+        }
+
+        // INK DRAWING TOOL (with optional Magnetic Ruler Edge Snapping!)
         activeModeRef.current = 'draw';
         wasHeldSnappedKindRef.current = null;
+        activeRulerEdgeRef.current = null;
         strokeStartTimeRef.current = Date.now();
         lastPressureRef.current = 0.55;
-        holdAnchorPtRef.current = localPt;
+
+        let startLocal = localPt;
+        if (rulerState.visible) {
+          const rulerHit = hitTestRulerEdge(sx, sy, rulerState, 26);
+          if (rulerHit) {
+            activeRulerEdgeRef.current = rulerHit.edge;
+            const snappedWorld = screenToWorld(rulerHit.snappedX, rulerHit.snappedY);
+            startLocal = {
+              x: Math.max(0, Math.min(hit.rect.width, snappedWorld.x - hit.rect.x)),
+              y: Math.max(0, Math.min(hit.rect.height, snappedWorld.y - hit.rect.y)),
+            };
+          }
+        }
+
+        lastRawLocalRef.current = startLocal;
+        holdAnchorPtRef.current = startLocal;
         activePointsRef.current = [
-          { x: localPt.x, y: localPt.y, pressure: 0.55, tilt: 0, t: 0 },
+          { x: startLocal.x, y: startLocal.y, pressure: 0.55, tilt: 0, t: 0 },
         ];
         updateLivePathWorld(activePointsRef.current, hit.rect);
       },
@@ -1056,6 +1201,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         eraserWorldX,
         eraserWorldY,
         eraserVisible,
+        laserColor,
+        startLaserFadeLoop,
+        rulerState,
         updateLivePathWorld,
       ],
     );
@@ -1151,10 +1299,26 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
 
+        if (mode === 'laser') {
+          const activeId = activeLaserIdRef.current;
+          if (!activeId) return;
+          const now = Date.now();
+          const wx = rect.x + localPt.x;
+          const wy = rect.y + localPt.y;
+          laserTrailsRef.current = laserTrailsRef.current.map((tr) => {
+            if (tr.id !== activeId) return tr;
+            const last = tr.points[tr.points.length - 1];
+            if (last && Math.hypot(wx - last.x, wy - last.y) < 1.5) return tr;
+            return { ...tr, points: [...tr.points, { x: wx, y: wy, t: now }] };
+          });
+          startLaserFadeLoop();
+          return;
+        }
+
         // INK DRAWING
         if (wasHeldSnappedKindRef.current !== null) {
           // ONLY adjust endpoint when the snapped shape is a straight line!
-          // Ellipses, rectangles, and triangles stay 100% intact instead of collapsing to a line!
+          // Ellipses, squares, rectangles, triangles, stars & hearts stay intact!
           if (wasHeldSnappedKindRef.current === 'line') {
             const pts = activePointsRef.current;
             if (pts.length >= 2) {
@@ -1176,28 +1340,52 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
 
+        // Apply magnetic ruler edge projection when locked to the ruler
+        let targetLocal = localPt;
+        if (activeRulerEdgeRef.current !== null && rulerState.visible) {
+          const proj = projectPointOntoRulerEdge(sx, sy, rulerState, activeRulerEdgeRef.current);
+          const snappedWorld = screenToWorld(proj.x, proj.y);
+          targetLocal = {
+            x: Math.max(0, Math.min(rect.width, snappedWorld.x - rect.x)),
+            y: Math.max(0, Math.min(rect.height, snappedWorld.y - rect.y)),
+          };
+        }
+
+        lastRawLocalRef.current = targetLocal;
         const pts = activePointsRef.current;
         const prev = pts[pts.length - 1] ?? null;
-        if (prev && Math.hypot(localPt.x - prev.x, localPt.y - prev.y) < 0.35) {
+        const dt = Date.now() - strokeStartTimeRef.current;
+
+        // Real-time velocity-adaptive stabilizer (skipped when snapped to ruler edge)
+        const effectiveStab = activeRulerEdgeRef.current !== null ? 0 : stabilizerLevel;
+        const stabilized = stabilizeLivePoint(
+          prev,
+          targetLocal,
+          prev ? dt - prev.t : 16,
+          effectiveStab,
+        );
+
+        if (prev && Math.hypot(stabilized.x - prev.x, stabilized.y - prev.y) < 0.35) {
           return;
         }
 
-        const dt = Date.now() - strokeStartTimeRef.current;
         const pressure = simulatePressureFromVelocity(
           prev,
-          { x: localPt.x, y: localPt.y, t: dt },
+          { x: stabilized.x, y: stabilized.y, t: dt },
           lastPressureRef.current,
         );
         lastPressureRef.current = pressure;
-        pts.push({ x: localPt.x, y: localPt.y, pressure, tilt: 0, t: dt });
+        pts.push({ x: stabilized.x, y: stabilized.y, pressure, tilt: 0, t: dt });
         updateLivePathWorld(pts, rect);
 
         if (
           !holdAnchorPtRef.current ||
-          Math.hypot(localPt.x - holdAnchorPtRef.current.x, localPt.y - holdAnchorPtRef.current.y) >
-            4
+          Math.hypot(
+            targetLocal.x - holdAnchorPtRef.current.x,
+            targetLocal.y - holdAnchorPtRef.current.y,
+          ) > 4
         ) {
-          holdAnchorPtRef.current = localPt;
+          holdAnchorPtRef.current = targetLocal;
           scheduleHoldToSnap();
         }
       },
@@ -1219,6 +1407,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         eraserRadius,
         eraserHighlighterOnly,
         onLiveErasePreview,
+        startLaserFadeLoop,
+        rulerState,
+        stabilizerLevel,
         updateLivePathWorld,
         scheduleHoldToSnap,
       ],
@@ -1381,16 +1572,47 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
 
+        if (mode === 'laser') {
+          const activeId = activeLaserIdRef.current;
+          activeLaserIdRef.current = null;
+          if (activeId) {
+            const now = Date.now();
+            laserTrailsRef.current = laserTrailsRef.current.map((tr) =>
+              tr.id === activeId ? { ...tr, liftedAt: now } : tr,
+            );
+            startLaserFadeLoop();
+          }
+          return;
+        }
+
         if (mode === 'draw' && rect) {
           const rawPoints = activePointsRef.current;
           const wasSnappedKind = wasHeldSnappedKindRef.current;
+          const usedRuler = activeRulerEdgeRef.current !== null;
+          const finalRawPt = lastRawLocalRef.current;
           activePointsRef.current = [];
           wasHeldSnappedKindRef.current = null;
+          activeRulerEdgeRef.current = null;
+          lastRawLocalRef.current = null;
           liveSvgPath.value = '';
 
           if (rawPoints.length === 0 || !isPenTool(tool)) return;
 
-          if (scribbleToEraseEnabled && tool !== 'highlighter' && wasSnappedKind === null) {
+          // Endpoint catch-up when strong fluid stabilization lagged slightly behind pen lift
+          if (!wasSnappedKind && !usedRuler && stabilizerLevel > 25 && finalRawPt && rawPoints.length > 1) {
+            const last = rawPoints[rawPoints.length - 1]!;
+            if (Math.hypot(finalRawPt.x - last.x, finalRawPt.y - last.y) > 2) {
+              rawPoints.push({
+                x: last.x + (finalRawPt.x - last.x) * 0.65,
+                y: last.y + (finalRawPt.y - last.y) * 0.65,
+                pressure: last.pressure,
+                tilt: 0,
+                t: Date.now() - strokeStartTimeRef.current,
+              });
+            }
+          }
+
+          if (scribbleToEraseEnabled && tool !== 'highlighter' && wasSnappedKind === null && !usedRuler) {
             const existing = strokesMapRef.current[rect.pageId] ?? [];
             const scribble = detectScribbleToErase(rawPoints, existing);
             if (scribble.isScribble && scribble.erasedStrokeIds.length > 0) {
@@ -1408,11 +1630,18 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           if (wasSnappedKind !== null) {
             processedPoints = rawPoints;
             isStraight = wasSnappedKind === 'line';
+          } else if (usedRuler && rawPoints.length >= 2) {
+            // Exact crisp 2-point straight line along the ruler edge!
+            const a = rawPoints[0]!;
+            const b = rawPoints[rawPoints.length - 1]!;
+            processedPoints = [a, b];
+            isStraight = true;
           } else if (penTool === 'highlighter' && highlighterStraightAssist && rawPoints.length >= 2) {
             processedPoints = snapToStraightLine(rawPoints);
             isStraight = true;
-          } else if (strokeSmoothingEnabled) {
-            const smoothed = smoothStrokePoints(rawPoints, profile.smoothingStrength);
+          } else if (strokeSmoothingEnabled && stabilizerLevel > 0) {
+            const strength = Math.min(0.55, profile.smoothingStrength * (0.55 + (stabilizerLevel / 100) * 1.15));
+            const smoothed = smoothStrokePoints(rawPoints, strength);
             processedPoints = simplifyPoints(smoothed, 0.12);
           } else {
             processedPoints = rawPoints.slice();
@@ -1458,6 +1687,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         onScribbleErase,
         highlighterStraightAssist,
         strokeSmoothingEnabled,
+        stabilizerLevel,
+        startLaserFadeLoop,
         onCommitStroke,
         color,
         strokeWidth,
@@ -1845,6 +2076,70 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 color="#E2556E"
                 opacity={eraserOpacity}
               />
+
+              {/* Layer 6: Glowing ephemeral Laser Pointer trails (auto-fade after laserDurationMs) */}
+              {laserTrailsRef.current.map((trail) => {
+                if (trail.points.length === 0) return null;
+                const fadeDur = Math.max(laserDurationMs, 350);
+                const alpha =
+                  trail.liftedAt !== null
+                    ? Math.max(0, 1 - Math.max(0, laserFrameNow - trail.liftedAt) / fadeDur)
+                    : 1;
+                if (alpha <= 0.01) return null;
+                const svgD = buildSmoothCenterlineSvgPath(
+                  trail.points.map((pt) => ({
+                    x: pt.x,
+                    y: pt.y,
+                    pressure: 0.5,
+                    tilt: 0,
+                    t: pt.t,
+                  })),
+                );
+                const skLaserPath = svgD ? Skia.Path.MakeFromSVGString(svgD) : null;
+                const head = trail.points[trail.points.length - 1]!;
+                return (
+                  <Group key={trail.id}>
+                    {skLaserPath ? (
+                      <>
+                        <Path
+                          path={skLaserPath}
+                          style="stroke"
+                          color={trail.color}
+                          strokeWidth={11}
+                          strokeCap="round"
+                          strokeJoin="round"
+                          opacity={alpha * 0.44}
+                        >
+                          <BlurMask blur={7} style="normal" />
+                        </Path>
+                        <Path
+                          path={skLaserPath}
+                          style="stroke"
+                          color="#FFFFFF"
+                          strokeWidth={3.4}
+                          strokeCap="round"
+                          strokeJoin="round"
+                          opacity={alpha * 0.94}
+                        />
+                      </>
+                    ) : null}
+                    {trail.liftedAt === null ? (
+                      <>
+                        <Circle
+                          cx={head.x}
+                          cy={head.y}
+                          r={8}
+                          color={trail.color}
+                          opacity={0.45}
+                        >
+                          <BlurMask blur={5} style="normal" />
+                        </Circle>
+                        <Circle cx={head.x} cy={head.y} r={3.5} color="#FFFFFF" />
+                      </>
+                    ) : null}
+                  </Group>
+                );
+              })}
             </Group>
           </Canvas>
         </GestureDetector>

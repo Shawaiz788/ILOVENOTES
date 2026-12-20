@@ -10,10 +10,12 @@ import { createId } from '../../data/models/id';
 import type {
   ImageObjectPayload,
   PenToolType,
+  ShapeObjectPayload,
   Stroke,
   StrokePoint,
   TableObjectPayload,
 } from '../../data/models/types';
+import { buildShapeSvgPath } from '../ink/shapes';
 import {
   computeMultiPageLayout,
   findPageAtWorldPoint,
@@ -190,11 +192,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       activeRectRef.current = hit.rect;
       const local = { x: hit.localX, y: hit.localY };
 
-      // Allow tapping an image/table directly on web preview too
+      // Allow tapping an image, table, or shape directly on web preview too
       const pageObjs = objectsByPageId[hit.rect.pageId] ?? [];
       const tappedObj = pageObjs.find(
         (o) =>
-          (o.type === 'image' || o.type === 'table') &&
+          (o.type === 'image' || o.type === 'table' || o.type === 'shape') &&
           local.x >= o.transform.x &&
           local.x <= o.transform.x + o.transform.width &&
           local.y >= o.transform.y &&
@@ -451,6 +453,34 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                                 />
                               ))}
                             </G>
+                          );
+                        }
+                        if (obj.type === 'shape') {
+                          const sh = obj.payload as unknown as ShapeObjectPayload;
+                          const d = buildShapeSvgPath(
+                            sh.kind,
+                            obj.transform.x,
+                            obj.transform.y,
+                            obj.transform.width,
+                            obj.transform.height,
+                            sh.cornerRadius,
+                          );
+                          return (
+                            <Path
+                              key={obj.id}
+                              d={d}
+                              fill={sh.fillColor ?? 'none'}
+                              fillOpacity={sh.fillColor ? sh.fillOpacity : 0}
+                              stroke={sh.strokeColor}
+                              strokeWidth={sh.strokeWidth}
+                              strokeDasharray={
+                                sh.strokeStyle === 'dashed'
+                                  ? `${sh.strokeWidth * 3.5} ${sh.strokeWidth * 2.2}`
+                                  : sh.strokeStyle === 'dotted'
+                                    ? `1 ${sh.strokeWidth * 2.2}`
+                                    : undefined
+                              }
+                            />
                           );
                         }
                         return null;

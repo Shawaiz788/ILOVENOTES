@@ -11,7 +11,7 @@
 import type { PenToolType, ToolType } from '../../data/models/types';
 
 export type PointerKind = 'touch' | 'stylus' | 'mouse' | 'other';
-export type PointerAction = 'draw' | 'erase' | 'lasso' | 'pan' | 'ignore';
+export type PointerAction = 'draw' | 'erase' | 'lasso' | 'laser' | 'pan' | 'ignore';
 
 export interface PalmRejectionContext {
   pointerKind: PointerKind;
@@ -59,6 +59,7 @@ export function decidePointerAction(ctx: PalmRejectionContext): PointerAction {
 
   const resolveToolAction = (): PointerAction => {
     if (ctx.tool === 'lasso') return 'lasso';
+    if (ctx.tool === 'laser') return 'laser';
     return isEraserTool(ctx.tool) ? 'erase' : 'draw';
   };
 

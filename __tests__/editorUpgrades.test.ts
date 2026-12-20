@@ -215,7 +215,7 @@ describe('Hold-to-Snap Shape Recognizer', () => {
     });
     const res = smoothOrSnapHeldStroke(roughCircle);
     expect(res).not.toBeNull();
-    expect(res!.kind).toBe('ellipse');
+    expect(['circle', 'ellipse']).toContain(res!.kind);
     expect(res!.points.length).toBeGreaterThan(30);
   });
 

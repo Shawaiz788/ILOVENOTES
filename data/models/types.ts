@@ -13,6 +13,7 @@ export type ToolType =
   | 'eraser_stroke'
   | 'eraser_pixel'
   | 'lasso'
+  | 'laser'
   | 'pan';
 
 export type PenToolType = 'fountain' | 'ballpoint' | 'brush' | 'pencil' | 'highlighter';
@@ -109,6 +110,30 @@ export interface TableObjectPayload {
   cells: string[][];
 }
 
+export type ShapeKind =
+  | 'rectangle'
+  | 'square'
+  | 'rounded_rect'
+  | 'circle'
+  | 'triangle'
+  | 'diamond'
+  | 'star'
+  | 'heart'
+  | 'line'
+  | 'arrow';
+
+export type StrokeStyleKind = 'solid' | 'dashed' | 'dotted';
+
+export interface ShapeObjectPayload {
+  kind: ShapeKind;
+  strokeColor: string;
+  strokeWidth: number;
+  strokeStyle: StrokeStyleKind;
+  fillColor: string | null;
+  fillOpacity: number;
+  cornerRadius?: number;
+}
+
 export type FavoriteDockPosition =
   | 'top-left'
   | 'top-right'
@@ -184,6 +209,10 @@ export interface PageMetadata {
   strokeCount: number;
   dataPath: string;
   thumbnailPath: string | null;
+  /** Optional imported PDF page link (original vector PDF + page index + cached PNG preview) */
+  pdfSourcePath?: string | null;
+  pdfPageIndex?: number | null;
+  pdfImagePath?: string | null;
   updatedAt: number;
 }
 

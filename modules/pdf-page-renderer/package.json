@@ -1,0 +1,7 @@
+{
+  "name": "pdf-page-renderer",
+  "version": "1.0.0",
+  "description": "Native PDF page rasterizer using Apple PDFKit on iOS and Android PdfRenderer on Android.",
+  "main": "index.ts",
+  "private": true
+}

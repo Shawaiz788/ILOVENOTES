@@ -117,6 +117,78 @@ export function LassoLoopIcon({ size = 20, color }: { size?: number; color: stri
   );
 }
 
+export function LaserPointerIcon({
+  size = 20,
+  color,
+  beamColor = '#FF2E54',
+}: {
+  size?: number;
+  color: string;
+  beamColor?: string;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      {/* Glowing laser star burst at top-right */}
+      <Circle cx={17.5} cy={6.5} r={3.4} fill={beamColor} fillOpacity={0.28} />
+      <Circle cx={17.5} cy={6.5} r={1.8} fill={beamColor} />
+      <Line x1={17.5} y1={1.8} x2={17.5} y2={3.6} stroke={beamColor} strokeWidth={1.5} strokeLinecap="round" />
+      <Line x1={22.2} y1={6.5} x2={20.4} y2={6.5} stroke={beamColor} strokeWidth={1.5} strokeLinecap="round" />
+      <Line x1={20.8} y1={3.2} x2={19.6} y2={4.4} stroke={beamColor} strokeWidth={1.5} strokeLinecap="round" />
+      {/* Wand barrel */}
+      <Path
+        d="M4.5 19.5L13.5 10.5"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M11.5 12.5L13.5 10.5"
+        stroke={beamColor}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function TouchWriteIcon({ size = 20, color }: { size?: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      {/* Finger tip writing wave */}
+      <Path
+        d="M10.5 12.5V6.2C10.5 5.1 11.4 4.2 12.5 4.2C13.6 4.2 14.5 5.1 14.5 6.2V11.2"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M14.5 10.5C15.5 10.5 16.5 11.1 16.5 12.2V15.5C16.5 18.2 14.6 20 11.8 20C9.4 20 7.5 18.6 6.6 16.4L5.2 13.5C4.8 12.6 5.2 11.5 6.1 11.2C7 10.9 7.9 11.3 8.4 12.1L10.5 14.5"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Circle cx={12.5} cy={3.5} r={1} fill={color} opacity={0.45} />
+    </Svg>
+  );
+}
+
+export function StylusOnlyIcon({ size = 20, color }: { size?: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      {/* Diagonal stylus pen + small shield/lock dot */}
+      <Path
+        d="M4.5 19.5L8.5 18.4L18.6 8.3C19.4 7.5 19.4 6.2 18.6 5.4C17.8 4.6 16.5 4.6 15.7 5.4L5.6 15.5L4.5 19.5Z"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinejoin="round"
+      />
+      <Circle cx={18} cy={17.5} r={3.2} stroke={color} strokeWidth={1.5} />
+      <Line x1={15.8} y1={19.7} x2={20.2} y2={15.3} stroke={color} strokeWidth={1.5} />
+    </Svg>
+  );
+}
+
 export function PenToolSymbol({
   tool,
   size = 20,

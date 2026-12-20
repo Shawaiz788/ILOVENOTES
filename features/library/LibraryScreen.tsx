@@ -25,6 +25,7 @@ import {
   ArrowDownUp,
   BookOpen,
   ChevronRight,
+  FileUp,
   Folder as FolderIcon,
   FolderPlus,
   Heart,
@@ -54,6 +55,7 @@ import {
   typography,
 } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
+import { pickAndImportPdfAsNotebook } from '../pdf/pdfImporter';
 import { CreateFolderModal } from './CreateFolderModal';
 import { CreateNotebookModal } from './CreateNotebookModal';
 import { useLibraryStore, type LibrarySection } from './libraryStore';
@@ -97,6 +99,7 @@ export function LibraryScreen() {
     sortDirection,
     searchQuery,
     hydrate,
+    refresh,
     setSection,
     setViewMode,
     setSort,
@@ -119,6 +122,27 @@ export function LibraryScreen() {
   const [createNbOpen, setCreateNbOpen] = useState(false);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [actionNotebook, setActionNotebook] = useState<Notebook | null>(null);
+  const [importingPdf, setImportingPdf] = useState(false);
+
+  const handleImportPdf = async () => {
+    if (importingPdf) return;
+    setImportingPdf(true);
+    try {
+      const targetFolder = activeSection === 'folder' ? activeFolderId : null;
+      const importedNb = await pickAndImportPdfAsNotebook(targetFolder);
+      if (importedNb) {
+        await refresh();
+        router.push(`/editor/${importedNb.id}`);
+      }
+    } catch (err) {
+      Alert.alert(
+        'PDF Import Failed',
+        err instanceof Error ? err.message : 'Unable to open that PDF file.',
+      );
+    } finally {
+      setImportingPdf(false);
+    }
+  };
 
   useEffect(() => {
     void hydrate();
@@ -293,6 +317,10 @@ export function LibraryScreen() {
       onCreateFolder={() => {
         setDrawerOpen(false);
         setCreateFolderOpen(true);
+      }}
+      onImportPdf={() => {
+        setDrawerOpen(false);
+        void handleImportPdf();
       }}
       onOpenSettings={() => {
         setDrawerOpen(false);
@@ -606,6 +634,16 @@ export function LibraryScreen() {
                   accessibilityLabel="New folder"
                 />
                 <AppButton
+                  testID="header-import-pdf-btn"
+                  label={importingPdf ? 'Importing…' : 'Import PDF'}
+                  variant="secondary"
+                  loading={importingPdf}
+                  onPress={() => {
+                    void handleImportPdf();
+                  }}
+                  icon={<FileUp size={16} color={palette.accent} />}
+                />
+                <AppButton
                   testID="header-new-notebook-btn"
                   label="New Notebook"
                   onPress={() => setCreateNbOpen(true)}
@@ -724,30 +762,68 @@ export function LibraryScreen() {
           />
         )}
 
-        {/* Thumb-Zone Floating Action Button on Compact Screens (Phones & Split View) */}
+        {/* Thumb-Zone Floating Action Buttons on Compact Screens (Phones & Split View) */}
         {layout.isCompact && activeSection !== 'trash' ? (
-          <Pressable
-            testID="fab-new-notebook"
-            onPress={() => {
-              void hapticImpact('medium');
-              setCreateNbOpen(true);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Create new notebook"
-            style={({ pressed }) => [
-              styles.fab,
-              createSoftShadow(palette, 'accent'),
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.fabCluster,
               {
-                backgroundColor: pressed ? palette.accentPressed : palette.accent,
                 bottom: Math.max(insets.bottom, spacing.md) + spacing.md,
                 right: spacing.lg,
-                transform: [{ scale: pressed ? 0.94 : 1 }],
               },
             ]}
           >
-            <Plus size={22} color={palette.textOnAccent} strokeWidth={2.4} />
-            <Text style={[styles.fabText, { color: palette.textOnAccent }]}>New Note</Text>
-          </Pressable>
+            <Pressable
+              testID="fab-import-pdf"
+              disabled={importingPdf}
+              onPress={() => {
+                void hapticSelection();
+                void handleImportPdf();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Import PDF to annotate"
+              style={({ pressed }) => [
+                styles.fabSecondary,
+                createSoftShadow(palette, 'md'),
+                {
+                  backgroundColor: palette.bgSurface,
+                  borderColor: palette.accentBorder,
+                  transform: [{ scale: pressed ? 0.94 : 1 }],
+                },
+              ]}
+            >
+              {importingPdf ? (
+                <ActivityIndicator size="small" color={palette.accent} />
+              ) : (
+                <FileUp size={18} color={palette.accent} />
+              )}
+              <Text style={[styles.fabSecondaryText, { color: palette.accent }]}>
+                {importingPdf ? 'Importing…' : 'PDF'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              testID="fab-new-notebook"
+              onPress={() => {
+                void hapticImpact('medium');
+                setCreateNbOpen(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Create new notebook"
+              style={({ pressed }) => [
+                styles.fabInline,
+                createSoftShadow(palette, 'accent'),
+                {
+                  backgroundColor: pressed ? palette.accentPressed : palette.accent,
+                  transform: [{ scale: pressed ? 0.94 : 1 }],
+                },
+              ]}
+            >
+              <Plus size={22} color={palette.textOnAccent} strokeWidth={2.4} />
+              <Text style={[styles.fabText, { color: palette.textOnAccent }]}>New Note</Text>
+            </Pressable>
+          </View>
         ) : null}
       </View>
 
@@ -1029,8 +1105,27 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: spacing.xs,
   },
-  fab: {
+  fabCluster: {
     position: 'absolute',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  fabSecondary: {
+    height: 50,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+  },
+  fabSecondaryText: {
+    fontSize: typography.size.body,
+    fontWeight: typography.weight.semibold,
+  },
+  fabInline: {
     height: 54,
     paddingHorizontal: spacing.lg,
     borderRadius: radii.pill,

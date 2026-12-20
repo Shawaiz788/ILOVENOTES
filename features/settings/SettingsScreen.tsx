@@ -30,12 +30,17 @@ import {
   type ViewMode,
 } from '../../data/models/types';
 import {
+  HOLD_SNAP_PRESETS,
+  STABILIZER_PRESETS,
+} from '../../engine/ink/smoothing';
+import {
   adaptStrokeColorForSmartDark,
   getEffectivePaperPalette,
 } from '../../engine/rendering/smartDarkMode';
 import { HeartLogo } from '../../ui/components/HeartLogo';
 import { IconButton } from '../../ui/components/IconButton';
 import { PaperPreviewCard } from '../../ui/components/PaperPreviewCard';
+import { StudioSlider } from '../../ui/components/StudioSlider';
 import { useLayout } from '../../ui/responsive/useLayout';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
@@ -90,8 +95,9 @@ export function SettingsScreen() {
     autoDetectStylus,
     leftHandedMode,
     hapticsEnabled,
-    strokeSmoothingEnabled,
-    holdToSmoothEnabled,
+    stabilizerLevel,
+    holdToSnapDelayMs,
+    laserDurationMs,
     scribbleToEraseEnabled,
     highlighterStraightAssist,
     defaultTemplateId,
@@ -106,8 +112,9 @@ export function SettingsScreen() {
     setAutoDetectStylus,
     setLeftHandedMode,
     setHapticsEnabled,
-    setStrokeSmoothingEnabled,
-    setHoldToSmoothEnabled,
+    setStabilizerLevel,
+    setHoldToSnapDelayMs,
+    setLaserDurationMs,
     setScribbleToEraseEnabled,
     setHighlighterStraightAssist,
     setDefaultTemplateId,
@@ -647,19 +654,125 @@ export function SettingsScreen() {
               { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
             ]}
           >
-            <ToggleRow
-              title="Stroke Smoothing"
-              subtitle="Turn off to keep 100% raw strokes; turn on for gentle anti-jitter"
-              value={strokeSmoothingEnabled}
-              onChange={setStrokeSmoothingEnabled}
+            <StudioSlider
+              label="Pen Stabilizer"
+              valueLabel={
+                stabilizerLevel === 0
+                  ? 'Off (Raw)'
+                  : `${
+                      STABILIZER_PRESETS.reduce((best, p) =>
+                        Math.abs(p.value - stabilizerLevel) < Math.abs(best.value - stabilizerLevel)
+                          ? p
+                          : best,
+                      ).label
+                    } · ${stabilizerLevel}%`
+              }
+              min={0}
+              max={100}
+              step={5}
+              value={stabilizerLevel}
+              onChange={setStabilizerLevel}
             />
+            <View style={styles.segmentedRow}>
+              {STABILIZER_PRESETS.map((p) => {
+                const active = Math.abs(stabilizerLevel - p.value) <= 5;
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => {
+                      void hapticSelection();
+                      setStabilizerLevel(p.value);
+                    }}
+                    style={[
+                      styles.compactSegment,
+                      {
+                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        {
+                          color: active ? palette.accent : palette.textPrimary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {p.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
-            <ToggleRow
-              title="Hold to Snap Shapes"
-              subtitle="Pause at stroke end to snap lines, circles, rectangles & triangles (leaves text untouched)"
-              value={holdToSmoothEnabled}
-              onChange={setHoldToSmoothEnabled}
+
+            <StudioSlider
+              label="Hold to Draw Shape Delay"
+              valueLabel={
+                holdToSnapDelayMs <= 0 ? 'Disabled' : `${(holdToSnapDelayMs / 1000).toFixed(2)}s`
+              }
+              min={0}
+              max={950}
+              step={50}
+              value={holdToSnapDelayMs}
+              onChange={(v) => setHoldToSnapDelayMs(v < 180 ? 0 : v)}
             />
+            <View style={styles.segmentedRow}>
+              {HOLD_SNAP_PRESETS.map((p) => {
+                const active =
+                  p.delayMs === 0
+                    ? holdToSnapDelayMs === 0
+                    : Math.abs(holdToSnapDelayMs - p.delayMs) <= 60;
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => {
+                      void hapticSelection();
+                      setHoldToSnapDelayMs(p.delayMs);
+                    }}
+                    style={[
+                      styles.compactSegment,
+                      {
+                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        {
+                          color: active ? palette.accent : palette.textPrimary,
+                          fontWeight: active
+                            ? typography.weight.semibold
+                            : typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {p.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
+
+            <StudioSlider
+              label="Laser Pointer Fade Time"
+              valueLabel={`${(laserDurationMs / 1000).toFixed(1)}s`}
+              min={400}
+              max={1800}
+              step={100}
+              value={laserDurationMs}
+              onChange={setLaserDurationMs}
+            />
+
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
             <ToggleRow
               title="Scribble to Erase"
@@ -945,6 +1058,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xs,
+  },
+  compactSegment: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   segmentText: {
     fontSize: typography.size.caption,
