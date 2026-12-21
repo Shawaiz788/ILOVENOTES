@@ -30,6 +30,7 @@ interface CompactStrokeV1 {
   bm: BlendModeType;
   ts: number;
   st?: 1;
+  raw?: 1;
   fx?: InkEffectId;
   /**
    * Flat delta-encoded array: [x0, y0, p0, tilt0, t0, dx1, dy1, dp1, dtilt1, dt1, ...]
@@ -124,6 +125,9 @@ export function serializePageContent(content: PageContent): string {
       if (stroke.isStraight) {
         encoded.st = 1;
       }
+      if (stroke.raw) {
+        encoded.raw = 1;
+      }
       if (stroke.inkEffect && stroke.inkEffect !== 'solid') {
         encoded.fx = stroke.inkEffect;
       }
@@ -151,6 +155,7 @@ export function deserializePageContent(raw: string, fallbackPageId: string): Pag
         blendMode: cs.bm,
         createdAt: cs.ts,
         isStraight: cs.st === 1 ? true : undefined,
+        raw: cs.raw === 1 ? true : undefined,
         inkEffect: cs.fx,
         points,
         bbox: computeStrokeBBox(points, cs.w),

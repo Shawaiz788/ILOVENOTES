@@ -221,6 +221,25 @@ export function interpolateCatmullRom(
   return out;
 }
 
+/**
+ * Exact raw polyline SVG path (zero B-spline corner rounding or loop shrinking).
+ * Used when stabilizer is Off (0%) so every raw pointer point is rendered 1:1.
+ */
+export function buildRawCenterlineSvgPath(points: StrokePoint[]): string {
+  if (points.length === 0) return '';
+  const first = points[0]!;
+  if (points.length === 1) {
+    return `M ${fmt(first.x)} ${fmt(first.y)} L ${fmt(first.x + 0.05)} ${fmt(first.y + 0.05)}`;
+  }
+
+  let d = `M ${fmt(first.x)} ${fmt(first.y)}`;
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i]!;
+    d += ` L ${fmt(p.x)} ${fmt(p.y)}`;
+  }
+  return d;
+}
+
 export function buildSmoothCenterlineSvgPath(points: StrokePoint[]): string {
   if (points.length === 0) return '';
   const first = points[0]!;
@@ -246,10 +265,15 @@ export function buildSmoothCenterlineSvgPath(points: StrokePoint[]): string {
   return d;
 }
 
+export function buildCenterlineSvgPath(points: StrokePoint[], raw = false): string {
+  return raw ? buildRawCenterlineSvgPath(points) : buildSmoothCenterlineSvgPath(points);
+}
+
 export function buildVariableWidthOutline(
   rawPoints: StrokePoint[],
   baseWidth: number,
   tool: PenToolType,
+  raw = false,
 ): Point2D[] {
   if (rawPoints.length === 0) return [];
 
@@ -272,9 +296,10 @@ export function buildVariableWidthOutline(
     return buildCirclePolygon(p, radiusFor(p, 0, 1), 10);
   }
 
+  const minSegDist = raw ? 0.05 : 0.25;
   const pts: StrokePoint[] = [rawPoints[0]!];
   for (let i = 1; i < rawPoints.length; i++) {
-    if (distanceBetween(pts[pts.length - 1]!, rawPoints[i]!) >= 0.25) {
+    if (distanceBetween(pts[pts.length - 1]!, rawPoints[i]!) >= minSegDist) {
       pts.push(rawPoints[i]!);
     }
   }
@@ -335,10 +360,19 @@ export function buildVariableWidthOutline(
   return [...leftEdge, ...endCap, ...rightEdge.reverse(), ...startCap];
 }
 
-export function outlineToSvgPath(outline: Point2D[]): string {
+export function outlineToSvgPath(outline: Point2D[], smooth = true): string {
   if (outline.length < 3) return '';
   const first = outline[0]!;
   let d = `M ${fmt(first.x)} ${fmt(first.y)}`;
+
+  if (!smooth) {
+    for (let i = 1; i < outline.length; i++) {
+      const curr = outline[i]!;
+      d += ` L ${fmt(curr.x)} ${fmt(curr.y)}`;
+    }
+    d += ' Z';
+    return d;
+  }
 
   for (let i = 1; i < outline.length; i++) {
     const curr = outline[i]!;
