@@ -23,6 +23,7 @@ import type {
   TableObjectPayload,
   ToolType,
 } from '../../data/models/types';
+import { resolveManagedMediaUri } from '../../data/storage/mediaPaths';
 import { loadPageContent, savePageContentAtomic } from '../../data/storage/pageStorage';
 import { HistoryManager } from '../../engine/history/HistoryManager';
 import {
@@ -30,7 +31,11 @@ import {
   recolorSelectedStrokes,
 } from '../../engine/ink/lasso';
 import { HIGHLIGHTER_SWATCHES, PEN_COLOR_SWATCHES } from '../../ui/theme/tokens';
-import { pickAndAppendPdfToNotebook, renderAndCachePdfPage } from '../pdf/pdfImporter';
+import {
+  pickAndAppendPdfToNotebook,
+  renderAndCachePdfPage,
+  resolveExistingPdfPageImageUri,
+} from '../pdf/pdfImporter';
 
 export type SaveStatus = 'saved' | 'saving' | 'dirty';
 
@@ -67,6 +72,39 @@ const DEFAULT_TOOL_SETTINGS: Record<PenToolType, ToolInkSetting> = {
 const historyByPage = new Map<string, HistoryManager>();
 const dirtyPageIds = new Set<string>();
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+let activeOpenSessionId = 0;
+
+function isPdfBackedPage(page: PageMetadata | null | undefined): page is PageMetadata {
+  return Boolean(
+    page &&
+      page.pdfSourcePath &&
+      page.pdfPageIndex !== null &&
+      page.pdfPageIndex !== undefined,
+  );
+}
+
+/**
+ * Validates every PDF-backed page's cached PNG against disk before exposing it to
+ * Skia `useImage`:
+ * - Heals stale sandbox UUIDs to live `file:///` URIs.
+ * - Clears `pdfImagePath` to `null` when the PNG is missing/corrupt on disk so
+ *   Skia never caches a permanently-failed `useImage` load on the same URI string.
+ */
+function normalizeAndValidatePages(pages: PageMetadata[]): PageMetadata[] {
+  return pages.map((p) => {
+    if (!isPdfBackedPage(p)) {
+      return p;
+    }
+    const liveSourcePath = resolveManagedMediaUri(p.pdfSourcePath);
+    const candidate: PageMetadata =
+      liveSourcePath === p.pdfSourcePath ? p : { ...p, pdfSourcePath: liveSourcePath };
+    const validCachedImg = resolveExistingPdfPageImageUri(candidate);
+    if (validCachedImg === candidate.pdfImagePath) {
+      return candidate;
+    }
+    return { ...candidate, pdfImagePath: validCachedImg };
+  });
+}
 
 function getHistory(pageId: string): HistoryManager {
   let mgr = historyByPage.get(pageId);
@@ -267,7 +305,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
     canRedo: false,
 
     openNotebook: async (notebookId) => {
+      const sessionId = ++activeOpenSessionId;
       await get().flushSaveNow();
+      if (sessionId !== activeOpenSessionId) return;
+
       set({
         isLoadingNotebook: true,
         notebook: null,
@@ -286,36 +327,44 @@ export const useEditorStore = create<EditorState>((set, get) => {
       try {
         await notesDb.init();
         const nb = await notesDb.getNotebook(notebookId);
+        if (sessionId !== activeOpenSessionId) return;
         if (!nb) {
           set({ isLoadingNotebook: false });
           return;
         }
-        let pages = await notesDb.listPages(notebookId);
-        if (pages.length === 0) {
+        let rawPages = await notesDb.listPages(notebookId);
+        if (sessionId !== activeOpenSessionId) return;
+        if (rawPages.length === 0) {
           const created = await notesDb.addPage(notebookId);
-          pages = [created];
+          rawPages = [created];
         }
 
-        // Eagerly load first 3 pages so vertical/horizontal scroll is immediately fluid
-        const initialPages = pages.slice(0, 3);
+        // Heal sandbox UUIDs and strip missing/0-byte cached PNG paths before Skia mounts
+        const pages = normalizeAndValidatePages(rawPages);
+
+        // Eagerly load and ensure valid cached PDF bitmaps for the first 3 pages
+        const initialCount = Math.min(3, pages.length);
         const strokesMap: Record<string, Stroke[]> = {};
         const objectsMap: Record<string, CanvasObject[]> = {};
         const loadedMap: Record<string, boolean> = {};
 
         await Promise.all(
-          initialPages.map(async (p) => {
+          Array.from({ length: initialCount }, (_, idx) => idx).map(async (idx) => {
+            const p = pages[idx]!;
             const content = await loadPageContent(p.id);
             strokesMap[p.id] = content.strokes;
             objectsMap[p.id] = content.objects;
             loadedMap[p.id] = true;
-            if (p.pdfSourcePath && !p.pdfImagePath) {
+            if (isPdfBackedPage(p) && !p.pdfImagePath) {
               const renderedUri = await renderAndCachePdfPage(p);
               if (renderedUri) {
-                p.pdfImagePath = renderedUri;
+                pages[idx] = { ...p, pdfImagePath: renderedUri };
               }
             }
           }),
         );
+
+        if (sessionId !== activeOpenSessionId) return;
 
         set({
           notebook: nb,
@@ -328,30 +377,61 @@ export const useEditorStore = create<EditorState>((set, get) => {
           saveStatus: 'saved',
         });
         syncHistoryFlags(pages[0]!.id);
+
+        // Warm page 4 in the background so initial downward scroll never flashes blank
+        if (pages.length > 3) {
+          void get().ensurePageLoaded(pages[3]!.id);
+        }
       } catch {
-        set({ isLoadingNotebook: false });
+        if (sessionId === activeOpenSessionId) {
+          set({ isLoadingNotebook: false });
+        }
       }
     },
 
     closeEditor: async () => {
+      activeOpenSessionId += 1;
       await get().flushSaveNow();
       historyByPage.clear();
     },
 
     ensurePageLoaded: async (pageId) => {
+      const sessionId = activeOpenSessionId;
       const pageMeta = get().pages.find((p) => p.id === pageId);
-      if (pageMeta?.pdfSourcePath && !pageMeta.pdfImagePath) {
-        void renderAndCachePdfPage(pageMeta).then((renderedUri) => {
-          if (!renderedUri) return;
-          set((state) => ({
-            pages: state.pages.map((p) =>
-              p.id === pageId ? { ...p, pdfImagePath: renderedUri } : p,
-            ),
-          }));
-        });
+
+      if (isPdfBackedPage(pageMeta)) {
+        const existingValidUri = resolveExistingPdfPageImageUri(pageMeta);
+        if (existingValidUri) {
+          if (existingValidUri !== pageMeta.pdfImagePath) {
+            set((state) => ({
+              pages: state.pages.map((p) =>
+                p.id === pageId ? { ...p, pdfImagePath: existingValidUri } : p,
+              ),
+            }));
+          }
+        } else {
+          // Clear any dead URI first so Skia unmounts it before remounting the fresh PNG
+          if (pageMeta.pdfImagePath) {
+            set((state) => ({
+              pages: state.pages.map((p) =>
+                p.id === pageId ? { ...p, pdfImagePath: null } : p,
+              ),
+            }));
+          }
+          void renderAndCachePdfPage({ ...pageMeta, pdfImagePath: null }).then((renderedUri) => {
+            if (!renderedUri || sessionId !== activeOpenSessionId) return;
+            set((state) => ({
+              pages: state.pages.map((p) =>
+                p.id === pageId ? { ...p, pdfImagePath: renderedUri } : p,
+              ),
+            }));
+          });
+        }
       }
+
       if (get().loadedPageIds[pageId]) return;
       const content = await loadPageContent(pageId);
+      if (sessionId !== activeOpenSessionId) return;
       set((state) => ({
         strokesByPageId: { ...state.strokesByPageId, [pageId]: content.strokes },
         objectsByPageId: { ...state.objectsByPageId, [pageId]: content.objects },
@@ -366,11 +446,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const target = pages[index]!;
       set({ currentPageIndex: index, lassoSelection: null, selectedObject: null });
       await get().ensurePageLoaded(target.id);
-      // Preload neighbors for smooth vertical/horizontal scrolling
-      const next = pages[index + 1];
+      // Preload neighbors (prev, next, next+1) for smooth vertical/horizontal scrolling
       const prev = pages[index - 1];
-      if (next) void get().ensurePageLoaded(next.id);
+      const next = pages[index + 1];
+      const nextAfter = pages[index + 2];
       if (prev) void get().ensurePageLoaded(prev.id);
+      if (next) void get().ensurePageLoaded(next.id);
+      if (nextAfter) void get().ensurePageLoaded(nextAfter.id);
       syncHistoryFlags(target.id);
     },
 
@@ -380,10 +462,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const target = pages[index]!;
       set({ currentPageIndex: index });
       void get().ensurePageLoaded(target.id);
-      const next = pages[index + 1];
       const prev = pages[index - 1];
-      if (next) void get().ensurePageLoaded(next.id);
+      const next = pages[index + 1];
+      const nextAfter = pages[index + 2];
       if (prev) void get().ensurePageLoaded(prev.id);
+      if (next) void get().ensurePageLoaded(next.id);
+      if (nextAfter) void get().ensurePageLoaded(nextAfter.id);
       syncHistoryFlags(target.id);
     },
 
@@ -717,6 +801,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
       const page = pages[currentPageIndex];
       if (!page) return;
+      const liveUri = resolveManagedMediaUri(uri) ?? uri;
       const safeRatio = aspectRatio > 0.1 && aspectRatio < 10 ? aspectRatio : 1.33;
       const width = Math.min(page.width * 0.56, 320);
       const height = width / safeRatio;
@@ -731,7 +816,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
           rotation: 0,
         },
         payload: {
-          uri,
+          uri: liveUri,
           aspectRatio: safeRatio,
           rotation: 0,
         } satisfies ImageObjectPayload as unknown as Record<string, unknown>,
@@ -1065,7 +1150,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const inserted = await pickAndAppendPdfToNotebook(notebook.id, afterIdx);
       if (inserted.length === 0) return 0;
 
-      const refreshed = await notesDb.listPages(notebook.id);
+      const refreshed = normalizeAndValidatePages(await notesDb.listPages(notebook.id));
       const firstInsertedIdx = refreshed.findIndex((p) => p.id === inserted[0]!.id);
       set((state) => {
         const nextStrokes = { ...state.strokesByPageId };
@@ -1086,6 +1171,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
           selectedObject: null,
         };
       });
+      // Ensure the first 3 inserted PDF pages have valid cached bitmaps immediately
+      for (const p of inserted.slice(0, 3)) {
+        void get().ensurePageLoaded(p.id);
+      }
       syncHistoryFlags(inserted[0]!.id);
       return inserted.length;
     },

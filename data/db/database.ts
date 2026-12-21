@@ -20,6 +20,10 @@ import {
   type PaperTemplateId,
 } from '../models/types';
 import {
+  resolveManagedMediaUri,
+  toPortableMediaPath,
+} from '../storage/mediaPaths';
+import {
   createEmptyPageContent,
   deletePageContentFile,
   duplicatePageContentFile,
@@ -111,7 +115,13 @@ export interface NotesDatabase {
     patch: Partial<
       Pick<
         PageMetadata,
-        'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount' | 'pdfImagePath'
+        | 'templateId'
+        | 'background'
+        | 'rotation'
+        | 'lineSpacing'
+        | 'strokeCount'
+        | 'pdfSourcePath'
+        | 'pdfImagePath'
       >
     >,
   ): Promise<void>;
@@ -223,9 +233,9 @@ function mapPage(row: PageRow): PageMetadata {
     strokeCount: row.stroke_count,
     dataPath: row.data_path,
     thumbnailPath: row.thumbnail_path,
-    pdfSourcePath: row.pdf_source_path ?? null,
+    pdfSourcePath: resolveManagedMediaUri(row.pdf_source_path),
     pdfPageIndex: row.pdf_page_index ?? null,
-    pdfImagePath: row.pdf_image_path ?? null,
+    pdfImagePath: resolveManagedMediaUri(row.pdf_image_path),
     updatedAt: row.updated_at,
   };
 }
@@ -338,11 +348,45 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
         await db.execAsync('ALTER TABLE pages ADD COLUMN pdf_image_path TEXT');
       }
 
+      // Idempotent self-healing migration: convert legacy absolute sandbox URIs
+      // (`file:///.../Documents/ilovenotes/...`) into portable relative paths so
+      // iOS container UUID changes never break PDFs or cached page images.
+      await this.normalizeLegacyManagedPdfPaths(db);
+
       await this.purgeExpiredTrash();
       await this.seedWelcomeDataIfFirstLaunch();
     })();
 
     return this.initPromise;
+  }
+
+  private async normalizeLegacyManagedPdfPaths(db: SQLite.SQLiteDatabase): Promise<void> {
+    try {
+      const rows = await db.getAllAsync<{
+        id: string;
+        pdf_source_path: string | null;
+        pdf_image_path: string | null;
+      }>(
+        `SELECT id, pdf_source_path, pdf_image_path
+         FROM pages
+         WHERE pdf_source_path IS NOT NULL OR pdf_image_path IS NOT NULL`,
+      );
+
+      for (const row of rows) {
+        const nextSource = toPortableMediaPath(row.pdf_source_path);
+        const nextImage = toPortableMediaPath(row.pdf_image_path);
+        if (nextSource !== row.pdf_source_path || nextImage !== row.pdf_image_path) {
+          await db.runAsync(
+            'UPDATE pages SET pdf_source_path = ?, pdf_image_path = ? WHERE id = ?',
+            nextSource,
+            nextImage,
+            row.id,
+          );
+        }
+      }
+    } catch {
+      // Never block DB startup; mapPage also dynamically heals paths on every read
+    }
   }
 
   private async seedWelcomeDataIfFirstLaunch(): Promise<void> {
@@ -675,9 +719,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
         p.lineSpacing,
         p.strokeCount,
         dataPath,
-        p.pdfSourcePath ?? null,
+        toPortableMediaPath(p.pdfSourcePath),
         p.pdfPageIndex ?? null,
-        p.pdfImagePath ?? null,
+        toPortableMediaPath(p.pdfImagePath),
         now,
       );
     }
@@ -809,6 +853,8 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
 
     const pageId = createId('pg');
     const dataPath = await savePageContentAtomic(createEmptyPageContent(pageId));
+    const storedPdfSourcePath = toPortableMediaPath(options?.pdfSourcePath);
+    const storedPdfImagePath = toPortableMediaPath(options?.pdfImagePath);
 
     const page: PageMetadata = {
       id: pageId,
@@ -824,9 +870,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       strokeCount: 0,
       dataPath,
       thumbnailPath: null,
-      pdfSourcePath: options?.pdfSourcePath ?? null,
+      pdfSourcePath: resolveManagedMediaUri(storedPdfSourcePath),
       pdfPageIndex: options?.pdfPageIndex ?? null,
-      pdfImagePath: options?.pdfImagePath ?? null,
+      pdfImagePath: resolveManagedMediaUri(storedPdfImagePath),
       updatedAt: now,
     };
 
@@ -845,9 +891,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       page.height,
       page.background,
       page.dataPath,
-      page.pdfSourcePath ?? null,
+      storedPdfSourcePath,
       page.pdfPageIndex ?? null,
-      page.pdfImagePath ?? null,
+      storedPdfImagePath,
       page.updatedAt,
     );
 
@@ -900,9 +946,9 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       copy.lineSpacing,
       copy.strokeCount,
       copy.dataPath,
-      copy.pdfSourcePath ?? null,
+      toPortableMediaPath(copy.pdfSourcePath),
       copy.pdfPageIndex ?? null,
-      copy.pdfImagePath ?? null,
+      toPortableMediaPath(copy.pdfImagePath),
       copy.updatedAt,
     );
 
@@ -952,7 +998,13 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
     patch: Partial<
       Pick<
         PageMetadata,
-        'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount' | 'pdfImagePath'
+        | 'templateId'
+        | 'background'
+        | 'rotation'
+        | 'lineSpacing'
+        | 'strokeCount'
+        | 'pdfSourcePath'
+        | 'pdfImagePath'
       >
     >,
   ): Promise<void> {
@@ -981,9 +1033,13 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
       sets.push('stroke_count = ?');
       args.push(patch.strokeCount);
     }
+    if (patch.pdfSourcePath !== undefined) {
+      sets.push('pdf_source_path = ?');
+      args.push(toPortableMediaPath(patch.pdfSourcePath));
+    }
     if (patch.pdfImagePath !== undefined) {
       sets.push('pdf_image_path = ?');
-      args.push(patch.pdfImagePath);
+      args.push(toPortableMediaPath(patch.pdfImagePath));
     }
 
     args.push(pageId);
@@ -1459,7 +1515,13 @@ class WebNotesDatabase implements NotesDatabase {
     patch: Partial<
       Pick<
         PageMetadata,
-        'templateId' | 'background' | 'rotation' | 'lineSpacing' | 'strokeCount' | 'pdfImagePath'
+        | 'templateId'
+        | 'background'
+        | 'rotation'
+        | 'lineSpacing'
+        | 'strokeCount'
+        | 'pdfSourcePath'
+        | 'pdfImagePath'
       >
     >,
   ): Promise<void> {

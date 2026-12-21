@@ -16,6 +16,12 @@ import { notesDb } from '../../data/db/database';
 import { createId } from '../../data/models/id';
 import type { Notebook, PageMetadata } from '../../data/models/types';
 import {
+  isExistingNonEmptyFile,
+  resolveCanonicalPdfPageImageUri,
+  resolveManagedMediaUri,
+  toPortableMediaPath,
+} from '../../data/storage/mediaPaths';
+import {
   getPdfInfo,
   renderPdfPageToPng,
   type PdfPageDimensions,
@@ -54,11 +60,34 @@ async function persistPickedPdfFile(sourceUri: string): Promise<string> {
   const pdfDir = getPdfsDirectory();
   const srcFile = new File(sourceUri);
   const destFile = new File(pdfDir, `${createId('pdf')}.pdf`);
-  if (srcFile.exists) {
-    await srcFile.copy(destFile, { overwrite: true });
-    return destFile.uri;
+
+  // Primary path: direct file copy into permanent document storage (`ilovenotes/pdfs/`)
+  try {
+    if (srcFile.exists) {
+      await srcFile.copy(destFile, { overwrite: true });
+    }
+  } catch {
+    // Fall through to byte-copy fallback (handles Android content:// or security-scoped URIs)
   }
-  return sourceUri;
+
+  if (!isExistingNonEmptyFile(destFile.uri)) {
+    try {
+      const bytes = await srcFile.bytes();
+      if (bytes.byteLength > 0) {
+        await destFile.write(bytes);
+      }
+    } catch {
+      // Handled by verification check below
+    }
+  }
+
+  if (isExistingNonEmptyFile(destFile.uri)) {
+    return resolveManagedMediaUri(destFile.uri) ?? destFile.uri;
+  }
+
+  throw new Error(
+    'Unable to copy the selected PDF into permanent app storage. Please try importing it again.',
+  );
 }
 
 async function inspectPdfPages(pdfUri: string): Promise<PdfPageDimensions[]> {
@@ -99,8 +128,37 @@ async function inspectPdfPages(pdfUri: string): Promise<PdfPageDimensions[]> {
 const inFlightRenders = new Map<string, Promise<string | null>>();
 
 /**
+ * Synchronously validates whether a PDF page already has a readable, non-empty cached
+ * PNG on disk — healing stale iOS sandbox UUIDs and falling back to the deterministic
+ * `ilovenotes/pdf_pages/{pageId}.png` cache path if metadata was out of sync.
+ *
+ * Returns a live `file:///` URI when valid, or `null` when the page must be (re-)rendered.
+ */
+export function resolveExistingPdfPageImageUri(page: PageMetadata): string | null {
+  if (Platform.OS === 'web') {
+    return page.pdfImagePath ?? null;
+  }
+  if (!page.pdfSourcePath || page.pdfPageIndex === null || page.pdfPageIndex === undefined) {
+    return null;
+  }
+
+  const healedImgUri = resolveManagedMediaUri(page.pdfImagePath);
+  if (healedImgUri && isExistingNonEmptyFile(healedImgUri)) {
+    return healedImgUri;
+  }
+
+  const canonicalUri = resolveCanonicalPdfPageImageUri(page.id);
+  if (canonicalUri && isExistingNonEmptyFile(canonicalUri)) {
+    return canonicalUri;
+  }
+
+  return null;
+}
+
+/**
  * Renders a PDF-backed page to a cached high-DPI PNG image on disk if not already rendered.
- * Deduplicates concurrent requests for the same pageId.
+ * Heals stale sandbox UUIDs, verifies cached PNG files actually exist and are non-empty,
+ * persists portable relative paths to SQLite, and deduplicates concurrent renders per pageId.
  */
 export async function renderAndCachePdfPage(page: PageMetadata): Promise<string | null> {
   if (Platform.OS === 'web') return null;
@@ -108,16 +166,26 @@ export async function renderAndCachePdfPage(page: PageMetadata): Promise<string 
     return null;
   }
 
-  // Fast path: cached PNG already exists on disk
-  if (page.pdfImagePath) {
-    try {
-      const existing = new File(page.pdfImagePath);
-      if (existing.exists) {
-        return page.pdfImagePath;
-      }
-    } catch {
-      // Re-render below
+  const livePdfSourceUri = resolveManagedMediaUri(page.pdfSourcePath);
+  if (!livePdfSourceUri) return null;
+
+  // Fast path: cached PNG already exists on disk and is non-empty
+  const existingValidUri = resolveExistingPdfPageImageUri({
+    ...page,
+    pdfSourcePath: livePdfSourceUri,
+  });
+  if (existingValidUri) {
+    const portableImgPath = toPortableMediaPath(existingValidUri);
+    const portableSrcPath = toPortableMediaPath(livePdfSourceUri);
+    if (!page.pdfImagePath || toPortableMediaPath(page.pdfImagePath) !== portableImgPath) {
+      void notesDb
+        .updatePageMeta(page.id, {
+          pdfImagePath: portableImgPath,
+          pdfSourcePath: portableSrcPath,
+        })
+        .catch(() => {});
     }
+    return existingValidUri;
   }
 
   const existingPromise = inFlightRenders.get(page.id);
@@ -128,14 +196,25 @@ export async function renderAndCachePdfPage(page: PageMetadata): Promise<string 
       const outDir = getPdfPagesDirectory();
       const outFile = new File(outDir, `${page.id}.png`);
       const rendered = await renderPdfPageToPng(
-        page.pdfSourcePath!,
+        livePdfSourceUri,
         page.pdfPageIndex!,
         outFile.uri,
         2048,
       );
       if (!rendered?.uri) return null;
-      await notesDb.updatePageMeta(page.id, { pdfImagePath: rendered.uri });
-      return rendered.uri;
+
+      const liveOutUri = resolveManagedMediaUri(rendered.uri) ?? outFile.uri;
+      if (!isExistingNonEmptyFile(liveOutUri)) {
+        return null;
+      }
+
+      const portableImgPath = toPortableMediaPath(liveOutUri);
+      const portableSrcPath = toPortableMediaPath(livePdfSourceUri);
+      await notesDb.updatePageMeta(page.id, {
+        pdfImagePath: portableImgPath,
+        pdfSourcePath: portableSrcPath,
+      });
+      return liveOutUri;
     } catch {
       return null;
     } finally {
@@ -167,6 +246,7 @@ export async function pickAndImportPdfAsNotebook(
 
   const asset = picked.assets[0]!;
   const persistedPdfUri = await persistPickedPdfFile(asset.uri);
+  const portablePdfSourcePath = toPortableMediaPath(persistedPdfUri);
   const pageDims = await inspectPdfPages(persistedPdfUri);
 
   await notesDb.init();
@@ -191,7 +271,7 @@ export async function pickAndImportPdfAsNotebook(
       paperSize: 'a4',
       width: dim.width,
       height: dim.height,
-      pdfSourcePath: persistedPdfUri,
+      pdfSourcePath: portablePdfSourcePath,
       pdfPageIndex: i,
       pdfImagePath: null,
     });
@@ -230,6 +310,7 @@ export async function pickAndAppendPdfToNotebook(
 
   const asset = picked.assets[0]!;
   const persistedPdfUri = await persistPickedPdfFile(asset.uri);
+  const portablePdfSourcePath = toPortableMediaPath(persistedPdfUri);
   const pageDims = await inspectPdfPages(persistedPdfUri);
 
   await notesDb.init();
@@ -245,7 +326,7 @@ export async function pickAndAppendPdfToNotebook(
       paperSize: 'a4',
       width: dim.width,
       height: dim.height,
-      pdfSourcePath: persistedPdfUri,
+      pdfSourcePath: portablePdfSourcePath,
       pdfPageIndex: i,
       pdfImagePath: null,
     });

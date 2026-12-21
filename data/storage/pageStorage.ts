@@ -13,6 +13,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import type { PageContent } from '../models/types';
 import { deserializePageContent, serializePageContent } from '../../engine/ink/serializer';
+import { normalizeCanvasObjectsMediaUris } from './mediaPaths';
 
 const PAGES_FOLDER = 'pages';
 const ROOT_FOLDER = 'ilovenotes';
@@ -36,8 +37,26 @@ export function getPageFilePath(pageId: string): string {
   return new File(dir, `${pageId}.ilnp`).uri;
 }
 
+function hydrateLoadedPageContent(content: PageContent): PageContent {
+  if (Platform.OS === 'web' || content.objects.length === 0) {
+    return content;
+  }
+  const healedObjects = normalizeCanvasObjectsMediaUris(content.objects, 'live');
+  if (healedObjects === content.objects) {
+    return content;
+  }
+  return { ...content, objects: healedObjects };
+}
+
 export async function savePageContentAtomic(content: PageContent): Promise<string> {
-  const serialized = serializePageContent(content);
+  const contentToPersist: PageContent =
+    Platform.OS === 'web' || content.objects.length === 0
+      ? content
+      : {
+          ...content,
+          objects: normalizeCanvasObjectsMediaUris(content.objects, 'portable'),
+        };
+  const serialized = serializePageContent(contentToPersist);
 
   if (Platform.OS === 'web') {
     const key = `${WEB_PREFIX}${content.pageId}`;
@@ -90,7 +109,7 @@ export async function loadPageContent(pageId: string): Promise<PageContent> {
   if (primaryFile.exists) {
     try {
       const raw = await primaryFile.text();
-      return deserializePageContent(raw, pageId);
+      return hydrateLoadedPageContent(deserializePageContent(raw, pageId));
     } catch {
       // Fall through to WAL recovery if primary was somehow damaged
     }
@@ -99,7 +118,7 @@ export async function loadPageContent(pageId: string): Promise<PageContent> {
   if (walFile.exists) {
     try {
       const raw = await walFile.text();
-      const recovered = deserializePageContent(raw, pageId);
+      const recovered = hydrateLoadedPageContent(deserializePageContent(raw, pageId));
       // Promote recovered WAL to primary
       await walFile.move(primaryFile, { overwrite: true });
       return recovered;

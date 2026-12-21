@@ -35,6 +35,10 @@ import type {
   Stroke,
   TableObjectPayload,
 } from '../../data/models/types';
+import {
+  resolveCanonicalPdfPageImageUri,
+  resolveManagedMediaUri,
+} from '../../data/storage/mediaPaths';
 import { buildShapeSvgPath } from '../../engine/ink/shapes';
 import {
   buildSmoothCenterlineSvgPath,
@@ -91,23 +95,24 @@ export async function buildNotebookPdfBytes(
   const loadedSourcePdfs = new Map<string, PDFDocument | null>();
 
   const loadSourcePdf = async (uri: string): Promise<PDFDocument | null> => {
-    if (loadedSourcePdfs.has(uri)) return loadedSourcePdfs.get(uri) ?? null;
+    const liveUri = resolveManagedMediaUri(uri) ?? uri;
+    if (loadedSourcePdfs.has(liveUri)) return loadedSourcePdfs.get(liveUri) ?? null;
     if (Platform.OS === 'web') {
-      loadedSourcePdfs.set(uri, null);
+      loadedSourcePdfs.set(liveUri, null);
       return null;
     }
     try {
-      const file = new File(uri);
+      const file = new File(liveUri);
       if (!file.exists) {
-        loadedSourcePdfs.set(uri, null);
+        loadedSourcePdfs.set(liveUri, null);
         return null;
       }
       const bytes = await file.bytes();
       const srcDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      loadedSourcePdfs.set(uri, srcDoc);
+      loadedSourcePdfs.set(liveUri, srcDoc);
       return srcDoc;
     } catch {
-      loadedSourcePdfs.set(uri, null);
+      loadedSourcePdfs.set(liveUri, null);
       return null;
     }
   };
@@ -142,9 +147,13 @@ export async function buildNotebookPdfBytes(
         pdfPage.setRotation(degrees(pageMeta.rotation));
       }
 
-      if (pageMeta.pdfImagePath && Platform.OS !== 'web') {
+      const fallbackPdfImageUri =
+        resolveManagedMediaUri(pageMeta.pdfImagePath) ??
+        (pageMeta.pdfSourcePath ? resolveCanonicalPdfPageImageUri(pageMeta.id) : null);
+
+      if (fallbackPdfImageUri && Platform.OS !== 'web') {
         try {
-          const bgFile = new File(pageMeta.pdfImagePath);
+          const bgFile = new File(fallbackPdfImageUri);
           if (bgFile.exists) {
             const bgBytes = await bgFile.bytes();
             const embeddedBg = await pdfDoc.embedPng(bgBytes);
@@ -306,10 +315,11 @@ async function drawImageToPdf(
   const payload = obj.payload as unknown as ImageObjectPayload;
   if (!payload?.uri || Platform.OS === 'web') return;
   try {
-    const file = new File(payload.uri);
+    const liveUri = resolveManagedMediaUri(payload.uri) ?? payload.uri;
+    const file = new File(liveUri);
     if (!file.exists) return;
     const bytes = await file.bytes();
-    const isPng = payload.uri.toLowerCase().endsWith('.png');
+    const isPng = liveUri.toLowerCase().endsWith('.png');
     const embedded = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
 
     const destX = obj.transform.x;

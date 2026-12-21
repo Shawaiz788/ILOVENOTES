@@ -21,8 +21,13 @@ enum PdfRendererError: Error, LocalizedError {
 }
 
 private func resolveFileURL(_ uri: String) -> URL {
-  if uri.hasPrefix("file://"), let parsed = URL(string: uri) {
-    return parsed
+  if uri.hasPrefix("file://") {
+    if let parsed = URL(string: uri) {
+      return parsed
+    }
+    let stripped = String(uri.dropFirst("file://".count))
+    let decoded = stripped.removingPercentEncoding ?? stripped
+    return URL(fileURLWithPath: decoded)
   }
   return URL(fileURLWithPath: uri)
 }

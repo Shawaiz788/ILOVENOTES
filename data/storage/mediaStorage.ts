@@ -7,6 +7,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { createId } from '../models/id';
+import { isExistingNonEmptyFile, resolveManagedMediaUri } from './mediaPaths';
 
 const ROOT_FOLDER = 'ilovenotes';
 const MEDIA_FOLDER = 'media';
@@ -32,12 +33,30 @@ export async function persistPickedImage(sourceUri: string): Promise<string> {
     const srcFile = new File(sourceUri);
     const destFile = new File(mediaDir, `${createId('img')}.${safeExt}`);
 
-    if (srcFile.exists) {
-      await srcFile.copy(destFile, { overwrite: true });
-      return destFile.uri;
+    try {
+      if (srcFile.exists) {
+        await srcFile.copy(destFile, { overwrite: true });
+      }
+    } catch {
+      // Fall through to byte-copy fallback (e.g. Android SAF content:// URIs)
     }
-    return sourceUri;
+
+    if (!isExistingNonEmptyFile(destFile.uri)) {
+      try {
+        const bytes = await srcFile.bytes();
+        if (bytes.byteLength > 0) {
+          await destFile.write(bytes);
+        }
+      } catch {
+        // Fall through below
+      }
+    }
+
+    if (isExistingNonEmptyFile(destFile.uri)) {
+      return resolveManagedMediaUri(destFile.uri) ?? destFile.uri;
+    }
+    return resolveManagedMediaUri(sourceUri) ?? sourceUri;
   } catch {
-    return sourceUri;
+    return resolveManagedMediaUri(sourceUri) ?? sourceUri;
   }
 }

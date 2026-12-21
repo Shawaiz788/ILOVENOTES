@@ -16,9 +16,15 @@ import kotlin.math.roundToInt
 
 class PdfPageRendererModule : Module() {
   private fun resolveFile(uriString: String): File {
-    val parsed = Uri.parse(uriString)
-    val path = parsed.path ?: uriString.removePrefix("file://")
-    return File(path)
+    if (uriString.startsWith("file://")) {
+      val parsed = Uri.parse(uriString)
+      val path = parsed.path
+      if (!path.isNullOrEmpty()) {
+        return File(path)
+      }
+      return File(Uri.decode(uriString.removePrefix("file://")))
+    }
+    return File(uriString)
   }
 
   override fun definition() = ModuleDefinition {
@@ -73,13 +79,29 @@ class PdfPageRendererModule : Module() {
             val targetH = max(1, (ptH * scale).roundToInt())
 
             val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            val tmpFile = File(outFile.parentFile, "${outFile.name}.tmp")
             try {
               val canvas = Canvas(bitmap)
               canvas.drawColor(Color.WHITE)
               page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-              FileOutputStream(outFile).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+              FileOutputStream(tmpFile).use { stream ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                  throw IllegalStateException("Failed to encode rendered PDF page to PNG")
+                }
+                stream.flush()
               }
+              if (outFile.exists()) {
+                outFile.delete()
+              }
+              if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+              }
+            } catch (e: Exception) {
+              if (tmpFile.exists()) {
+                tmpFile.delete()
+              }
+              throw e
             } finally {
               bitmap.recycle()
             }
