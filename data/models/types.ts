@@ -88,6 +88,8 @@ export interface Stroke {
   createdAt: number;
   /** Optional straight-line snap flag (e.g. highlighter straight assist) */
   isStraight?: boolean;
+  /** True when drawn with stabilizer off (0%) — renders exact raw polyline without B-spline smoothing */
+  raw?: boolean;
   /** Optional creative ink effect (Goodnotes 6 Dotted/Dashed + CollaNote Rainbow/Neon/Glitter/Shadow/Outline/Gradient) */
   inkEffect?: InkEffectId;
 }

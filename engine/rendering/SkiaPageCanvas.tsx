@@ -44,7 +44,7 @@ import {
   useImage,
   type Transforms3d,
 } from '@shopify/react-native-skia';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, State } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
   runOnJS,
@@ -102,6 +102,7 @@ import {
 import { detectScribbleToErase } from '../ink/scribbleDetector';
 import {
   applyPostStrokeStabilization,
+  buildRawCenterlineSvgPath,
   buildSmoothCenterlineSvgPath,
   computeStrokeBBox,
   simulatePressureFromVelocity,
@@ -190,6 +191,7 @@ export interface SkiaPageCanvasProps {
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
+const STATE_CANCELLED = State.CANCELLED;
 
 function nowWorkletMs(): number {
   'worklet';
@@ -490,9 +492,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const singlePanStartX = useSharedValue(0);
     const singlePanStartY = useSharedValue(0);
     const wasPinchSV = useSharedValue(false);
-    const isMultiTouchSV = useSharedValue(false);
+    const twoFingerActiveSV = useSharedValue(false);
+    const pinchActiveSV = useSharedValue(false);
     const multiTouchEndTimeSV = useSharedValue(0);
     const singleIgnoredSV = useSharedValue(false);
+    const singleBeganSV = useSharedValue(false);
+    const singleTokenSV = useSharedValue(0);
 
     // Live UI-thread Lasso preview SharedValues (60/120fps drag & resize!)
     const lassoDx = useSharedValue(0);
@@ -637,6 +642,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const eraserWorldY = useSharedValue(0);
 
     // JS-side active gesture refs
+    const activeStrokeTokenRef = useRef<number>(0);
     const activePointsRef = useRef<StrokePoint[]>([]);
     const activePageRectRef = useRef<PageWorldRect | null>(null);
     const strokeStartTimeRef = useRef<number>(0);
@@ -918,7 +924,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     }, []);
 
     const updateLivePathWorld = useCallback(
-      (localPts: StrokePoint[], rect: PageWorldRect) => {
+      (localPts: StrokePoint[], rect: PageWorldRect, forceSmooth = false) => {
         if (localPts.length === 0) {
           liveSvgPath.value = '';
           return;
@@ -935,9 +941,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
 
         const worldPts = localPts.map((p) => ({ ...p, x: p.x + ox, y: p.y + oy }));
-        liveSvgPath.value = buildSmoothCenterlineSvgPath(worldPts);
+        const useRawPath = !forceSmooth && (!strokeSmoothingEnabled || stabilizerLevel <= 0);
+        liveSvgPath.value = useRawPath
+          ? buildRawCenterlineSvgPath(worldPts)
+          : buildSmoothCenterlineSvgPath(worldPts);
       },
-      [liveSvgPath, tool, highlighterStraightAssist],
+      [liveSvgPath, tool, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
     );
 
     const scheduleHoldToSnap = useCallback(() => {
@@ -947,7 +956,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       if (tool === 'highlighter' && highlighterStraightAssist) return;
       if (activeRulerEdgeRef.current !== null) return;
 
+      const capturedToken = activeStrokeTokenRef.current;
       holdTimerRef.current = setTimeout(() => {
+        if (activeStrokeTokenRef.current !== capturedToken) return;
         const pts = activePointsRef.current;
         const rect = activePageRectRef.current;
         if (activeModeRef.current !== 'draw' || !rect || pts.length < 4) return;
@@ -957,7 +968,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
         activePointsRef.current = snapped.points;
         wasHeldSnappedKindRef.current = snapped.kind;
-        updateLivePathWorld(snapped.points, rect);
+        updateLivePathWorld(snapped.points, rect, true);
         void hapticImpact('medium');
         onHoldSnapFeedback?.(snapped.kind);
       }, effectiveDelay);
@@ -971,20 +982,29 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onHoldSnapFeedback,
     ]);
 
-    const abortSingleGesture = useCallback(() => {
-      clearHoldTimer();
-      activeModeRef.current = 'ignore';
-      activePointsRef.current = [];
-      lassoPointsRef.current = [];
-      wasHeldSnappedKindRef.current = null;
-      tapCandidateRef.current = null;
-      liveSvgPath.value = '';
-      liveLassoSvg.value = '';
-      eraserVisible.value = false;
-      lassoDx.value = 0;
-      lassoDy.value = 0;
-      lassoScale.value = 1;
-    }, [clearHoldTimer, liveSvgPath, liveLassoSvg, eraserVisible, lassoDx, lassoDy, lassoScale]);
+    const abortSingleGesture = useCallback(
+      (token?: number) => {
+        if (token !== undefined && token !== activeStrokeTokenRef.current) {
+          return;
+        }
+        clearHoldTimer();
+        activeStrokeTokenRef.current = 0;
+        activeModeRef.current = 'ignore';
+        activePointsRef.current = [];
+        lassoPointsRef.current = [];
+        wasHeldSnappedKindRef.current = null;
+        activeRulerEdgeRef.current = null;
+        lastRawLocalRef.current = null;
+        tapCandidateRef.current = null;
+        liveSvgPath.value = '';
+        liveLassoSvg.value = '';
+        eraserVisible.value = false;
+        lassoDx.value = 0;
+        lassoDy.value = 0;
+        lassoScale.value = 1;
+      },
+      [clearHoldTimer, liveSvgPath, liveLassoSvg, eraserVisible, lassoDx, lassoDy, lassoScale],
+    );
 
     const selectionWorldInfo = useMemo(() => {
       if (!lassoSelection) return null;
@@ -1027,7 +1047,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     };
 
     const handleSingleBegin = useCallback(
-      (sx: number, sy: number, pointerType?: number) => {
+      (token: number, sx: number, sy: number, pointerType?: number) => {
+        clearHoldTimer();
+        activeStrokeTokenRef.current = token;
         cancelAnimation(panX);
         cancelAnimation(panY);
         onCanvasTapOutside?.();
@@ -1213,6 +1235,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         updateLivePathWorld(activePointsRef.current, hit.rect);
       },
       [
+        clearHoldTimer,
         panX,
         panY,
         onCanvasTapOutside,
@@ -1244,7 +1267,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     );
 
     const handleSingleUpdate = useCallback(
-      (sx: number, sy: number, tx: number, ty: number) => {
+      (token: number, sx: number, sy: number, tx: number, ty: number) => {
+        if (token !== activeStrokeTokenRef.current) return;
         const mode = activeModeRef.current;
         if (mode === 'ignore') return;
 
@@ -1391,16 +1415,16 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const prev = pts[pts.length - 1] ?? null;
         const dt = Date.now() - strokeStartTimeRef.current;
 
-        // Real-time velocity-adaptive stabilizer (skipped when snapped to ruler edge)
-        const effectiveStab = activeRulerEdgeRef.current !== null ? 0 : stabilizerLevel;
-        const stabilized = stabilizeLivePoint(
-          prev,
-          targetLocal,
-          prev ? dt - prev.t : 16,
-          effectiveStab,
-        );
+        // Real-time velocity-adaptive stabilizer (strictly bypassed when stabilizer is 0%/Off or snapped to ruler)
+        const isRawMode = !strokeSmoothingEnabled || stabilizerLevel <= 0;
+        const effectiveStab = activeRulerEdgeRef.current !== null || isRawMode ? 0 : stabilizerLevel;
+        const stabilized =
+          effectiveStab <= 0
+            ? targetLocal
+            : stabilizeLivePoint(prev, targetLocal, prev ? dt - prev.t : 16, effectiveStab);
 
-        if (prev && Math.hypot(stabilized.x - prev.x, stabilized.y - prev.y) < 0.35) {
+        const minStep = effectiveStab <= 0 ? 0.1 : 0.35;
+        if (prev && Math.hypot(stabilized.x - prev.x, stabilized.y - prev.y) < minStep) {
           return;
         }
 
@@ -1444,6 +1468,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         onLiveErasePreview,
         startLaserFadeLoop,
         rulerState,
+        strokeSmoothingEnabled,
         stabilizerLevel,
         updateLivePathWorld,
         scheduleHoldToSnap,
@@ -1451,7 +1476,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     );
 
     const handleSingleEnd = useCallback(
-      (tx: number, ty: number, vx: number, vy: number) => {
+      (token: number, tx: number, ty: number, vx: number, vy: number) => {
+        if (token !== activeStrokeTokenRef.current) return;
+        activeStrokeTokenRef.current = 0;
         clearHoldTimer();
         const mode = activeModeRef.current;
         activeModeRef.current = 'ignore';
@@ -1633,8 +1660,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
           if (rawPoints.length === 0 || !isPenTool(tool)) return;
 
+          const isRawMode = !strokeSmoothingEnabled || stabilizerLevel <= 0;
+
           // Endpoint catch-up when strong fluid stabilization lagged slightly behind pen lift
-          if (!wasSnappedKind && !usedRuler && stabilizerLevel > 25 && finalRawPt && rawPoints.length > 1) {
+          if (!wasSnappedKind && !usedRuler && !isRawMode && stabilizerLevel > 25 && finalRawPt && rawPoints.length > 1) {
             const last = rawPoints[rawPoints.length - 1]!;
             if (Math.hypot(finalRawPt.x - last.x, finalRawPt.y - last.y) > 2) {
               rawPoints.push({
@@ -1661,6 +1690,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const profile = TOOL_DEFAULTS[penTool];
           let processedPoints: StrokePoint[];
           let isStraight = false;
+          let isRawStroke = false;
 
           if (wasSnappedKind !== null) {
             processedPoints = rawPoints;
@@ -1674,7 +1704,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           } else if (penTool === 'highlighter' && highlighterStraightAssist && rawPoints.length >= 2) {
             processedPoints = snapToStraightLine(rawPoints);
             isStraight = true;
-          } else if (strokeSmoothingEnabled && stabilizerLevel > 0) {
+          } else if (!isRawMode) {
             processedPoints = applyPostStrokeStabilization(
               rawPoints,
               stabilizerLevel,
@@ -1682,6 +1712,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             );
           } else {
             processedPoints = rawPoints.slice();
+            isRawStroke = true;
           }
 
           onCommitStroke(rect.pageId, {
@@ -1695,6 +1726,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             bbox: computeStrokeBBox(processedPoints, strokeWidth * 1.5),
             createdAt: strokeStartTimeRef.current || Date.now(),
             isStraight,
+            raw: isRawStroke ? true : undefined,
             inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
           });
         }
@@ -1791,6 +1823,72 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       [evaluatePullAddPage, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
     );
 
+    // Keep all JS gesture callbacks behind a ref so `composedGesture` NEVER tears down
+    // and recreates native RNGH recognizers when strokes commit or parent re-renders!
+    const gestureHandlersRef = useRef({
+      handleSingleBegin,
+      handleSingleUpdate,
+      handleSingleEnd,
+      abortSingleGesture,
+      evaluatePullAddPage,
+      handleTwoFingerPanEnd,
+      onUndoShortcut,
+    });
+    gestureHandlersRef.current = {
+      handleSingleBegin,
+      handleSingleUpdate,
+      handleSingleEnd,
+      abortSingleGesture,
+      evaluatePullAddPage,
+      handleTwoFingerPanEnd,
+      onUndoShortcut,
+    };
+
+    const callSingleBegin = useCallback(
+      (token: number, sx: number, sy: number, pointerType?: number) => {
+        gestureHandlersRef.current.handleSingleBegin(token, sx, sy, pointerType);
+      },
+      [],
+    );
+    const callSingleUpdate = useCallback(
+      (token: number, sx: number, sy: number, tx: number, ty: number) => {
+        gestureHandlersRef.current.handleSingleUpdate(token, sx, sy, tx, ty);
+      },
+      [],
+    );
+    const callSingleEnd = useCallback(
+      (token: number, tx: number, ty: number, vx: number, vy: number) => {
+        gestureHandlersRef.current.handleSingleEnd(token, tx, ty, vx, vy);
+      },
+      [],
+    );
+    const callAbortSingle = useCallback((token?: number) => {
+      gestureHandlersRef.current.abortSingleGesture(token);
+    }, []);
+    const callEvaluatePullAddPage = useCallback(
+      (
+        px: number,
+        py: number,
+        z: number,
+        dx: number,
+        dy: number,
+        wasPinch: boolean,
+        trigger: boolean,
+      ) => {
+        gestureHandlersRef.current.evaluatePullAddPage(px, py, z, dx, dy, wasPinch, trigger);
+      },
+      [],
+    );
+    const callTwoFingerPanEnd = useCallback(
+      (tx: number, ty: number, vx: number, vy: number, wasPinch: boolean) => {
+        gestureHandlersRef.current.handleTwoFingerPanEnd(tx, ty, vx, vy, wasPinch);
+      },
+      [],
+    );
+    const callUndoShortcut = useCallback(() => {
+      gestureHandlersRef.current.onUndoShortcut();
+    }, []);
+
     const composedGesture = useMemo(() => {
       const singlePointer = Gesture.Pan()
         .minPointers(1)
@@ -1798,35 +1896,61 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         .minDistance(0)
         .onBegin((e) => {
           'worklet';
-          if (
-            e.numberOfPointers > 1 ||
-            isMultiTouchSV.value ||
-            nowWorkletMs() - multiTouchEndTimeSV.value < 140
-          ) {
+          const multiActive = twoFingerActiveSV.value || pinchActiveSV.value;
+          const multiCooldownActive =
+            multiTouchEndTimeSV.value > 0 && nowWorkletMs() - multiTouchEndTimeSV.value < 120;
+          if (e.numberOfPointers > 1 || multiActive || multiCooldownActive) {
             singleIgnoredSV.value = true;
+            singleBeganSV.value = false;
             return;
           }
           singleIgnoredSV.value = false;
-          runOnJS(handleSingleBegin)(e.x, e.y, e.pointerType);
+          singleBeganSV.value = true;
+          const token = singleTokenSV.value + 1;
+          singleTokenSV.value = token;
+          runOnJS(callSingleBegin)(token, e.x, e.y, e.pointerType);
         })
         .onUpdate((e) => {
           'worklet';
-          if (singleIgnoredSV.value) return;
-          if (e.numberOfPointers > 1 || isMultiTouchSV.value) {
+          if (singleIgnoredSV.value || !singleBeganSV.value) return;
+          if (e.numberOfPointers > 1 || twoFingerActiveSV.value || pinchActiveSV.value) {
+            const token = singleTokenSV.value;
             singleIgnoredSV.value = true;
-            runOnJS(abortSingleGesture)();
+            singleBeganSV.value = false;
+            multiTouchEndTimeSV.value = nowWorkletMs();
+            runOnJS(callAbortSingle)(token);
             return;
           }
-          runOnJS(handleSingleUpdate)(e.x, e.y, e.translationX, e.translationY);
+          runOnJS(callSingleUpdate)(
+            singleTokenSV.value,
+            e.x,
+            e.y,
+            e.translationX,
+            e.translationY,
+          );
         })
-        .onFinalize((e, success) => {
+        .onFinalize((e) => {
           'worklet';
-          if (singleIgnoredSV.value || !success || isMultiTouchSV.value) {
-            singleIgnoredSV.value = false;
-            runOnJS(abortSingleGesture)();
+          const wasBegan = singleBeganSV.value;
+          const wasIgnored = singleIgnoredSV.value;
+          const token = singleTokenSV.value;
+          singleBeganSV.value = false;
+          singleIgnoredSV.value = false;
+          if (!wasBegan) return;
+
+          const isCancelled = e.state === STATE_CANCELLED;
+          const isMulti =
+            twoFingerActiveSV.value || pinchActiveSV.value || e.numberOfPointers > 1;
+          if (wasIgnored || isMulti || isCancelled) {
+            if (e.numberOfPointers > 1) {
+              multiTouchEndTimeSV.value = nowWorkletMs();
+            }
+            runOnJS(callAbortSingle)(token);
             return;
           }
-          runOnJS(handleSingleEnd)(e.translationX, e.translationY, e.velocityX, e.velocityY);
+          // Commit both normal drag strokes (State.END) and rapid 1-finger taps / dots on 'i'
+          // (where Pan transitions BEGAN -> FAILED on ACTION_UP without an intervening move).
+          runOnJS(callSingleEnd)(token, e.translationX, e.translationY, e.velocityX, e.velocityY);
         });
 
       // Dedicated fluid 2-finger inertial scroll — yields seamlessly to pinchZoom
@@ -1836,6 +1960,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         .onBegin(() => {
           'worklet';
           panAnchoredSV.value = false;
+          twoFingerActiveSV.value = false;
           if (!pinchAnchoredSV.value) {
             wasPinchSV.value = false;
           }
@@ -1846,7 +1971,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             panAnchoredSV.value = false;
             return;
           }
-          isMultiTouchSV.value = true;
+          twoFingerActiveSV.value = true;
           if (wasPinchSV.value) return;
 
           if (!panAnchoredSV.value) {
@@ -1857,7 +1982,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             twoFingerStartPanY.value = panY.value;
             panBaseTxSV.value = e.translationX;
             panBaseTySV.value = e.translationY;
-            runOnJS(abortSingleGesture)();
+            runOnJS(callAbortSingle)();
           }
 
           const dx = e.translationX - panBaseTxSV.value;
@@ -1866,18 +1991,23 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const nextY = twoFingerStartPanY.value + dy;
           panX.value = nextX;
           panY.value = nextY;
-          runOnJS(evaluatePullAddPage)(nextX, nextY, userZoom.value, dx, dy, false, false);
+          runOnJS(callEvaluatePullAddPage)(nextX, nextY, userZoom.value, dx, dy, false, false);
         })
         .onFinalize((e) => {
           'worklet';
+          const wasMulti =
+            twoFingerActiveSV.value || panAnchoredSV.value || e.numberOfPointers > 1;
           const didPan = panAnchoredSV.value && !wasPinchSV.value;
           const dx = e.translationX - panBaseTxSV.value;
           const dy = e.translationY - panBaseTySV.value;
           panAnchoredSV.value = false;
-          isMultiTouchSV.value = false;
-          multiTouchEndTimeSV.value = nowWorkletMs();
+          twoFingerActiveSV.value = false;
+          // Only stamp multi-touch lockout when a real 2+-finger touch occurred, NEVER on 1-finger strokes!
+          if (wasMulti) {
+            multiTouchEndTimeSV.value = nowWorkletMs();
+          }
           if (didPan) {
-            runOnJS(handleTwoFingerPanEnd)(dx, dy, e.velocityX, e.velocityY, false);
+            runOnJS(callTwoFingerPanEnd)(dx, dy, e.velocityX, e.velocityY, false);
           }
         });
 
@@ -1887,6 +2017,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           'worklet';
           pinchAnchoredSV.value = false;
           pinchScaleInitSV.value = false;
+          pinchActiveSV.value = false;
         })
         .onUpdate((e) => {
           'worklet';
@@ -1902,7 +2033,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             pinchAnchoredSV.value = false;
             return;
           }
-          isMultiTouchSV.value = true;
+          pinchActiveSV.value = true;
 
           if (!pinchScaleInitSV.value) {
             pinchScaleInitSV.value = true;
@@ -1937,7 +2068,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             pinchStartScaleSV.value = Math.max(e.scale, 0.001);
             prevFocalXSV.value = e.focalX;
             prevFocalYSV.value = e.focalY;
-            runOnJS(abortSingleGesture)();
+            runOnJS(callAbortSingle)();
           }
 
           const updated = computePinchCameraUpdate({
@@ -1960,16 +2091,24 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           prevFocalXSV.value = e.focalX;
           prevFocalYSV.value = e.focalY;
         })
-        .onFinalize(() => {
+        .onFinalize((e) => {
           'worklet';
+          const wasMulti =
+            pinchActiveSV.value ||
+            pinchAnchoredSV.value ||
+            wasPinchSV.value ||
+            e.numberOfPointers > 1;
           const didZoom = wasPinchSV.value;
           pinchAnchoredSV.value = false;
           pinchScaleInitSV.value = false;
           wasPinchSV.value = false;
-          isMultiTouchSV.value = false;
-          multiTouchEndTimeSV.value = nowWorkletMs();
+          pinchActiveSV.value = false;
+          // Only stamp multi-touch lockout when a real 2+-finger touch occurred, NEVER on 1-finger strokes!
+          if (wasMulti) {
+            multiTouchEndTimeSV.value = nowWorkletMs();
+          }
           if (didZoom) {
-            runOnJS(handleTwoFingerPanEnd)(0, 0, 0, 0, true);
+            runOnJS(callTwoFingerPanEnd)(0, 0, 0, 0, true);
           }
         });
 
@@ -1981,15 +2120,22 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         .maxDuration(220)
         .onEnd((_e, success) => {
           'worklet';
-          if (success) runOnJS(onUndoShortcut)();
+          if (success) {
+            multiTouchEndTimeSV.value = nowWorkletMs();
+            runOnJS(callAbortSingle)();
+            runOnJS(callUndoShortcut)();
+          }
         });
 
       return Gesture.Simultaneous(twoFingerUndoTap, pinchZoom, twoFingerPan, singlePointer);
     }, [
-      handleSingleBegin,
-      abortSingleGesture,
-      handleSingleUpdate,
-      handleSingleEnd,
+      callSingleBegin,
+      callAbortSingle,
+      callSingleUpdate,
+      callSingleEnd,
+      callEvaluatePullAddPage,
+      callTwoFingerPanEnd,
+      callUndoShortcut,
       panX,
       panY,
       twoFingerStartPanX,
@@ -1998,12 +2144,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       panBaseTxSV,
       panBaseTySV,
       wasPinchSV,
-      isMultiTouchSV,
+      twoFingerActiveSV,
+      pinchActiveSV,
       multiTouchEndTimeSV,
       singleIgnoredSV,
-      evaluatePullAddPage,
+      singleBeganSV,
+      singleTokenSV,
       userZoom,
-      handleTwoFingerPanEnd,
       pinchStartZoom,
       pinchStartPanX,
       pinchStartPanY,
@@ -2016,7 +2163,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       prevFocalXSV,
       prevFocalYSV,
       fitScaleSV,
-      onUndoShortcut,
     ]);
 
     const onLayout = (e: LayoutChangeEvent) => {

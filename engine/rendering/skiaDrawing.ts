@@ -34,7 +34,7 @@ import {
   getEffectivePaperPalette,
 } from './smartDarkMode';
 import {
-  buildSmoothCenterlineSvgPath,
+  buildCenterlineSvgPath,
   buildVariableWidthOutline,
   outlineToSvgPath,
   TOOL_DEFAULTS,
@@ -364,7 +364,8 @@ function drawCommittedStroke(
   );
   const paper = getEffectivePaperPalette(page.background, smartDarkActive);
 
-  const centerSvg = buildSmoothCenterlineSvgPath(stroke.points);
+  const isRawStroke = stroke.raw === true;
+  const centerSvg = buildCenterlineSvgPath(stroke.points, isRawStroke);
   const centerPath = centerSvg ? Skia.Path.MakeFromSVGString(centerSvg) : null;
 
   const b = stroke.bbox;
@@ -509,8 +510,8 @@ function drawCommittedStroke(
   }
 
   if (profile.usesVariableWidth) {
-    const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool);
-    const svg = outlineToSvgPath(outline);
+    const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool, isRawStroke);
+    const svg = outlineToSvgPath(outline, !isRawStroke);
     if (!svg) return;
     const skPath = Skia.Path.MakeFromSVGString(svg);
     if (!skPath) return;

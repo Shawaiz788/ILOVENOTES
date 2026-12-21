@@ -60,7 +60,53 @@ describe('Compact Delta Page Serializer (.ilnp)', () => {
     expect(restored.strokes).toHaveLength(1);
     expect(restored.strokes[0]!.tool).toBe('highlighter');
     expect(restored.strokes[0]!.isStraight).toBe(true);
+    expect(restored.strokes[0]!.raw).toBeUndefined();
     expect(restored.strokes[0]!.bbox.maxX).toBeGreaterThan(250);
+  });
+
+  test('round-trips optional raw (0% stabilizer) flag cleanly while staying backward compatible', () => {
+    const pts: StrokePoint[] = [
+      { x: 10, y: 10, pressure: 0.5, tilt: 0, t: 0 },
+      { x: 20, y: 30, pressure: 0.6, tilt: 0, t: 16 },
+      { x: 30, y: 10, pressure: 0.5, tilt: 0, t: 32 },
+    ];
+    const page: PageContent = {
+      version: 1,
+      pageId: 'pg_raw',
+      updatedAt: 1700000001000,
+      objects: [],
+      strokes: [
+        {
+          id: 'stk_raw',
+          tool: 'fountain',
+          color: '#1A1B20',
+          width: 3,
+          opacity: 1,
+          blendMode: 'srcOver',
+          points: pts,
+          bbox: computeStrokeBBox(pts, 4),
+          createdAt: 1700000001000,
+          raw: true,
+        },
+        {
+          id: 'stk_smooth',
+          tool: 'ballpoint',
+          color: '#1A1B20',
+          width: 2.5,
+          opacity: 1,
+          blendMode: 'srcOver',
+          points: pts,
+          bbox: computeStrokeBBox(pts, 4),
+          createdAt: 1700000001010,
+        },
+      ],
+    };
+
+    const encoded = serializePageContent(page);
+    const decoded = deserializePageContent(encoded, 'pg_raw');
+    expect(decoded.strokes).toHaveLength(2);
+    expect(decoded.strokes[0]!.raw).toBe(true);
+    expect(decoded.strokes[1]!.raw).toBeUndefined();
   });
 
   test('handles 5,000 strokes compactly and rapidly', () => {
