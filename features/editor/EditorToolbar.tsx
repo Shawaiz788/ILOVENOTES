@@ -20,12 +20,14 @@ import {
   View,
 } from 'react-native';
 import Svg, {
+  Circle as SvgCircle,
   Defs,
   LinearGradient,
   Path as SvgPath,
   Stop,
 } from 'react-native-svg';
 import {
+  Check,
   Eraser,
   Hand,
   ImagePlus,
@@ -84,17 +86,282 @@ interface EditorToolbarProps {
   onFavoritePinResult?: (added: boolean) => void;
 }
 
-const INK_EFFECT_OPTIONS: { id: InkEffectId; label: string; accentDot?: string }[] = [
+const INK_EFFECT_OPTIONS: { id: InkEffectId; label: string }[] = [
   { id: 'solid', label: 'Solid' },
   { id: 'dotted', label: 'Dotted' },
   { id: 'dashed', label: 'Dashed' },
-  { id: 'rainbow', label: 'Rainbow', accentDot: '#FF4D9D' },
-  { id: 'neon', label: 'Neon', accentDot: '#00E5FF' },
-  { id: 'glitter', label: 'Glitter', accentDot: '#FFD426' },
-  { id: 'shadow', label: '3D Shadow', accentDot: '#5A6170' },
-  { id: 'outline', label: 'Outline', accentDot: '#7D5BA6' },
-  { id: 'gradient', label: 'Gradient', accentDot: '#FF8A2B' },
+  { id: 'rainbow', label: 'Rainbow' },
+  { id: 'neon', label: 'Neon' },
+  { id: 'glitter', label: 'Glitter' },
+  { id: 'shadow', label: '3D Shadow' },
+  { id: 'outline', label: 'Outline' },
+  { id: 'gradient', label: 'Gradient' },
 ];
+
+const CARD_WAVE_PATH = 'M 10 22 C 24 8, 44 32, 68 15';
+
+function getInkGradientStops(hex: string): [string, string, string] {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [hex, '#FF6B9D', '#7C5CFF'];
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const toHex = (rr: number, gg: number, bb: number) =>
+    `#${[rr, gg, bb].map((c) => clampByte(c).toString(16).padStart(2, '0')).join('')}`;
+  const mid = toHex(r * 0.72 + 70, g * 0.65 + 45, b * 0.85 + 75);
+  const end = toHex(255 - r * 0.45, g * 0.55 + 95, Math.min(255, b * 0.6 + 120));
+  return [hex, mid, end];
+}
+
+function InkEffectPreviewCard({
+  effect,
+  label,
+  color,
+  selected,
+  accentColor,
+  accentSoft,
+  cardBg,
+  borderColor,
+  textColor,
+  onPress,
+}: {
+  effect: InkEffectId;
+  label: string;
+  color: string;
+  selected: boolean;
+  accentColor: string;
+  accentSoft: string;
+  cardBg: string;
+  borderColor: string;
+  textColor: string;
+  onPress: () => void;
+}) {
+  const isLightInk =
+    color.toUpperCase() === '#FFFFFF' || color.toUpperCase() === '#F5F4F0';
+  const isDarkTile = effect === 'neon' || isLightInk;
+  const gradStops = getInkGradientStops(color);
+  const gradId = `cardGrad_${effect}`;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={`${label} ink style`}
+      style={[
+        styles.effectCard,
+        {
+          backgroundColor: selected ? accentSoft : cardBg,
+          borderColor: selected ? accentColor : borderColor,
+          borderWidth: selected ? 1.8 : 1,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.effectPreviewWell,
+          { backgroundColor: isDarkTile ? '#141626' : '#FCF9F2' },
+        ]}
+      >
+        <Svg width={78} height={34} viewBox="0 0 78 34">
+          <Defs>
+            <LinearGradient id={`rb_${effect}`} x1="0%" y1="0%" x2="100%" y2="0%">
+              <Stop offset="0%" stopColor="#FF3B5C" />
+              <Stop offset="20%" stopColor="#FF9500" />
+              <Stop offset="40%" stopColor="#FFD60A" />
+              <Stop offset="60%" stopColor="#34C759" />
+              <Stop offset="80%" stopColor="#007AFF" />
+              <Stop offset="100%" stopColor="#AF52DE" />
+            </LinearGradient>
+            <LinearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
+              <Stop offset="0%" stopColor={gradStops[0]} />
+              <Stop offset="50%" stopColor={gradStops[1]} />
+              <Stop offset="100%" stopColor={gradStops[2]} />
+            </LinearGradient>
+          </Defs>
+
+          {effect === 'solid' ? (
+            <SvgPath
+              d={CARD_WAVE_PATH}
+              fill="none"
+              stroke={color}
+              strokeWidth={4.2}
+              strokeLinecap="round"
+            />
+          ) : effect === 'dotted' ? (
+            <SvgPath
+              d={CARD_WAVE_PATH}
+              fill="none"
+              stroke={color}
+              strokeWidth={4.2}
+              strokeDasharray="0.1, 7.5"
+              strokeLinecap="round"
+            />
+          ) : effect === 'dashed' ? (
+            <SvgPath
+              d={CARD_WAVE_PATH}
+              fill="none"
+              stroke={color}
+              strokeWidth={4.0}
+              strokeDasharray="8, 5.5"
+              strokeLinecap="round"
+            />
+          ) : effect === 'rainbow' ? (
+            <SvgPath
+              d={CARD_WAVE_PATH}
+              fill="none"
+              stroke={`url(#rb_${effect})`}
+              strokeWidth={4.8}
+              strokeLinecap="round"
+            />
+          ) : effect === 'neon' ? (
+            <>
+              <SvgPath
+                d={CARD_WAVE_PATH}
+                fill="none"
+                stroke={color}
+                strokeWidth={11}
+                strokeOpacity={0.28}
+                strokeLinecap="round"
+              />
+              <SvgPath
+                d={CARD_WAVE_PATH}
+                fill="none"
+                stroke={color}
+                strokeWidth={6}
+                strokeOpacity={0.62}
+                strokeLinecap="round"
+              />
+              <SvgPath
+                d={CARD_WAVE_PATH}
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth={2}
+                strokeLinecap="round"
+              />
+            </>
+          ) : effect === 'glitter' ? (
+            <>
+              <SvgPath
+                d={CARD_WAVE_PATH}
+                fill="none"
+                stroke={color}
+                strokeWidth={4.6}
+                strokeLinecap="round"
+              />
+              <SvgCircle cx={17} cy={17} r={1.4} fill="#FFFFFF" />
+              <SvgCircle cx={28} cy={14} r={1.6} fill="#FFE066" />
+              <SvgCircle cx={39} cy={22} r={1.3} fill="#FFFFFF" />
+              <SvgCircle cx={50} cy={24} r={1.7} fill="#FFE066" />
+              <SvgCircle cx={61} cy={18} r={1.4} fill="#FFFFFF" />
+            </>
+          ) : effect === 'shadow' ? (
+            <>
+              <SvgPath
+                d="M 12 25 C 26 11, 46 35, 70 18"
+                fill="none"
+                stroke="#0F172A"
+                strokeWidth={4.4}
+                strokeOpacity={0.28}
+                strokeLinecap="round"
+              />
+              <SvgPath
+                d={CARD_WAVE_PATH}
+                fill="none"
+                stroke={color}
+                strokeWidth={4.2}
+                strokeLinecap="round"
+              />
+            </>
+          ) : effect === 'outline' ? (
+            <>
+              <SvgPath
+                d={CARD_WAVE_PATH}
+                fill="none"
+                stroke={color}
+                strokeWidth={7.4}
+                strokeLinecap="round"
+              />
+              <SvgPath
+                d={CARD_WAVE_PATH}
+                fill="none"
+                stroke={isDarkTile ? '#141626' : '#FCF9F2'}
+                strokeWidth={3.6}
+                strokeLinecap="round"
+              />
+            </>
+          ) : (
+            <SvgPath
+              d={CARD_WAVE_PATH}
+              fill="none"
+              stroke={`url(#${gradId})`}
+              strokeWidth={4.8}
+              strokeLinecap="round"
+            />
+          )}
+        </Svg>
+
+        {selected ? (
+          <View style={[styles.effectCheckBadge, { backgroundColor: accentColor }]}>
+            <Check size={9} color="#FFFFFF" strokeWidth={3} />
+          </View>
+        ) : null}
+      </View>
+
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.effectCardLabel,
+          {
+            color: selected ? accentColor : textColor,
+            fontWeight: selected ? typography.weight.semibold : typography.weight.regular,
+          },
+        ]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function NibCharacterLine({ tool, color }: { tool: PenToolType; color: string }) {
+  return (
+    <Svg width={44} height={10} viewBox="0 0 44 10">
+      {tool === 'fountain' ? (
+        <SvgPath
+          d="M 4 6 C 12 2, 24 8, 40 4 C 24 5.5, 14 4.2, 4 6 Z"
+          fill={color}
+          opacity={0.92}
+        />
+      ) : tool === 'ballpoint' ? (
+        <SvgPath
+          d="M 4 5 Q 22 3 40 5"
+          fill="none"
+          stroke={color}
+          strokeWidth={1.8}
+          strokeLinecap="round"
+        />
+      ) : tool === 'brush' ? (
+        <SvgPath
+          d="M 4 6.5 C 14 1, 28 9.5, 40 3.5 C 28 6.5, 16 4, 4 6.5 Z"
+          fill={color}
+          opacity={0.95}
+        />
+      ) : (
+        <SvgPath
+          d="M 4 5.5 Q 22 3.5 40 5.5"
+          fill="none"
+          stroke={color}
+          strokeWidth={2.1}
+          strokeOpacity={0.62}
+          strokeDasharray="2.5, 1.4"
+          strokeLinecap="round"
+        />
+      )}
+    </Svg>
+  );
+}
 
 const LASER_SWATCHES = ['#FF2E54', '#2F80FF', '#1AD17A', '#FFB800', '#A855F7'];
 const LASER_DURATION_PRESETS = [
@@ -420,9 +687,8 @@ export function EditorToolbar({
               accessibilityLabel="Insert table"
               icon={<TableIcon size={19} color={palette.textPrimary} />}
             />
-            <IconButton
+            <Pressable
               testID="tool-stylus-toggle"
-              active={stylusOnlyMode}
               onPress={() => {
                 void hapticSelection();
                 const next = !stylusOnlyMode;
@@ -433,19 +699,39 @@ export function EditorToolbar({
                 }
                 onToggleStylusOnly?.(next);
               }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: stylusOnlyMode }}
               accessibilityLabel={
                 stylusOnlyMode
                   ? 'Pen Only writing active (tap to allow finger touch writing)'
                   : 'Touch + Pen writing active (tap to switch to Pen Only mode)'
               }
-              icon={
-                stylusOnlyMode ? (
-                  <StylusOnlyIcon size={19} color={palette.accent} />
-                ) : (
-                  <TouchWriteIcon size={19} color={palette.textPrimary} />
-                )
-              }
-            />
+              style={({ pressed }) => [
+                styles.inputModePill,
+                {
+                  backgroundColor: stylusOnlyMode
+                    ? palette.accentSoft
+                    : pressed
+                      ? palette.bgSubtle
+                      : palette.bgCanvas,
+                  borderColor: stylusOnlyMode ? palette.accentBorder : palette.borderSubtle,
+                },
+              ]}
+            >
+              {stylusOnlyMode ? (
+                <StylusOnlyIcon size={16} color={palette.accent} />
+              ) : (
+                <TouchWriteIcon size={16} color={palette.textPrimary} />
+              )}
+              <Text
+                style={[
+                  styles.inputModeLabel,
+                  { color: stylusOnlyMode ? palette.accent : palette.textSecondary },
+                ]}
+              >
+                {stylusOnlyMode ? 'Pen' : 'Touch'}
+              </Text>
+            </Pressable>
             <IconButton
               testID="tool-pan"
               active={isPanActive}
@@ -566,6 +852,11 @@ export function EditorToolbar({
                           <Stop offset="80%" stopColor="#2E90FF" />
                           <Stop offset="100%" stopColor="#8B5CF6" />
                         </LinearGradient>
+                        <LinearGradient id="bannerGradPreview" x1="0%" y1="0%" x2="100%" y2="0%">
+                          <Stop offset="0%" stopColor={getInkGradientStops(activePenColor)[0]} />
+                          <Stop offset="50%" stopColor={getInkGradientStops(activePenColor)[1]} />
+                          <Stop offset="100%" stopColor={getInkGradientStops(activePenColor)[2]} />
+                        </LinearGradient>
                       </Defs>
                       {activePenEffect === 'neon' ? (
                         <>
@@ -602,6 +893,49 @@ export function EditorToolbar({
                             strokeLinecap="round"
                           />
                         </>
+                      ) : activePenEffect === 'shadow' ? (
+                        <>
+                          <SvgPath
+                            d={buildSmoothCenterlineSvgPath(
+                              PREVIEW_SAMPLE_POINTS.map((pt) => ({
+                                ...pt,
+                                x: pt.x + 2.6,
+                                y: pt.y + 3.2,
+                              })),
+                            )}
+                            fill="none"
+                            stroke="#0F172A"
+                            strokeWidth={activePenWidth + 0.8}
+                            strokeOpacity={0.28}
+                            strokeLinecap="round"
+                          />
+                          <SvgPath
+                            d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
+                            fill="none"
+                            stroke={activePenColor}
+                            strokeWidth={activePenWidth}
+                            strokeLinecap="round"
+                          />
+                        </>
+                      ) : activePenEffect === 'glitter' ? (
+                        <>
+                          <SvgPath
+                            d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
+                            fill="none"
+                            stroke={activePenColor}
+                            strokeWidth={Math.max(activePenWidth, 3.2)}
+                            strokeLinecap="round"
+                          />
+                          {PREVIEW_SAMPLE_POINTS.filter((_, i) => i % 2 === 1).map((pt, idx) => (
+                            <SvgCircle
+                              key={idx}
+                              cx={pt.x + (idx % 2 === 0 ? 1.5 : -1.5)}
+                              cy={pt.y + (idx % 3 === 0 ? -1.4 : 1.4)}
+                              r={idx % 2 === 0 ? 1.8 : 1.3}
+                              fill={idx % 2 === 0 ? '#FFE066' : '#FFFFFF'}
+                            />
+                          ))}
+                        </>
                       ) : activePenEffect === 'dotted' || activePenEffect === 'dashed' ? (
                         <SvgPath
                           d={buildSmoothCenterlineSvgPath(PREVIEW_SAMPLE_POINTS)}
@@ -621,7 +955,9 @@ export function EditorToolbar({
                           fill={
                             activePenEffect === 'rainbow'
                               ? 'url(#rainbowPreview)'
-                              : activePenColor
+                              : activePenEffect === 'gradient'
+                                ? 'url(#bannerGradPreview)'
+                                : activePenColor
                           }
                           opacity={livePreviewStroke.opacity}
                         />
@@ -632,7 +968,9 @@ export function EditorToolbar({
                           stroke={
                             activePenEffect === 'rainbow'
                               ? 'url(#rainbowPreview)'
-                              : activePenColor
+                              : activePenEffect === 'gradient'
+                                ? 'url(#bannerGradPreview)'
+                                : activePenColor
                           }
                           strokeWidth={activePenWidth}
                           strokeOpacity={livePreviewStroke.opacity}
@@ -670,6 +1008,10 @@ export function EditorToolbar({
                             color={selected ? palette.accent : palette.textPrimary}
                             inkColor={activePenColor}
                           />
+                          <NibCharacterLine
+                            tool={st.id}
+                            color={selected ? palette.accent : palette.textSecondary}
+                          />
                           <Text
                             style={[
                               styles.nibText,
@@ -688,7 +1030,7 @@ export function EditorToolbar({
                     })}
                   </View>
 
-                  {/* Fancy Ink Styles (Goodnotes 6 Dotted/Dashed + CollaNote Rainbow/Neon/Glitter/3D Shadow/Outline/Gradient) */}
+                  {/* Visual Ink Style & Effects Gallery (select by live stroke preview!) */}
                   <Text style={[styles.popLabel, { color: palette.textSecondary, marginTop: spacing.md }]}>
                     INK STYLE &amp; EFFECTS
                   </Text>
@@ -697,44 +1039,24 @@ export function EditorToolbar({
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.effectStrip}
                   >
-                    {INK_EFFECT_OPTIONS.map((opt) => {
-                      const selected = activePenEffect === opt.id;
-                      return (
-                        <Pressable
-                          key={opt.id}
-                          onPress={() => {
-                            void hapticSelection();
-                            setActiveInkEffect(opt.id);
-                          }}
-                          style={[
-                            styles.effectChip,
-                            {
-                              backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                              borderColor: selected ? palette.accent : palette.border,
-                            },
-                          ]}
-                        >
-                          {opt.accentDot ? (
-                            <View
-                              style={[styles.effectDot, { backgroundColor: opt.accentDot }]}
-                            />
-                          ) : null}
-                          <Text
-                            style={[
-                              styles.effectChipText,
-                              {
-                                color: selected ? palette.accent : palette.textPrimary,
-                                fontWeight: selected
-                                  ? typography.weight.semibold
-                                  : typography.weight.regular,
-                              },
-                            ]}
-                          >
-                            {opt.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
+                    {INK_EFFECT_OPTIONS.map((opt) => (
+                      <InkEffectPreviewCard
+                        key={opt.id}
+                        effect={opt.id}
+                        label={opt.label}
+                        color={activePenColor}
+                        selected={activePenEffect === opt.id}
+                        accentColor={palette.accent}
+                        accentSoft={palette.accentSoft}
+                        cardBg={palette.bgCanvas}
+                        borderColor={palette.border}
+                        textColor={palette.textPrimary}
+                        onPress={() => {
+                          void hapticSelection();
+                          setActiveInkEffect(opt.id);
+                        }}
+                      />
+                    ))}
                   </ScrollView>
 
                   {/* Swatches + Full HSV Color Picker toggle */}
@@ -834,6 +1156,18 @@ export function EditorToolbar({
                         setActiveWidth(Math.min(18, Number((activePenWidth + 0.5).toFixed(1))))
                       }
                       accessibilityLabel="Increase pen width"
+                    />
+                  </View>
+                  <View style={{ marginTop: spacing.xs }}>
+                    <StudioSlider
+                      label=""
+                      min={0.8}
+                      max={18}
+                      step={0.2}
+                      value={activePenWidth}
+                      onChange={(v) => setActiveWidth(Number(v.toFixed(1)))}
+                      onSlidingStart={() => setIsSliding(true)}
+                      onSlidingEnd={() => setIsSliding(false)}
                     />
                   </View>
 
@@ -1058,6 +1392,7 @@ export function EditorToolbar({
                           style={[
                             styles.pill,
                             {
+                              flex: 1,
                               backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
                               borderColor: selected ? palette.accent : palette.border,
                             },
@@ -1074,6 +1409,18 @@ export function EditorToolbar({
                         </Pressable>
                       );
                     })}
+                  </View>
+                  <View style={{ marginTop: spacing.xs }}>
+                    <StudioSlider
+                      label=""
+                      min={10}
+                      max={48}
+                      step={1}
+                      value={activeHiWidth}
+                      onChange={(v) => setActiveWidth(Math.round(v))}
+                      onSlidingStart={() => setIsSliding(true)}
+                      onSlidingEnd={() => setIsSliding(false)}
+                    />
                   </View>
 
                   <View style={styles.switchRow}>
@@ -1174,17 +1521,18 @@ export function EditorToolbar({
                     </Pressable>
                   </View>
 
-                  <Text
-                    style={[
-                      styles.popLabel,
-                      { color: palette.textSecondary, marginTop: spacing.md },
-                    ]}
-                  >
-                    ERASER SIZE
-                  </Text>
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
+                      ERASER SIZE
+                    </Text>
+                    <Text style={[styles.monoVal, { color: palette.textPrimary }]}>
+                      {Math.round(eraserRadius)} pt
+                    </Text>
+                  </View>
                   <View style={styles.pillRow}>
                     {ERASER_SIZE_PRESETS.map((sz) => {
-                      const selected = eraserRadius === sz.radius;
+                      const selected = Math.abs(eraserRadius - sz.radius) <= 2;
+                      const dotSize = sz.radius <= 12 ? 8 : sz.radius <= 20 ? 13 : 18;
                       return (
                         <Pressable
                           key={sz.label}
@@ -1195,11 +1543,24 @@ export function EditorToolbar({
                           style={[
                             styles.pill,
                             {
+                              flex: 1,
+                              flexDirection: 'row',
+                              gap: 6,
                               backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
                               borderColor: selected ? palette.accent : palette.border,
                             },
                           ]}
                         >
+                          <View
+                            style={{
+                              width: dotSize,
+                              height: dotSize,
+                              borderRadius: radii.pill,
+                              borderWidth: 1.5,
+                              borderColor: selected ? palette.accent : palette.textSecondary,
+                              backgroundColor: selected ? `${palette.accent}24` : 'transparent',
+                            }}
+                          />
                           <Text
                             style={[
                               styles.pillText,
@@ -1211,6 +1572,18 @@ export function EditorToolbar({
                         </Pressable>
                       );
                     })}
+                  </View>
+                  <View style={{ marginTop: spacing.xs }}>
+                    <StudioSlider
+                      label=""
+                      min={6}
+                      max={44}
+                      step={1}
+                      value={eraserRadius}
+                      onChange={(v) => setEraserRadius(Math.round(v))}
+                      onSlidingStart={() => setIsSliding(true)}
+                      onSlidingEnd={() => setIsSliding(false)}
+                    />
                   </View>
 
                   <View style={styles.switchRow}>
@@ -1242,6 +1615,42 @@ export function EditorToolbar({
               ) : null}
               {popover === 'laser' ? (
                 <View>
+                  {/* Live Glowing Laser Preview Banner */}
+                  <View style={[styles.laserPreviewBanner, { borderColor: palette.border }]}>
+                    <Svg width="100%" height={48} viewBox="0 0 300 48">
+                      <SvgPath
+                        d="M 22 28 C 72 8, 128 40, 184 22 C 224 10, 256 26, 282 18"
+                        fill="none"
+                        stroke={laserColor}
+                        strokeWidth={14}
+                        strokeOpacity={0.22}
+                        strokeLinecap="round"
+                      />
+                      <SvgPath
+                        d="M 22 28 C 72 8, 128 40, 184 22 C 224 10, 256 26, 282 18"
+                        fill="none"
+                        stroke={laserColor}
+                        strokeWidth={6}
+                        strokeOpacity={0.62}
+                        strokeLinecap="round"
+                      />
+                      <SvgPath
+                        d="M 22 28 C 72 8, 128 40, 184 22 C 224 10, 256 26, 282 18"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth={2.2}
+                        strokeLinecap="round"
+                      />
+                      <SvgCircle cx={282} cy={18} r={5.5} fill={laserColor} opacity={0.5} />
+                      <SvgCircle cx={282} cy={18} r={2.6} fill="#FFFFFF" />
+                    </Svg>
+                    <View style={styles.laserBadge}>
+                      <Text style={styles.laserBadgeText}>
+                        Fade {(laserDurationMs / 1000).toFixed(1)}s
+                      </Text>
+                    </View>
+                  </View>
+
                   <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
                     LASER POINTER COLOR
                   </Text>
@@ -1428,13 +1837,13 @@ const styles = StyleSheet.create({
   },
   nibCard: {
     flex: 1,
-    minHeight: 62,
+    minHeight: 70,
     borderRadius: radii.md,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: spacing.xs,
-    gap: 4,
+    gap: 3,
   },
   nibText: {
     fontSize: 11,
@@ -1444,22 +1853,73 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     paddingVertical: 2,
   },
-  effectChip: {
-    minHeight: 34,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radii.pill,
+  effectCard: {
+    width: 84,
+    height: 62,
+    borderRadius: radii.md,
+    padding: 4,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  effectPreviewWell: {
+    width: '100%',
+    height: 36,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  effectCheckBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  effectCardLabel: {
+    fontSize: 10.5,
+  },
+  inputModePill: {
+    minHeight: 36,
+    paddingHorizontal: 9,
+    borderRadius: radii.md,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
+    marginHorizontal: 2,
   },
-  effectDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  inputModeLabel: {
+    fontSize: 11,
+    fontWeight: typography.weight.semibold,
   },
-  effectChipText: {
-    fontSize: typography.size.caption,
+  laserPreviewBanner: {
+    height: 52,
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: '#121420',
+    marginBottom: spacing.md,
+    overflow: 'hidden',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  laserBadge: {
+    position: 'absolute',
+    right: 8,
+    top: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  laserBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: typography.weight.semibold,
   },
   sectionHeaderRow: {
     flexDirection: 'row',

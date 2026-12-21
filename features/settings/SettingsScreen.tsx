@@ -12,10 +12,10 @@
  */
 
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Line, Path as SvgPath, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path as SvgPath, Rect } from 'react-native-svg';
 import {
   Check,
   ChevronLeft,
@@ -23,6 +23,7 @@ import {
   Hand,
   Palette,
   PenTool,
+  RotateCcw,
 } from 'lucide-react-native';
 import {
   PAPER_TEMPLATES,
@@ -122,7 +123,26 @@ export function SettingsScreen() {
     setDefaultPaperBackground,
     setDefaultViewMode,
     setShowFavoriteDock,
+    resetToDefaults,
   } = useSettingsStore();
+
+  const handleConfirmReset = () => {
+    Alert.alert(
+      'Reset to Recommended Defaults?',
+      'This will restore default theme, paper template, writing stabilizer, and favorite pens.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: () => {
+            void hapticSelection();
+            resetToDefaults();
+          },
+        },
+      ],
+    );
+  };
 
   const deskPreset = DESK_TONES[deskToneId] ?? DESK_TONES.linen;
   const previewDeskBg =
@@ -251,7 +271,30 @@ export function SettingsScreen() {
                       stroke={previewPaper.borderColor}
                       strokeWidth={1.1}
                     />
-                    {defaultTemplateId === 'lined' || defaultTemplateId === 'cornell' ? (
+                    {defaultTemplateId === 'lined' ? (
+                      <>
+                        <Line
+                          x1={18}
+                          y1={8}
+                          x2={18}
+                          y2={74}
+                          stroke={previewPaper.marginColor}
+                          strokeWidth={0.9}
+                        />
+                        {[20, 32, 44, 56, 68].map((y) => (
+                          <Line
+                            key={y}
+                            x1={8}
+                            y1={y}
+                            x2={110}
+                            y2={y}
+                            stroke={previewPaper.lineColor}
+                            strokeWidth={0.8}
+                          />
+                        ))}
+                      </>
+                    ) : null}
+                    {defaultTemplateId === 'cornell' ? (
                       <>
                         <Line
                           x1={8}
@@ -261,10 +304,26 @@ export function SettingsScreen() {
                           stroke={previewPaper.marginColor}
                           strokeWidth={0.9}
                         />
-                        {[28, 40, 52, 64].map((y) => (
+                        <Line
+                          x1={36}
+                          y1={16}
+                          x2={36}
+                          y2={66}
+                          stroke={previewPaper.marginColor}
+                          strokeWidth={0.9}
+                        />
+                        <Line
+                          x1={8}
+                          y1={66}
+                          x2={110}
+                          y2={66}
+                          stroke={previewPaper.marginColor}
+                          strokeWidth={0.9}
+                        />
+                        {[28, 40, 52].map((y) => (
                           <Line
                             key={y}
-                            x1={8}
+                            x1={40}
                             y1={y}
                             x2={110}
                             y2={y}
@@ -300,6 +359,43 @@ export function SettingsScreen() {
                         ))}
                       </>
                     ) : null}
+                    {defaultTemplateId === 'dotted'
+                      ? [18, 34, 50, 66].flatMap((y) =>
+                          [18, 36, 54, 72, 90, 104].map((x) => (
+                            <Circle
+                              key={`md_${x}_${y}`}
+                              cx={x}
+                              cy={y}
+                              r={1.15}
+                              fill={previewPaper.lineColor}
+                            />
+                          )),
+                        )
+                      : null}
+                    {defaultTemplateId === 'todo'
+                      ? [20, 36, 52, 68].map((y) => (
+                          <React.Fragment key={`mtd_${y}`}>
+                            <Rect
+                              x={12}
+                              y={y - 4.5}
+                              width={6.5}
+                              height={6.5}
+                              rx={1.4}
+                              fill="none"
+                              stroke={previewPaper.marginColor}
+                              strokeWidth={0.9}
+                            />
+                            <Line
+                              x1={24}
+                              y1={y}
+                              x2={106}
+                              y2={y}
+                              stroke={previewPaper.lineColor}
+                              strokeWidth={0.8}
+                            />
+                          </React.Fragment>
+                        ))
+                      : null}
                     {/* Sample calligraphic handwriting wave + accent highlight */}
                     <SvgPath
                       d="M 18 44 Q 34 30 48 44 T 78 40 T 100 44"
@@ -389,6 +485,9 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
+              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
+            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -441,6 +540,9 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
+              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
+            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -491,6 +593,9 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
+              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
+            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -533,6 +638,9 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
+              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
+            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -602,6 +710,9 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
+              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
+            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -712,6 +823,9 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
+              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
+            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -766,6 +880,9 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
+              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
+            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -859,6 +976,24 @@ export function SettingsScreen() {
               </Text>
             </View>
           </View>
+
+          <Pressable
+            onPress={handleConfirmReset}
+            accessibilityRole="button"
+            accessibilityLabel="Reset settings to recommended defaults"
+            style={({ pressed }) => [
+              styles.resetBtn,
+              {
+                backgroundColor: pressed ? palette.dangerSoft : palette.bgSurface,
+                borderColor: palette.border,
+              },
+            ]}
+          >
+            <RotateCcw size={16} color={palette.danger} />
+            <Text style={[styles.resetBtnText, { color: palette.danger }]}>
+              Reset to Recommended Defaults
+            </Text>
+          </Pressable>
         </View>
       </ScrollView>
     </View>
@@ -920,6 +1055,24 @@ const styles = StyleSheet.create({
     fontSize: typography.size.heading,
     fontWeight: typography.weight.semibold,
     marginLeft: spacing.xs,
+  },
+  helperCaption: {
+    fontSize: 11,
+    marginTop: spacing.xs,
+  },
+  resetBtn: {
+    marginTop: spacing.md,
+    minHeight: touchTarget.minSize,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  resetBtnText: {
+    fontSize: typography.size.body,
+    fontWeight: typography.weight.semibold,
   },
   content: {
     paddingTop: spacing.lg,

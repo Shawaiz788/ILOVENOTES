@@ -21,6 +21,8 @@ export interface PinchCameraInput {
   currFocalX: number;
   currFocalY: number;
   pinchScale: number;
+  /** Scale value captured at the exact frame pinch anchored (defaults to 1). */
+  startScale?: number;
   fitScale: number;
   minZoom?: number;
   maxZoom?: number;
@@ -36,7 +38,8 @@ export function computePinchCameraUpdate(input: PinchCameraInput): CameraTransfo
   'worklet';
   const minZ = input.minZoom ?? 0.5;
   const maxZ = input.maxZoom ?? 4.5;
-  const nextZoom = Math.max(minZ, Math.min(maxZ, input.startZoom * input.pinchScale));
+  const effectiveScale = input.pinchScale / Math.max(input.startScale ?? 1, 0.0001);
+  const nextZoom = Math.max(minZ, Math.min(maxZ, input.startZoom * effectiveScale));
 
   const startTotalScale = Math.max(input.fitScale * input.startZoom, 0.0001);
   const nextTotalScale = input.fitScale * nextZoom;
@@ -225,6 +228,31 @@ export function computeCameraBounds(input: CameraBoundsInput): CameraBounds {
   }
 
   return { minPanX, maxPanX, minPanY, maxPanY };
+}
+
+export interface ClampedPanResult {
+  panX: number;
+  panY: number;
+  wasClamped: boolean;
+}
+
+/**
+ * Pure worklet helper to gently clamp a camera pan position into safe bounds
+ * after pinch-to-zoom ends so the page never strands off-screen.
+ */
+export function clampPanToBounds(
+  panX: number,
+  panY: number,
+  bounds: CameraBounds,
+): ClampedPanResult {
+  'worklet';
+  const clampedX = Math.max(bounds.minPanX, Math.min(bounds.maxPanX, panX));
+  const clampedY = Math.max(bounds.minPanY, Math.min(bounds.maxPanY, panY));
+  return {
+    panX: clampedX,
+    panY: clampedY,
+    wasClamped: Math.abs(clampedX - panX) > 0.5 || Math.abs(clampedY - panY) > 0.5,
+  };
 }
 
 export interface PullAddPageInput {

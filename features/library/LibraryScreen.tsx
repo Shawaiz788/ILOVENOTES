@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowDownUp,
   BookOpen,
+  ChevronDown,
   ChevronRight,
   FileUp,
   Folder as FolderIcon,
@@ -94,6 +95,7 @@ export function LibraryScreen() {
     trashedNotebooks,
     activeSection,
     activeFolderId,
+    collapsedFolderIds,
     viewMode,
     sortField,
     sortDirection,
@@ -101,6 +103,8 @@ export function LibraryScreen() {
     hydrate,
     refresh,
     setSection,
+    toggleFolderCollapsed,
+    setAllFoldersCollapsed,
     setViewMode,
     setSort,
     setSearchQuery,
@@ -119,6 +123,7 @@ export function LibraryScreen() {
   } = useLibraryStore();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [foldersStripCollapsed, setFoldersStripCollapsed] = useState(false);
   const [createNbOpen, setCreateNbOpen] = useState(false);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [actionNotebook, setActionNotebook] = useState<Notebook | null>(null);
@@ -310,10 +315,18 @@ export function LibraryScreen() {
       activeSection={activeSection}
       activeFolderId={activeFolderId}
       folders={folders}
+      notebooks={notebooks}
+      collapsedFolderIds={collapsedFolderIds}
       totalNotesCount={notebooks.length}
       favoritesCount={favoritesCount}
       trashCount={trashedNotebooks.length}
       onSelectSection={handleSelectSection}
+      onToggleFolderCollapse={toggleFolderCollapsed}
+      onSetAllFoldersCollapsed={setAllFoldersCollapsed}
+      onOpenNotebook={(nb) => {
+        setDrawerOpen(false);
+        handleOpenNotebook(nb);
+      }}
       onCreateFolder={() => {
         setDrawerOpen(false);
         setCreateFolderOpen(true);
@@ -396,7 +409,24 @@ export function LibraryScreen() {
       {childFolders.length > 0 ? (
         <View style={styles.foldersBlock}>
           <View style={styles.subSectionHeader}>
-            <Text style={[styles.subSectionTitle, { color: palette.textSecondary }]}>FOLDERS</Text>
+            <Pressable
+              onPress={() => {
+                void hapticSelection();
+                setFoldersStripCollapsed((v) => !v);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={foldersStripCollapsed ? 'Expand folders' : 'Collapse folders'}
+              style={styles.inlineLinkBtn}
+            >
+              {foldersStripCollapsed ? (
+                <ChevronRight size={15} color={palette.textSecondary} />
+              ) : (
+                <ChevronDown size={15} color={palette.textSecondary} />
+              )}
+              <Text style={[styles.subSectionTitle, { color: palette.textSecondary }]}>
+                FOLDERS ({childFolders.length})
+              </Text>
+            </Pressable>
             <Pressable
               onPress={() => setCreateFolderOpen(true)}
               style={styles.inlineLinkBtn}
@@ -406,55 +436,57 @@ export function LibraryScreen() {
               <Text style={[styles.inlineLinkText, { color: palette.accent }]}>New Folder</Text>
             </Pressable>
           </View>
-          <View style={styles.folderChipsGrid}>
-            {childFolders.map((folder) => {
-              const count = notebooks.filter((n) => n.folderId === folder.id).length;
-              return (
-                <Pressable
-                  key={folder.id}
-                  onPress={() => {
-                    void hapticSelection();
-                    setSection('folder', folder.id);
-                  }}
-                  onLongPress={() => handleDeleteFolderPrompt(folder)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open folder ${folder.name}`}
-                  style={(state) => {
-                    const hovered = 'hovered' in state && Boolean(state.hovered);
-                    return [
-                      styles.folderCard,
-                      createSoftShadow(palette, 'sm'),
-                      {
-                        backgroundColor: hovered ? palette.bgElevated : palette.bgSurface,
-                        borderColor: hovered ? palette.accentBorder : palette.borderSubtle,
-                        transform: [{ scale: state.pressed ? 0.98 : 1 }],
-                      },
-                    ];
-                  }}
-                >
-                  <View
-                    style={[
-                      styles.folderIconBadge,
-                      { backgroundColor: `${folder.color}1F` },
-                    ]}
+          {!foldersStripCollapsed ? (
+            <View style={styles.folderChipsGrid}>
+              {childFolders.map((folder) => {
+                const count = notebooks.filter((n) => n.folderId === folder.id).length;
+                return (
+                  <Pressable
+                    key={folder.id}
+                    onPress={() => {
+                      void hapticSelection();
+                      setSection('folder', folder.id);
+                    }}
+                    onLongPress={() => handleDeleteFolderPrompt(folder)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open folder ${folder.name}`}
+                    style={(state) => {
+                      const hovered = 'hovered' in state && Boolean(state.hovered);
+                      return [
+                        styles.folderCard,
+                        createSoftShadow(palette, 'sm'),
+                        {
+                          backgroundColor: hovered ? palette.bgElevated : palette.bgSurface,
+                          borderColor: hovered ? palette.accentBorder : palette.borderSubtle,
+                          transform: [{ scale: state.pressed ? 0.98 : 1 }],
+                        },
+                      ];
+                    }}
                   >
-                    <FolderIcon size={20} color={folder.color} fill={`${folder.color}33`} />
-                  </View>
-                  <View style={styles.folderCardInfo}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.folderCardName, { color: palette.textPrimary }]}
+                    <View
+                      style={[
+                        styles.folderIconBadge,
+                        { backgroundColor: `${folder.color}1F` },
+                      ]}
                     >
-                      {folder.name}
-                    </Text>
-                    <Text style={[styles.folderCardMeta, { color: palette.textSecondary }]}>
-                      {count} {count === 1 ? 'notebook' : 'notebooks'}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+                      <FolderIcon size={20} color={folder.color} fill={`${folder.color}33`} />
+                    </View>
+                    <View style={styles.folderCardInfo}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.folderCardName, { color: palette.textPrimary }]}
+                      >
+                        {folder.name}
+                      </Text>
+                      <Text style={[styles.folderCardMeta, { color: palette.textSecondary }]}>
+                        {count} {count === 1 ? 'notebook' : 'notebooks'}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
       ) : null}
 

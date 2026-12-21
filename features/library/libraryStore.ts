@@ -11,6 +11,8 @@ import type { Folder, Notebook, SortDirection, SortField } from '../../data/mode
 export type LibrarySection = 'all' | 'recents' | 'favorites' | 'trash' | 'folder';
 export type LibraryViewMode = 'grid' | 'list';
 
+const COLLAPSED_FOLDERS_KEY = 'collapsed_folders_v1';
+
 interface LibraryState {
   isInitialized: boolean;
   isLoading: boolean;
@@ -21,6 +23,7 @@ interface LibraryState {
 
   activeSection: LibrarySection;
   activeFolderId: string | null;
+  collapsedFolderIds: Record<string, boolean>;
   viewMode: LibraryViewMode;
   sortField: SortField;
   sortDirection: SortDirection;
@@ -29,6 +32,8 @@ interface LibraryState {
   hydrate: () => Promise<void>;
   refresh: () => Promise<void>;
   setSection: (section: LibrarySection, folderId?: string | null) => void;
+  toggleFolderCollapsed: (folderId: string) => void;
+  setAllFoldersCollapsed: (collapsed: boolean) => void;
   setViewMode: (mode: LibraryViewMode) => void;
   setSort: (field: SortField, direction?: SortDirection) => void;
   setSearchQuery: (query: string) => void;
@@ -62,6 +67,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   activeSection: 'all',
   activeFolderId: null,
+  collapsedFolderIds: {},
   viewMode: 'grid',
   sortField: 'updatedAt',
   sortDirection: 'desc',
@@ -75,6 +81,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ isLoading: true });
     try {
       await notesDb.init();
+      try {
+        const rawCollapsed = await notesDb.getSetting(COLLAPSED_FOLDERS_KEY);
+        if (rawCollapsed) {
+          const parsed = JSON.parse(rawCollapsed) as Record<string, boolean>;
+          if (parsed && typeof parsed === 'object') {
+            set({ collapsedFolderIds: parsed });
+          }
+        }
+      } catch {
+        // Ignore corrupt persisted folder collapse state
+      }
       await get().refresh();
       set({ isInitialized: true });
     } finally {
@@ -99,6 +116,31 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({
       activeSection: section,
       activeFolderId: section === 'folder' ? folderId : null,
+    }),
+
+  toggleFolderCollapsed: (folderId) =>
+    set((state) => {
+      const next: Record<string, boolean> = {
+        ...state.collapsedFolderIds,
+        [folderId]: !state.collapsedFolderIds[folderId],
+      };
+      if (!next[folderId]) {
+        delete next[folderId];
+      }
+      void notesDb.setSetting(COLLAPSED_FOLDERS_KEY, JSON.stringify(next)).catch(() => {});
+      return { collapsedFolderIds: next };
+    }),
+
+  setAllFoldersCollapsed: (collapsed) =>
+    set((state) => {
+      const next: Record<string, boolean> = {};
+      if (collapsed) {
+        for (const f of state.folders) {
+          next[f.id] = true;
+        }
+      }
+      void notesDb.setSetting(COLLAPSED_FOLDERS_KEY, JSON.stringify(next)).catch(() => {});
+      return { collapsedFolderIds: next };
     }),
 
   setViewMode: (viewMode) => set({ viewMode }),

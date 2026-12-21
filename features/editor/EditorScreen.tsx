@@ -592,7 +592,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   : saveStatus === 'saving'
                     ? 'Saving...'
                     : 'Unsaved'}
-                {stylusOnlyMode ? ' · Stylus' : ''}
+                {smartDarkMode ? ' · Night' : ''}
+                {stylusOnlyMode ? ' · Pen Only' : ''}
               </Text>
             </View>
           </View>
@@ -1196,6 +1197,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   : 'Touch + Pen writing enabled',
               )
             }
+            onFavoritePinResult={(added) =>
+              showToast(added ? 'Saved pen to global favorites' : 'Already in your favorites')
+            }
           />
         </View>
       ) : null}
@@ -1276,7 +1280,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         focusMode={focusMode}
         stylusOnlyMode={stylusOnlyMode}
         strokeSmoothingEnabled={strokeSmoothingEnabled}
+        stabilizerLevel={stabilizerLevel}
         holdToSmoothEnabled={holdToSmoothEnabled}
+        holdToSnapDelayMs={holdToSnapDelayMs}
         scribbleToEraseEnabled={scribbleToEraseEnabled}
         showFavoriteDock={showFavoriteDock}
         onClose={() => setQuickMenuOpen(false)}

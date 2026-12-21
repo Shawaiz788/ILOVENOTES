@@ -1,4 +1,8 @@
 import type { CanvasObject, PageMetadata, Stroke, StrokePoint } from '../data/models/types';
+import {
+  clampPanToBounds,
+  computePinchCameraUpdate,
+} from '../engine/gestures/cameraMath';
 import { decidePointerAction } from '../engine/gestures/palmRejection';
 import {
   hitTestRulerEdge,
@@ -14,7 +18,19 @@ import {
   smoothOrSnapHeldStroke,
   stabilizeLivePoint,
 } from '../engine/ink/smoothing';
+import { useLibraryStore } from '../features/library/libraryStore';
 import { buildNotebookPdfBytes } from '../features/pdf/pdfExporter';
+import { DEFAULT_FAVORITE_PENS, useSettingsStore } from '../features/settings/settingsStore';
+
+jest.mock('../data/db/database', () => ({
+  notesDb: {
+    init: jest.fn().mockResolvedValue(undefined),
+    getSetting: jest.fn().mockResolvedValue(null),
+    setSetting: jest.fn().mockResolvedValue(undefined),
+    listFolders: jest.fn().mockResolvedValue([]),
+    listNotebooks: jest.fn().mockResolvedValue([]),
+  },
+}));
 
 jest.mock('expo-file-system', () => ({
   Directory: jest.fn(),
@@ -373,5 +389,111 @@ describe('Magnetic Ruler Geometry & Laser Pointer Routing', () => {
         hasDetectedStylus: true,
       }),
     ).toBe('laser');
+  });
+});
+
+describe('Unified Pinch-to-Zoom Continuity, Bounds Clamping, Collapsible Folders & Settings Reset', () => {
+  test('normalized startScale produces 0.000px jump at handoff and exact focal lock at 2x zoom', () => {
+    const startPanX = 34;
+    const startPanY = -120;
+    const startZoom = 1.25;
+    const focalX = 210;
+    const focalY = 390;
+    const fitScale = 0.65;
+
+    // Exact handoff frame where e.scale is already 1.04 when transitioning from 2-finger pan
+    const atAnchor = computePinchCameraUpdate({
+      startZoom,
+      startPanX,
+      startPanY,
+      startFocalX: focalX,
+      startFocalY: focalY,
+      currFocalX: focalX,
+      currFocalY: focalY,
+      pinchScale: 1.04,
+      startScale: 1.04,
+      fitScale,
+    });
+    expect(atAnchor.zoom).toBeCloseTo(startZoom, 6);
+    expect(atAnchor.panX).toBeCloseTo(startPanX, 6);
+    expect(atAnchor.panY).toBeCloseTo(startPanY, 6);
+
+    // Double the relative scale while moving focal point by (+20, -15)
+    const zoomed = computePinchCameraUpdate({
+      startZoom,
+      startPanX,
+      startPanY,
+      startFocalX: focalX,
+      startFocalY: focalY,
+      currFocalX: focalX + 20,
+      currFocalY: focalY - 15,
+      pinchScale: 2.08,
+      startScale: 1.04,
+      fitScale,
+    });
+    expect(zoomed.zoom).toBeCloseTo(2.5, 5);
+    // World point originally under (focalX, focalY) must now project to (focalX + 20, focalY - 15)
+    const anchorWorldX = (focalX - startPanX) / (fitScale * startZoom);
+    const anchorWorldY = (focalY - startPanY) / (fitScale * startZoom);
+    expect(zoomed.panX + anchorWorldX * (fitScale * zoomed.zoom)).toBeCloseTo(focalX + 20, 4);
+    expect(zoomed.panY + anchorWorldY * (fitScale * zoomed.zoom)).toBeCloseTo(focalY - 15, 4);
+  });
+
+  test('clampPanToBounds passes through in-bounds pan and clamps out-of-bounds pan cleanly', () => {
+    const bounds = { minPanX: -200, maxPanX: 120, minPanY: -400, maxPanY: 80 };
+    const inside = clampPanToBounds(-50, -100, bounds);
+    expect(inside).toEqual({ panX: -50, panY: -100, wasClamped: false });
+
+    const outside = clampPanToBounds(350, -900, bounds);
+    expect(outside).toEqual({ panX: 120, panY: -400, wasClamped: true });
+  });
+
+  test('libraryStore toggles individual and bulk folder collapse state cleanly', () => {
+    useLibraryStore.setState({
+      folders: [
+        {
+          id: 'fld_a',
+          name: 'Work',
+          color: '#E2556E',
+          parentId: null,
+          createdAt: 1,
+          updatedAt: 1,
+          deletedAt: null,
+        },
+        {
+          id: 'fld_b',
+          name: 'Study',
+          color: '#4F77B8',
+          parentId: null,
+          createdAt: 1,
+          updatedAt: 1,
+          deletedAt: null,
+        },
+      ],
+      collapsedFolderIds: {},
+    });
+
+    useLibraryStore.getState().toggleFolderCollapsed('fld_a');
+    expect(useLibraryStore.getState().collapsedFolderIds.fld_a).toBe(true);
+    expect(useLibraryStore.getState().collapsedFolderIds.fld_b).toBeUndefined();
+
+    useLibraryStore.getState().setAllFoldersCollapsed(true);
+    expect(useLibraryStore.getState().collapsedFolderIds).toEqual({ fld_a: true, fld_b: true });
+
+    useLibraryStore.getState().setAllFoldersCollapsed(false);
+    expect(useLibraryStore.getState().collapsedFolderIds).toEqual({});
+  });
+
+  test('settingsStore resetToDefaults restores default stabilizer, accent, and favorite pens', () => {
+    useSettingsStore.getState().setAccentColorId('cobalt');
+    useSettingsStore.getState().setStabilizerLevel(90);
+    useSettingsStore.getState().addFavoritePen('brush', '#00E5FF', 5.2, 'Neon Brush', 'neon');
+    expect(useSettingsStore.getState().accentColorId).toBe('cobalt');
+    expect(useSettingsStore.getState().stabilizerLevel).toBe(90);
+
+    useSettingsStore.getState().resetToDefaults();
+    expect(useSettingsStore.getState().accentColorId).toBe('rose');
+    expect(useSettingsStore.getState().stabilizerLevel).toBe(35);
+    expect(useSettingsStore.getState().favoritePens).toHaveLength(DEFAULT_FAVORITE_PENS.length);
   });
 });

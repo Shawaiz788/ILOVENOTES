@@ -73,6 +73,7 @@ import type { ActiveLassoState, ActiveObjectSelection } from '../../features/edi
 import { radii, spacing, typography } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 import {
+  clampPanToBounds,
   computeCameraBounds,
   computeMultiPageLayout,
   computePinchCameraUpdate,
@@ -189,6 +190,11 @@ export interface SkiaPageCanvasProps {
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
+
+function nowWorkletMs(): number {
+  'worklet';
+  return Date.now();
+}
 
 const SMART_DARK_INVERT_MATRIX = [
   -0.92, 0, 0, 0, 0.94,
@@ -464,17 +470,29 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const viewportHSV = useSharedValue(800);
     const viewModeCodeSV = useSharedValue(0); // 0=vertical, 1=horizontal, 2=single
 
-    // Pinch / Two-finger scroll anchors
+    // Pinch / Two-finger scroll anchors & unified camera state machine
     const pinchStartZoom = useSharedValue(1);
     const pinchStartPanX = useSharedValue(0);
     const pinchStartPanY = useSharedValue(0);
     const pinchStartFocalX = useSharedValue(0);
     const pinchStartFocalY = useSharedValue(0);
+    const pinchAnchoredSV = useSharedValue(false);
+    const pinchScaleInitSV = useSharedValue(false);
+    const pinchInitScaleSV = useSharedValue(1);
+    const pinchStartScaleSV = useSharedValue(1);
+    const prevFocalXSV = useSharedValue(0);
+    const prevFocalYSV = useSharedValue(0);
     const twoFingerStartPanX = useSharedValue(0);
     const twoFingerStartPanY = useSharedValue(0);
+    const panAnchoredSV = useSharedValue(false);
+    const panBaseTxSV = useSharedValue(0);
+    const panBaseTySV = useSharedValue(0);
     const singlePanStartX = useSharedValue(0);
     const singlePanStartY = useSharedValue(0);
     const wasPinchSV = useSharedValue(false);
+    const isMultiTouchSV = useSharedValue(false);
+    const multiTouchEndTimeSV = useSharedValue(0);
+    const singleIgnoredSV = useSharedValue(false);
 
     // Live UI-thread Lasso preview SharedValues (60/120fps drag & resize!)
     const lassoDx = useSharedValue(0);
@@ -1720,6 +1738,24 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       (tx: number, ty: number, vx: number, vy: number, wasPinch: boolean) => {
         if (wasPinch) {
           setPullAddReady(false);
+          if (viewport.width > 0) {
+            const bounds = computeCameraBounds({
+              totalWidth: worldLayoutRef.current.totalWidth,
+              totalHeight: worldLayoutRef.current.totalHeight,
+              viewportWidth: viewport.width,
+              viewportHeight: viewport.height,
+              fitScale: baseFit.scale,
+              zoom: userZoom.value,
+              viewMode,
+            });
+            const clamped = clampPanToBounds(panX.value, panY.value, bounds);
+            if (clamped.wasClamped) {
+              panX.value = withSpring(clamped.panX, { damping: 24, stiffness: 220 });
+              panY.value = withSpring(clamped.panY, { damping: 24, stiffness: 220 });
+              syncCameraSnapshotJS(userZoom.value, clamped.panX, clamped.panY);
+              return;
+            }
+          }
           syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
           return;
         }
@@ -1762,82 +1798,148 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         .minDistance(0)
         .onBegin((e) => {
           'worklet';
-          if (e.numberOfPointers > 1) return;
+          if (
+            e.numberOfPointers > 1 ||
+            isMultiTouchSV.value ||
+            nowWorkletMs() - multiTouchEndTimeSV.value < 140
+          ) {
+            singleIgnoredSV.value = true;
+            return;
+          }
+          singleIgnoredSV.value = false;
           runOnJS(handleSingleBegin)(e.x, e.y, e.pointerType);
         })
         .onUpdate((e) => {
           'worklet';
-          if (e.numberOfPointers > 1) {
+          if (singleIgnoredSV.value) return;
+          if (e.numberOfPointers > 1 || isMultiTouchSV.value) {
+            singleIgnoredSV.value = true;
             runOnJS(abortSingleGesture)();
             return;
           }
           runOnJS(handleSingleUpdate)(e.x, e.y, e.translationX, e.translationY);
         })
-        .onFinalize((e) => {
+        .onFinalize((e, success) => {
           'worklet';
+          if (singleIgnoredSV.value || !success || isMultiTouchSV.value) {
+            singleIgnoredSV.value = false;
+            runOnJS(abortSingleGesture)();
+            return;
+          }
           runOnJS(handleSingleEnd)(e.translationX, e.translationY, e.velocityX, e.velocityY);
         });
 
-      // Dedicated fluid 2-finger inertial scroll (strictly 2 fingers -> 3+ fingers never glitch!)
+      // Dedicated fluid 2-finger inertial scroll — yields seamlessly to pinchZoom
       const twoFingerPan = Gesture.Pan()
         .minPointers(2)
         .maxPointers(2)
         .onBegin(() => {
           'worklet';
-          cancelAnimation(panX);
-          cancelAnimation(panY);
-          twoFingerStartPanX.value = panX.value;
-          twoFingerStartPanY.value = panY.value;
-          wasPinchSV.value = false;
+          panAnchoredSV.value = false;
+          if (!pinchAnchoredSV.value) {
+            wasPinchSV.value = false;
+          }
         })
         .onUpdate((e) => {
           'worklet';
-          if (e.numberOfPointers !== 2 || wasPinchSV.value) return;
-          const nextX = twoFingerStartPanX.value + e.translationX;
-          const nextY = twoFingerStartPanY.value + e.translationY;
+          if (e.numberOfPointers !== 2) {
+            panAnchoredSV.value = false;
+            return;
+          }
+          isMultiTouchSV.value = true;
+          if (wasPinchSV.value) return;
+
+          if (!panAnchoredSV.value) {
+            cancelAnimation(panX);
+            cancelAnimation(panY);
+            panAnchoredSV.value = true;
+            twoFingerStartPanX.value = panX.value;
+            twoFingerStartPanY.value = panY.value;
+            panBaseTxSV.value = e.translationX;
+            panBaseTySV.value = e.translationY;
+            runOnJS(abortSingleGesture)();
+          }
+
+          const dx = e.translationX - panBaseTxSV.value;
+          const dy = e.translationY - panBaseTySV.value;
+          const nextX = twoFingerStartPanX.value + dx;
+          const nextY = twoFingerStartPanY.value + dy;
           panX.value = nextX;
           panY.value = nextY;
-          runOnJS(evaluatePullAddPage)(
-            nextX,
-            nextY,
-            userZoom.value,
-            e.translationX,
-            e.translationY,
-            false,
-            false,
-          );
+          runOnJS(evaluatePullAddPage)(nextX, nextY, userZoom.value, dx, dy, false, false);
         })
-        .onEnd((e) => {
+        .onFinalize((e) => {
           'worklet';
-          runOnJS(handleTwoFingerPanEnd)(
-            e.translationX,
-            e.translationY,
-            e.velocityX,
-            e.velocityY,
-            wasPinchSV.value,
-          );
+          const didPan = panAnchoredSV.value && !wasPinchSV.value;
+          const dx = e.translationX - panBaseTxSV.value;
+          const dy = e.translationY - panBaseTySV.value;
+          panAnchoredSV.value = false;
+          isMultiTouchSV.value = false;
+          multiTouchEndTimeSV.value = nowWorkletMs();
+          if (didPan) {
+            runOnJS(handleTwoFingerPanEnd)(dx, dy, e.velocityX, e.velocityY, false);
+          }
         });
 
-      // Exact focal-point 2-finger pinch zoom (strictly 2 fingers -> 3+ fingers frozen safely!)
+      // Exact focal-point 2-finger pinch zoom with zero-jump handoff & pointer-swap guard
       const pinchZoom = Gesture.Pinch()
-        .onBegin((e) => {
+        .onBegin(() => {
           'worklet';
-          cancelAnimation(panX);
-          cancelAnimation(panY);
-          pinchStartZoom.value = userZoom.value;
-          pinchStartPanX.value = panX.value;
-          pinchStartPanY.value = panY.value;
-          pinchStartFocalX.value = e.focalX;
-          pinchStartFocalY.value = e.focalY;
-          wasPinchSV.value = false;
+          pinchAnchoredSV.value = false;
+          pinchScaleInitSV.value = false;
         })
         .onUpdate((e) => {
           'worklet';
-          if (e.numberOfPointers !== 2) return;
-          if (Math.abs(e.scale - 1) > 0.035) {
-            wasPinchSV.value = true;
+          if (
+            !Number.isFinite(e.focalX) ||
+            !Number.isFinite(e.focalY) ||
+            !Number.isFinite(e.scale) ||
+            e.scale <= 0.01
+          ) {
+            return;
           }
-          if (!wasPinchSV.value) return;
+          if (e.numberOfPointers !== 2) {
+            pinchAnchoredSV.value = false;
+            return;
+          }
+          isMultiTouchSV.value = true;
+
+          if (!pinchScaleInitSV.value) {
+            pinchScaleInitSV.value = true;
+            pinchInitScaleSV.value = Math.max(e.scale, 0.001);
+          }
+
+          if (!wasPinchSV.value) {
+            const initDelta = Math.abs(e.scale / pinchInitScaleSV.value - 1);
+            if (initDelta <= 0.035) return;
+            wasPinchSV.value = true;
+            panAnchoredSV.value = false;
+          }
+
+          // Re-anchor cleanly if OS reports a sudden focal jump (e.g., finger index swap)
+          if (
+            pinchAnchoredSV.value &&
+            (Math.abs(e.focalX - prevFocalXSV.value) > 120 ||
+              Math.abs(e.focalY - prevFocalYSV.value) > 120)
+          ) {
+            pinchAnchoredSV.value = false;
+          }
+
+          if (!pinchAnchoredSV.value) {
+            cancelAnimation(panX);
+            cancelAnimation(panY);
+            pinchAnchoredSV.value = true;
+            pinchStartZoom.value = userZoom.value;
+            pinchStartPanX.value = panX.value;
+            pinchStartPanY.value = panY.value;
+            pinchStartFocalX.value = e.focalX;
+            pinchStartFocalY.value = e.focalY;
+            pinchStartScaleSV.value = Math.max(e.scale, 0.001);
+            prevFocalXSV.value = e.focalX;
+            prevFocalYSV.value = e.focalY;
+            runOnJS(abortSingleGesture)();
+          }
+
           const updated = computePinchCameraUpdate({
             startZoom: pinchStartZoom.value,
             startPanX: pinchStartPanX.value,
@@ -1847,6 +1949,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             currFocalX: e.focalX,
             currFocalY: e.focalY,
             pinchScale: e.scale,
+            startScale: pinchStartScaleSV.value,
             fitScale: fitScaleSV.value,
             minZoom: MIN_ZOOM,
             maxZoom: MAX_ZOOM,
@@ -1854,10 +1957,20 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           userZoom.value = updated.zoom;
           panX.value = updated.panX;
           panY.value = updated.panY;
+          prevFocalXSV.value = e.focalX;
+          prevFocalYSV.value = e.focalY;
         })
-        .onEnd(() => {
+        .onFinalize(() => {
           'worklet';
-          runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+          const didZoom = wasPinchSV.value;
+          pinchAnchoredSV.value = false;
+          pinchScaleInitSV.value = false;
+          wasPinchSV.value = false;
+          isMultiTouchSV.value = false;
+          multiTouchEndTimeSV.value = nowWorkletMs();
+          if (didZoom) {
+            runOnJS(handleTwoFingerPanEnd)(0, 0, 0, 0, true);
+          }
         });
 
       // Crisp 2-finger tap Undo (strictly constrained so scrolling never triggers Undo)
@@ -1881,7 +1994,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       panY,
       twoFingerStartPanX,
       twoFingerStartPanY,
+      panAnchoredSV,
+      panBaseTxSV,
+      panBaseTySV,
       wasPinchSV,
+      isMultiTouchSV,
+      multiTouchEndTimeSV,
+      singleIgnoredSV,
       evaluatePullAddPage,
       userZoom,
       handleTwoFingerPanEnd,
@@ -1890,8 +2009,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       pinchStartPanY,
       pinchStartFocalX,
       pinchStartFocalY,
+      pinchAnchoredSV,
+      pinchScaleInitSV,
+      pinchInitScaleSV,
+      pinchStartScaleSV,
+      prevFocalXSV,
+      prevFocalYSV,
       fitScaleSV,
-      syncCameraSnapshotJS,
       onUndoShortcut,
     ]);
 

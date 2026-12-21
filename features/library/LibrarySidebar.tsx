@@ -14,6 +14,10 @@ import {
 } from 'react-native';
 import {
   BookOpen,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Clock,
   FileUp,
   Folder as FolderIcon,
@@ -22,10 +26,10 @@ import {
   Settings,
   Trash2,
 } from 'lucide-react-native';
-import type { Folder } from '../../data/models/types';
+import type { Folder, Notebook } from '../../data/models/types';
 import { HeartLogo } from '../../ui/components/HeartLogo';
 import { useTheme } from '../../ui/theme/ThemeProvider';
-import { radii, spacing, touchTarget, typography } from '../../ui/theme/tokens';
+import { NOTEBOOK_COVERS, radii, spacing, touchTarget, typography } from '../../ui/theme/tokens';
 import { hapticSelection } from '../../ui/utils/haptics';
 import type { LibrarySection } from './libraryStore';
 
@@ -33,10 +37,15 @@ interface LibrarySidebarProps {
   activeSection: LibrarySection;
   activeFolderId: string | null;
   folders: Folder[];
+  notebooks: Notebook[];
+  collapsedFolderIds: Record<string, boolean>;
   totalNotesCount: number;
   favoritesCount: number;
   trashCount: number;
   onSelectSection: (section: LibrarySection, folderId?: string | null) => void;
+  onToggleFolderCollapse: (folderId: string) => void;
+  onSetAllFoldersCollapsed: (collapsed: boolean) => void;
+  onOpenNotebook: (notebook: Notebook) => void;
   onCreateFolder: () => void;
   onImportPdf: () => void;
   onOpenSettings: () => void;
@@ -48,10 +57,15 @@ export function LibrarySidebar({
   activeSection,
   activeFolderId,
   folders,
+  notebooks,
+  collapsedFolderIds,
   totalNotesCount,
   favoritesCount,
   trashCount,
   onSelectSection,
+  onToggleFolderCollapse,
+  onSetAllFoldersCollapsed,
+  onOpenNotebook,
   onCreateFolder,
   onImportPdf,
   onOpenSettings,
@@ -70,6 +84,22 @@ export function LibrarySidebar({
     }
   }
 
+  const notebooksByFolder = new Map<string, Notebook[]>();
+  for (const nb of notebooks) {
+    if (nb.folderId) {
+      const list = notebooksByFolder.get(nb.folderId) ?? [];
+      list.push(nb);
+      notebooksByFolder.set(nb.folderId, list);
+    }
+  }
+
+  const collapsibleFolderIds = folders
+    .filter((f) => (childrenByParent.get(f.id)?.length ?? 0) > 0 || (notebooksByFolder.get(f.id)?.length ?? 0) > 0)
+    .map((f) => f.id);
+  const hasCollapsibleFolders = collapsibleFolderIds.length > 0;
+  const allCollapsibleCollapsed =
+    hasCollapsibleFolders && collapsibleFolderIds.every((id) => Boolean(collapsedFolderIds[id]));
+
   const handleSelect = (section: LibrarySection, folderId: string | null = null) => {
     void hapticSelection();
     onSelectSection(section, folderId);
@@ -78,17 +108,120 @@ export function LibrarySidebar({
   const renderFolderTree = (folder: Folder, depth: number) => {
     const isSelected = activeSection === 'folder' && activeFolderId === folder.id;
     const children = childrenByParent.get(folder.id) ?? [];
+    const folderNotebooks = notebooksByFolder.get(folder.id) ?? [];
+    const hasContent = children.length > 0 || folderNotebooks.length > 0;
+    const isCollapsed = Boolean(collapsedFolderIds[folder.id]);
+    const itemCount = children.length + folderNotebooks.length;
 
     return (
       <View key={folder.id}>
-        <SidebarRow
-          label={folder.name}
-          active={isSelected}
-          indent={depth * spacing.md}
-          icon={<FolderIcon size={18} color={folder.color} fill={`${folder.color}28`} />}
-          onPress={() => handleSelect('folder', folder.id)}
-        />
-        {children.map((child) => renderFolderTree(child, depth + 1))}
+        <View
+          style={[
+            styles.folderTreeRow,
+            {
+              paddingLeft: spacing.xs + depth * spacing.md,
+              backgroundColor: isSelected ? palette.accentSoft : 'transparent',
+              borderColor: isSelected ? palette.accentBorder : 'transparent',
+              borderWidth: isSelected ? 1 : 0,
+            },
+          ]}
+        >
+          {hasContent ? (
+            <Pressable
+              onPress={() => {
+                void hapticSelection();
+                onToggleFolderCollapse(folder.id);
+              }}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`${isCollapsed ? 'Expand' : 'Collapse'} folder ${folder.name}`}
+              style={({ pressed }) => [
+                styles.chevronBtn,
+                { backgroundColor: pressed ? palette.bgSubtle : 'transparent' },
+              ]}
+            >
+              {isCollapsed ? (
+                <ChevronRight size={16} color={palette.textSecondary} />
+              ) : (
+                <ChevronDown size={16} color={palette.textSecondary} />
+              )}
+            </Pressable>
+          ) : (
+            <View style={styles.chevronSpacer} />
+          )}
+
+          <Pressable
+            onPress={() => handleSelect('folder', folder.id)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSelected }}
+            style={({ pressed }) => [
+              styles.folderMainHit,
+              { opacity: pressed ? 0.8 : 1 },
+            ]}
+          >
+            <FolderIcon size={18} color={folder.color} fill={`${folder.color}28`} />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.rowLabel,
+                {
+                  color: isSelected ? palette.accent : palette.textPrimary,
+                  fontWeight: isSelected ? typography.weight.semibold : typography.weight.regular,
+                },
+              ]}
+            >
+              {folder.name}
+            </Text>
+            {itemCount > 0 ? (
+              <Text
+                style={[
+                  styles.countText,
+                  { color: isSelected ? palette.accent : palette.textSecondary },
+                ]}
+              >
+                {itemCount}
+              </Text>
+            ) : null}
+          </Pressable>
+        </View>
+
+        {hasContent && !isCollapsed ? (
+          <View>
+            {children.map((child) => renderFolderTree(child, depth + 1))}
+            {folderNotebooks.map((nb) => {
+              const coverColor = NOTEBOOK_COVERS[nb.coverId]?.primary ?? palette.accent;
+              return (
+                <Pressable
+                  key={nb.id}
+                  onPress={() => {
+                    void hapticSelection();
+                    onOpenNotebook(nb);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open notebook ${nb.title}`}
+                  style={({ pressed }) => [
+                    styles.folderNotebookRow,
+                    {
+                      paddingLeft: spacing.xs + (depth + 1) * spacing.md + 22,
+                      backgroundColor: pressed ? palette.bgSubtle : 'transparent',
+                    },
+                  ]}
+                >
+                  <View style={[styles.miniCoverDot, { backgroundColor: coverColor }]} />
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.folderNotebookTitle, { color: palette.textSecondary }]}
+                  >
+                    {nb.title}
+                  </Text>
+                  {nb.isFavorite ? (
+                    <Heart size={11} color={palette.accent} fill={palette.accent} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -174,20 +307,44 @@ export function LibrarySidebar({
         {/* Folders section */}
         <View style={styles.foldersHeader}>
           <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>FOLDERS</Text>
-          <Pressable
-            onPress={() => {
-              void hapticSelection();
-              onCreateFolder();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Create new folder"
-            style={({ pressed }) => [
-              styles.addFolderBtn,
-              { backgroundColor: pressed ? palette.bgSubtle : 'transparent' },
-            ]}
-          >
-            <FolderPlus size={18} color={palette.accent} />
-          </Pressable>
+          <View style={styles.foldersHeaderActions}>
+            {hasCollapsibleFolders ? (
+              <Pressable
+                onPress={() => {
+                  void hapticSelection();
+                  onSetAllFoldersCollapsed(!allCollapsibleCollapsed);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  allCollapsibleCollapsed ? 'Expand all folders' : 'Collapse all folders'
+                }
+                style={({ pressed }) => [
+                  styles.collapseAllBtn,
+                  { backgroundColor: pressed ? palette.bgSubtle : 'transparent' },
+                ]}
+              >
+                {allCollapsibleCollapsed ? (
+                  <ChevronsUpDown size={16} color={palette.textSecondary} />
+                ) : (
+                  <ChevronsDownUp size={16} color={palette.textSecondary} />
+                )}
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => {
+                void hapticSelection();
+                onCreateFolder();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Create new folder"
+              style={({ pressed }) => [
+                styles.addFolderBtn,
+                { backgroundColor: pressed ? palette.bgSubtle : 'transparent' },
+              ]}
+            >
+              <FolderPlus size={18} color={palette.accent} />
+            </Pressable>
+          </View>
         </View>
 
         {rootFolders.length === 0 ? (
@@ -334,12 +491,67 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xxs,
     paddingRight: spacing.xxs,
   },
+  foldersHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  collapseAllBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   addFolderBtn: {
     width: touchTarget.minSize,
     height: touchTarget.minSize,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  folderTreeRow: {
+    minHeight: touchTarget.minSize,
+    borderRadius: radii.md,
+    paddingRight: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: spacing.xxs,
+  },
+  chevronBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chevronSpacer: {
+    width: 18,
+  },
+  folderMainHit: {
+    flex: 1,
+    minHeight: touchTarget.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 2,
+  },
+  folderNotebookRow: {
+    minHeight: 36,
+    borderRadius: radii.sm,
+    paddingRight: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginBottom: 2,
+  },
+  miniCoverDot: {
+    width: 9,
+    height: 12,
+    borderRadius: 2.5,
+  },
+  folderNotebookTitle: {
+    fontSize: typography.size.caption + 1,
+    flex: 1,
   },
   emptyFoldersText: {
     fontSize: typography.size.caption,

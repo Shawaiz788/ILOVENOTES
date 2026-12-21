@@ -8,12 +8,14 @@
 import React from 'react';
 import {
   FlatList,
+  Image,
   Modal,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import Svg, { Circle, Line, Rect } from 'react-native-svg';
 import {
   ArrowDown,
   ArrowUp,
@@ -98,26 +100,81 @@ export function PageThumbnailsPanel({
             },
           ]}
         >
-          {/* Minimal visual template cue */}
-          {item.templateId === 'lined' || item.templateId === 'cornell' || item.templateId === 'todo' ? (
-            <View style={styles.previewLines}>
-              {[0, 1, 2, 3, 4].map((n) => (
-                <View key={n} style={[styles.previewLine, { backgroundColor: paper.lineColor }]} />
-              ))}
-            </View>
-          ) : item.templateId === 'grid' ? (
-            <View style={styles.previewLines}>
-              {[0, 1, 2, 3].map((n) => (
-                <View key={n} style={[styles.previewLine, { backgroundColor: paper.lineColor }]} />
-              ))}
-            </View>
-          ) : null}
+          {/* Real PDF bitmap thumbnail or crisp vector template ruling */}
+          {item.pdfImagePath ? (
+            <>
+              <Image
+                source={{ uri: item.pdfImagePath }}
+                style={StyleSheet.absoluteFill}
+                resizeMode="cover"
+              />
+              <View style={styles.pdfBadge}>
+                <Text style={styles.pdfBadgeText}>PDF</Text>
+              </View>
+            </>
+          ) : (
+            <Svg
+              width="100%"
+              height="100%"
+              viewBox="0 0 100 130"
+              style={StyleSheet.absoluteFill}
+            >
+              {item.templateId === 'lined' ? (
+                <>
+                  <Line x1={16} y1={8} x2={16} y2={122} stroke={paper.marginColor} strokeWidth={0.9} />
+                  {[22, 36, 50, 64, 78, 92, 106, 120].map((y) => (
+                    <Line key={y} x1={6} y1={y} x2={94} y2={y} stroke={paper.lineColor} strokeWidth={0.8} />
+                  ))}
+                </>
+              ) : item.templateId === 'cornell' ? (
+                <>
+                  <Line x1={6} y1={22} x2={94} y2={22} stroke={paper.marginColor} strokeWidth={1} />
+                  <Line x1={30} y1={22} x2={30} y2={106} stroke={paper.marginColor} strokeWidth={1} />
+                  <Line x1={6} y1={106} x2={94} y2={106} stroke={paper.marginColor} strokeWidth={1} />
+                  {[36, 50, 64, 78, 92].map((y) => (
+                    <Line key={y} x1={34} y1={y} x2={94} y2={y} stroke={paper.lineColor} strokeWidth={0.8} />
+                  ))}
+                </>
+              ) : item.templateId === 'grid' ? (
+                <>
+                  {[16, 32, 48, 64, 80].map((x) => (
+                    <Line key={`gx_${x}`} x1={x} y1={6} x2={x} y2={124} stroke={paper.lineColor} strokeWidth={0.7} />
+                  ))}
+                  {[18, 34, 50, 66, 82, 98, 114].map((y) => (
+                    <Line key={`gy_${y}`} x1={6} y1={y} x2={94} y2={y} stroke={paper.lineColor} strokeWidth={0.7} />
+                  ))}
+                </>
+              ) : item.templateId === 'dotted' ? (
+                [18, 36, 54, 72, 90, 108].flatMap((y) =>
+                  [16, 34, 52, 70, 86].map((x) => (
+                    <Circle key={`d_${x}_${y}`} cx={x} cy={y} r={1.25} fill={paper.lineColor} />
+                  )),
+                )
+              ) : item.templateId === 'todo' ? (
+                [24, 42, 60, 78, 96, 114].map((y) => (
+                  <React.Fragment key={`td_${y}`}>
+                    <Rect
+                      x={12}
+                      y={y - 5}
+                      width={7}
+                      height={7}
+                      rx={1.5}
+                      fill="none"
+                      stroke={paper.marginColor}
+                      strokeWidth={0.9}
+                    />
+                    <Line x1={25} y1={y} x2={90} y2={y} stroke={paper.lineColor} strokeWidth={0.85} />
+                  </React.Fragment>
+                ))
+              ) : null}
+            </Svg>
+          )}
 
           <View style={[styles.pageNumPill, { backgroundColor: active ? palette.accent : 'rgba(26,27,32,0.7)' }]}>
             <Text style={styles.pageNumText}>{index + 1}</Text>
           </View>
           {item.strokeCount > 0 ? (
-            <Text style={[styles.strokeBadge, { color: paper.defaultInk }]}>
+            <Text style={[styles.strokeBadge, { color: item.pdfImagePath ? '#FFFFFF' : paper.defaultInk }]}>
               {item.strokeCount} ink
             </Text>
           ) : null}
@@ -127,34 +184,38 @@ export function PageThumbnailsPanel({
         <View style={styles.cardActions}>
           <Pressable
             disabled={index === 0}
+            hitSlop={4}
             onPress={() => onMovePage(index, index - 1)}
             accessibilityLabel={`Move page ${index + 1} earlier`}
             style={[styles.miniBtn, { opacity: index === 0 ? 0.3 : 1 }]}
           >
-            <ArrowUp size={14} color={palette.textSecondary} />
+            <ArrowUp size={15} color={palette.textSecondary} />
           </Pressable>
           <Pressable
             disabled={index === pages.length - 1}
+            hitSlop={4}
             onPress={() => onMovePage(index, index + 1)}
             accessibilityLabel={`Move page ${index + 1} later`}
             style={[styles.miniBtn, { opacity: index === pages.length - 1 ? 0.3 : 1 }]}
           >
-            <ArrowDown size={14} color={palette.textSecondary} />
+            <ArrowDown size={15} color={palette.textSecondary} />
           </Pressable>
           <Pressable
+            hitSlop={4}
             onPress={() => onDuplicatePage(index)}
             accessibilityLabel={`Duplicate page ${index + 1}`}
             style={styles.miniBtn}
           >
-            <Copy size={14} color={palette.textSecondary} />
+            <Copy size={15} color={palette.textSecondary} />
           </Pressable>
           <Pressable
             disabled={pages.length <= 1}
+            hitSlop={4}
             onPress={() => onDeletePage(item.id)}
             accessibilityLabel={`Delete page ${index + 1}`}
             style={[styles.miniBtn, { opacity: pages.length <= 1 ? 0.3 : 1 }]}
           >
-            <Trash2 size={14} color={palette.danger} />
+            <Trash2 size={15} color={palette.danger} />
           </Pressable>
         </View>
       </View>
@@ -327,9 +388,24 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     marginTop: spacing.xs,
   },
+  pdfBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    backgroundColor: 'rgba(226, 85, 110, 0.92)',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: radii.xs,
+  },
+  pdfBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
   miniBtn: {
-    width: 32,
-    height: 32,
+    minWidth: 34,
+    minHeight: 34,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.sm,

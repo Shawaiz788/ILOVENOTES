@@ -57,6 +57,48 @@ const POSITION_OPTIONS: { id: FavoriteDockPosition; label: string }[] = [
   { id: 'bottom-right', label: 'Bottom Right' },
 ];
 
+function renderEffectBadge(effect: InkEffectId | undefined, color: string) {
+  if (!effect || effect === 'solid') return null;
+  if (effect === 'rainbow') {
+    return (
+      <View style={[styles.effectMiniBadge, { backgroundColor: '#FF3B5C', borderColor: '#FFD60A' }]} />
+    );
+  }
+  if (effect === 'neon') {
+    return (
+      <View style={[styles.effectMiniBadge, { backgroundColor: '#141626', borderColor: color }]} />
+    );
+  }
+  if (effect === 'glitter') {
+    return (
+      <View style={[styles.effectMiniBadge, { backgroundColor: '#FFE066', borderColor: '#FFFFFF' }]} />
+    );
+  }
+  if (effect === 'dotted' || effect === 'dashed') {
+    return (
+      <View
+        style={[
+          styles.effectMiniBadge,
+          { backgroundColor: 'transparent', borderColor: color, borderStyle: 'dashed' },
+        ]}
+      />
+    );
+  }
+  if (effect === 'outline') {
+    return (
+      <View style={[styles.effectMiniBadge, { backgroundColor: '#FFFFFF', borderColor: color }]} />
+    );
+  }
+  if (effect === 'shadow') {
+    return (
+      <View style={[styles.effectMiniBadge, { backgroundColor: '#475569', borderColor: color }]} />
+    );
+  }
+  return (
+    <View style={[styles.effectMiniBadge, { backgroundColor: '#8B5CF6', borderColor: color }]} />
+  );
+}
+
 export function FavoritePensDock({
   presets,
   position,
@@ -167,6 +209,7 @@ export function FavoritePensDock({
                     color={palette.textPrimary}
                     inkColor={preset.color}
                   />
+                  {renderEffectBadge(preset.inkEffect, preset.color)}
                   <View
                     style={[
                       styles.sizeDot,
@@ -319,6 +362,15 @@ const styles = StyleSheet.create({
     bottom: 3,
     right: 3,
     borderRadius: radii.pill,
+  },
+  effectMiniBadge: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
   },
   horizDivider: {
     width: 24,

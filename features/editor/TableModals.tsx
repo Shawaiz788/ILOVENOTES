@@ -60,6 +60,8 @@ export function InsertTableModal({ visible, onClose, onInsert }: InsertTableModa
   if (!visible) return null;
 
   const activeStyle = TABLE_STYLES[styleIdx] ?? TABLE_STYLES[0];
+  const previewRows = Math.min(rows, 5);
+  const previewCols = Math.min(cols, 5);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -85,6 +87,37 @@ export function InsertTableModal({ visible, onClose, onInsert }: InsertTableModa
           </View>
 
           <View style={styles.body}>
+            {/* Live Mini Table Preview */}
+            <View
+              style={[
+                styles.tablePreviewBox,
+                { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+              ]}
+            >
+              <View style={[styles.previewGrid, { borderColor: activeStyle.borderColor }]}>
+                {Array.from({ length: previewRows }).map((_, rIdx) => (
+                  <View key={rIdx} style={styles.previewRow}>
+                    {Array.from({ length: previewCols }).map((__, cIdx) => (
+                      <View
+                        key={cIdx}
+                        style={[
+                          styles.previewCell,
+                          {
+                            borderColor: activeStyle.borderColor,
+                            backgroundColor:
+                              headerRow && rIdx === 0 ? activeStyle.headerFill : '#FFFFFF',
+                          },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                ))}
+              </View>
+              <Text style={[styles.previewMeta, { color: palette.textSecondary }]}>
+                {rows} rows × {cols} columns · {activeStyle.label}
+                {rows > 5 || cols > 5 ? ' (scaled preview)' : ''}
+              </Text>
+            </View>
             <View style={styles.stepperRow}>
               <Text style={[styles.rowLabel, { color: palette.textPrimary }]}>Rows</Text>
               <View style={styles.stepperControls}>
@@ -346,6 +379,32 @@ const styles = StyleSheet.create({
   },
   body: {
     padding: spacing.lg,
+  },
+  tablePreviewBox: {
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.sm,
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  previewGrid: {
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: radii.xs,
+    overflow: 'hidden',
+  },
+  previewRow: {
+    flexDirection: 'row',
+  },
+  previewCell: {
+    flex: 1,
+    height: 15,
+    borderWidth: 0.5,
+  },
+  previewMeta: {
+    fontSize: 11,
+    marginTop: spacing.xs,
+    fontVariant: ['tabular-nums'],
   },
   stepperRow: {
     flexDirection: 'row',

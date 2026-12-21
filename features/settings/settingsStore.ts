@@ -105,8 +105,36 @@ export interface SettingsState extends PersistedSettingsPayload {
   removeFavoritePen: (id: string) => void;
   setFavoriteDockPosition: (pos: FavoriteDockPosition) => void;
   setShowFavoriteDock: (show: boolean) => void;
+  resetToDefaults: () => void;
   updateFeatureFlags: (patch: Partial<FeatureFlags>) => void;
 }
+
+export const DEFAULT_SETTINGS_PAYLOAD: PersistedSettingsPayload = {
+  themeMode: 'system',
+  accentColorId: 'rose',
+  deskToneId: 'linen',
+  toolbarPlacement: 'top',
+  smartDarkMode: false,
+  stylusOnlyMode: false,
+  autoDetectStylus: true,
+  leftHandedMode: false,
+  hapticsEnabled: true,
+  strokeSmoothingEnabled: true,
+  stabilizerLevel: 35,
+  holdToSmoothEnabled: true,
+  holdToSnapDelayMs: 460,
+  laserColor: '#FF2E54',
+  laserDurationMs: 900,
+  scribbleToEraseEnabled: true,
+  highlighterStraightAssist: true,
+  defaultPaperSize: 'a4',
+  defaultTemplateId: 'lined',
+  defaultPaperBackground: 'cream',
+  defaultViewMode: 'vertical',
+  favoritePens: DEFAULT_FAVORITE_PENS,
+  favoriteDockPosition: 'mid-left',
+  showFavoriteDock: true,
+};
 
 function extractPersisted(state: SettingsState): PersistedSettingsPayload {
   return {
@@ -143,6 +171,9 @@ function schedulePersist(state: SettingsState): void {
   persistTimer = setTimeout(() => {
     void notesDb.setSetting(SETTINGS_KEY, JSON.stringify(extractPersisted(state))).catch(() => {});
   }, 150);
+  if (typeof persistTimer === 'object' && persistTimer && 'unref' in persistTimer) {
+    (persistTimer as { unref: () => void }).unref();
+  }
 }
 
 export const useSettingsStore = create<SettingsState>((set, get) => {
@@ -292,6 +323,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
 
     setFavoriteDockPosition: (favoriteDockPosition) => update({ favoriteDockPosition }),
     setShowFavoriteDock: (showFavoriteDock) => update({ showFavoriteDock }),
+
+    resetToDefaults: () => {
+      const fresh: PersistedSettingsPayload = {
+        ...DEFAULT_SETTINGS_PAYLOAD,
+        favoritePens: DEFAULT_FAVORITE_PENS.map((p) => ({ ...p })),
+      };
+      set(fresh);
+      schedulePersist(get());
+    },
 
     updateFeatureFlags: (patch) =>
       set((state) => ({ featureFlags: { ...state.featureFlags, ...patch } })),

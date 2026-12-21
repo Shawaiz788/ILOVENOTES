@@ -25,6 +25,7 @@ import {
   Sparkles,
   Star,
 } from 'lucide-react-native';
+import { STABILIZER_PRESETS } from '../../engine/ink/smoothing';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
@@ -42,7 +43,9 @@ export interface QuickOptionsMenuProps {
   focusMode: boolean;
   stylusOnlyMode: boolean;
   strokeSmoothingEnabled: boolean;
+  stabilizerLevel?: number;
   holdToSmoothEnabled: boolean;
+  holdToSnapDelayMs?: number;
   scribbleToEraseEnabled: boolean;
   showFavoriteDock: boolean;
   onClose: () => void;
@@ -63,7 +66,9 @@ export function QuickOptionsMenu({
   focusMode,
   stylusOnlyMode,
   strokeSmoothingEnabled,
+  stabilizerLevel = 35,
   holdToSmoothEnabled,
+  holdToSnapDelayMs = 460,
   scribbleToEraseEnabled,
   showFavoriteDock,
   onClose,
@@ -77,6 +82,19 @@ export function QuickOptionsMenu({
   onOpenSettings,
 }: QuickOptionsMenuProps) {
   const { palette } = useTheme();
+  const stabilizerPresetLabel =
+    stabilizerLevel <= 0
+      ? 'Off'
+      : STABILIZER_PRESETS.reduce((best, p) =>
+          Math.abs(p.value - stabilizerLevel) < Math.abs(best.value - stabilizerLevel) ? p : best,
+        ).label;
+  const stabilizerSub = strokeSmoothingEnabled
+    ? `Stabilizer · ${stabilizerPresetLabel} (${stabilizerLevel}%)`
+    : 'Stabilizer · Off (raw pointer input)';
+  const holdSnapSub =
+    holdToSmoothEnabled && holdToSnapDelayMs > 0
+      ? `Hold to Snap · ${(holdToSnapDelayMs / 1000).toFixed(2)}s`
+      : 'Hold to Snap · Off';
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -162,7 +180,7 @@ export function QuickOptionsMenu({
             <QuickToggleRow
               icon={<Sparkles size={16} color={palette.textSecondary} />}
               title="Stroke Smoothing"
-              subtitle="Gentle anti-jitter for cleaner lines"
+              subtitle={stabilizerSub}
               value={strokeSmoothingEnabled}
               onChange={onToggleStrokeSmoothing}
             />
@@ -171,7 +189,7 @@ export function QuickOptionsMenu({
             <QuickToggleRow
               icon={<Shapes size={16} color={palette.textSecondary} />}
               title="Hold to Snap Shapes"
-              subtitle="Hold at stroke end for crisp geometry"
+              subtitle={holdSnapSub}
               value={holdToSmoothEnabled}
               onChange={onToggleHoldToSnap}
             />
