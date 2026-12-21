@@ -147,6 +147,24 @@ export interface ShapeObjectPayload {
   cornerRadius?: number;
 }
 
+export type StickerCategoryId =
+  | 'washi'
+  | 'study'
+  | 'sticky'
+  | 'planner'
+  | 'arrows'
+  | 'cute'
+  | 'badges';
+
+export interface StickerObjectPayload {
+  stickerId: string;
+  categoryId: StickerCategoryId;
+  label: string;
+  opacity?: number;
+  flipX?: boolean;
+  tintColor?: string | null;
+}
+
 export type FavoriteDockPosition =
   | 'top-left'
   | 'top-right'
