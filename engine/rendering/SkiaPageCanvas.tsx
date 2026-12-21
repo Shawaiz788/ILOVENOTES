@@ -118,6 +118,7 @@ import {
   adaptStrokeColorForSmartDark,
   getEffectivePaperPalette,
 } from './smartDarkMode';
+import { StickerSkiaNode } from './StickerSkiaNode';
 
 export interface SkiaCameraState {
   zoom: number;
@@ -332,6 +333,14 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
     () => selectedObjects.filter((o) => o.type === 'image'),
     [selectedObjects],
   );
+  const unselectedStickers = useMemo(
+    () => unselectedObjects.filter((o) => o.type === 'sticker'),
+    [unselectedObjects],
+  );
+  const selectedStickers = useMemo(
+    () => selectedObjects.filter((o) => o.type === 'sticker'),
+    [selectedObjects],
+  );
 
   return (
     <Group>
@@ -355,15 +364,19 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
       {/* Imported PDF page backdrop (when page originates from a PDF) */}
       {page.pdfImagePath ? (
         <SkiaPdfBackdropImage
+          key={page.pdfImagePath}
           uri={page.pdfImagePath}
           rect={rect}
           smartDarkMode={smartDarkMode}
         />
       ) : null}
 
-      {/* Unselected images under ink */}
+      {/* Unselected images & vector stickers under ink */}
       {unselectedImages.map((obj) => (
         <SkiaPageImageItem key={obj.id} obj={obj} rect={rect} />
+      ))}
+      {unselectedStickers.map((obj) => (
+        <StickerSkiaNode key={obj.id} obj={obj} rect={rect} />
       ))}
 
       {/* Unselected committed strokes */}
@@ -371,11 +384,14 @@ const SkiaSinglePageLayer = React.memo(function SkiaSinglePageLayer({
         <Picture picture={unselectedStrokesPicture} />
       </Group>
 
-      {/* Selected strokes & images inside live UI-thread Lasso preview Group! */}
-      {selectedImages.length > 0 || selectedStrokesPicture ? (
+      {/* Selected strokes, images & stickers inside live UI-thread Lasso preview Group! */}
+      {selectedImages.length > 0 || selectedStickers.length > 0 || selectedStrokesPicture ? (
         <Group transform={lassoPreviewTransform}>
           {selectedImages.map((obj) => (
             <SkiaPageImageItem key={obj.id} obj={obj} rect={rect} />
+          ))}
+          {selectedStickers.map((obj) => (
+            <StickerSkiaNode key={obj.id} obj={obj} rect={rect} />
           ))}
           {selectedStrokesPicture ? (
             <Group transform={[{ translateX: rect.x }, { translateY: rect.y }]}>
@@ -1032,7 +1048,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       const objs = objectsMapRef.current[pageId] ?? [];
       for (let i = objs.length - 1; i >= 0; i--) {
         const o = objs[i]!;
-        if (o.type !== 'image' && o.type !== 'table' && o.type !== 'shape') continue;
+        if (
+          o.type !== 'image' &&
+          o.type !== 'table' &&
+          o.type !== 'shape' &&
+          o.type !== 'sticker'
+        ) {
+          continue;
+        }
         const t = o.transform;
         if (
           localX >= t.x - 6 &&

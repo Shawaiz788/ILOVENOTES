@@ -37,6 +37,7 @@ import {
   Ruler,
   Shapes,
   Star,
+  Sticker,
   Table as TableIcon,
   Trash2,
 } from 'lucide-react-native';
@@ -80,6 +81,7 @@ interface EditorToolbarProps {
   rulerVisible: boolean;
   onToggleRuler: () => void;
   onInsertShape: () => void;
+  onInsertSticker: () => void;
   onInsertImage: () => void;
   onInsertTable: () => void;
   onToggleStylusOnly?: (nextValue: boolean) => void;
@@ -402,6 +404,7 @@ export function EditorToolbar({
   rulerVisible,
   onToggleRuler,
   onInsertShape,
+  onInsertSticker,
   onInsertImage,
   onInsertTable,
   onToggleStylusOnly,
@@ -657,6 +660,15 @@ export function EditorToolbar({
               }}
               accessibilityLabel="Insert customizable shape"
               icon={<Shapes size={19} color={palette.textPrimary} />}
+            />
+            <IconButton
+              testID="tool-stickers"
+              onPress={() => {
+                setPopover(null);
+                onInsertSticker();
+              }}
+              accessibilityLabel="Insert sticker"
+              icon={<Sticker size={19} color={palette.textPrimary} />}
             />
             <IconButton
               testID="tool-ruler"

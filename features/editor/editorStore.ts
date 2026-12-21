@@ -19,6 +19,7 @@ import type {
   PaperTemplateId,
   PenToolType,
   ShapeObjectPayload,
+  StickerObjectPayload,
   Stroke,
   TableObjectPayload,
   ToolType,
@@ -225,6 +226,16 @@ interface EditorState {
     pageId: string,
     objectId: string,
     patch: Partial<ShapeObjectPayload>,
+    nextTransform?: CanvasObject['transform'],
+  ) => void;
+  addStickerObject: (
+    payload: StickerObjectPayload,
+    size?: { width: number; height: number },
+  ) => void;
+  updateStickerPayload: (
+    pageId: string,
+    objectId: string,
+    patch: Partial<StickerObjectPayload>,
     nextTransform?: CanvasObject['transform'],
   ) => void;
   updateTableCell: (pageId: string, objectId: string, row: number, col: number, text: string) => void;
@@ -893,6 +904,63 @@ export const useEditorStore = create<EditorState>((set, get) => {
         beforeStrokes,
         afterObjects,
         'Edit Shape',
+      );
+    },
+
+    addStickerObject: (payload, size) => {
+      const { pages, currentPageIndex, strokesByPageId, objectsByPageId } = get();
+      const page = pages[currentPageIndex];
+      if (!page) return;
+      const width = Math.min(page.width - 48, Math.max(36, size?.width ?? 120));
+      const height = Math.min(page.height - 48, Math.max(24, size?.height ?? 120));
+      const obj: CanvasObject = {
+        id: createId('obj'),
+        type: 'sticker',
+        transform: {
+          x: (page.width - width) * 0.5,
+          y: Math.max(96, (page.height - height) * 0.34),
+          width,
+          height,
+          rotation: 0,
+        },
+        payload: { ...payload } as unknown as Record<string, unknown>,
+      };
+
+      const beforeStrokes = strokesByPageId[page.id] ?? [];
+      const beforeObjects = objectsByPageId[page.id] ?? [];
+      get().commitPageState(
+        page.id,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        [...beforeObjects, obj],
+        'Insert Sticker',
+      );
+      set({
+        selectedObject: { pageId: page.id, objectId: obj.id },
+        lassoSelection: null,
+      });
+    },
+
+    updateStickerPayload: (pageId, objectId, patch, nextTransform) => {
+      const beforeStrokes = get().strokesByPageId[pageId] ?? [];
+      const beforeObjects = get().objectsByPageId[pageId] ?? [];
+      const afterObjects = beforeObjects.map((o) => {
+        if (o.id !== objectId || o.type !== 'sticker') return o;
+        const curr = o.payload as unknown as StickerObjectPayload;
+        return {
+          ...o,
+          transform: nextTransform ?? o.transform,
+          payload: { ...curr, ...patch } as unknown as Record<string, unknown>,
+        };
+      });
+      get().commitPageState(
+        pageId,
+        beforeStrokes,
+        beforeObjects,
+        beforeStrokes,
+        afterObjects,
+        'Edit Sticker',
       );
     },
 

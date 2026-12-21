@@ -50,7 +50,11 @@ import {
   ZoomIn,
 } from 'lucide-react-native';
 import { persistPickedImage } from '../../data/storage/mediaStorage';
-import type { ImageObjectPayload, ShapeObjectPayload } from '../../data/models/types';
+import type {
+  ImageObjectPayload,
+  ShapeObjectPayload,
+  StickerObjectPayload,
+} from '../../data/models/types';
 import type { MultiPageWorldLayout } from '../../engine/gestures/cameraMath';
 import { DEFAULT_RULER_STATE, type RulerState } from '../../engine/gestures/rulerMath';
 import {
@@ -86,6 +90,7 @@ import { PageThumbnailsPanel } from './PageThumbnailsPanel';
 import { QuickOptionsMenu } from './QuickOptionsMenu';
 import { RulerOverlay } from './RulerOverlay';
 import { ShapeStudioModal } from './ShapeStudioModal';
+import { StickerLibraryModal } from './StickerLibraryModal';
 import { EditTableModal, InsertTableModal } from './TableModals';
 
 interface EditorScreenProps {
@@ -145,6 +150,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     addTableObject,
     addShapeObject,
     updateShapePayload,
+    addStickerObject,
+    updateStickerPayload,
     updateTableCell,
     updateTableStructure,
     deleteObject,
@@ -201,6 +208,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const [focusMode, setFocusMode] = useState(false);
   const [insertTableOpen, setInsertTableOpen] = useState(false);
   const [shapeStudioMode, setShapeStudioMode] = useState<null | 'insert' | 'edit'>(null);
+  const [stickerModalOpen, setStickerModalOpen] = useState(false);
   const [rulerState, setRulerState] = useState<RulerState>(DEFAULT_RULER_STATE);
   const [importingPdf, setImportingPdf] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
@@ -664,6 +672,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           rulerVisible={rulerState.visible}
           onToggleRuler={handleToggleRuler}
           onInsertShape={() => setShapeStudioMode('insert')}
+          onInsertSticker={() => setStickerModalOpen(true)}
           onInsertImage={handleInsertImagePrompt}
           onInsertTable={() => setInsertTableOpen(true)}
           onToggleStylusOnly={(isPenOnly) =>
@@ -820,6 +829,19 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   }}
                   onEditShape={() => setShapeStudioMode('edit')}
                   onRotateShape={() => {
+                    const t = activeDirectObject.obj.transform;
+                    updateObjectTransform(activeDirectObject.pageId, activeDirectObject.obj.id, {
+                      ...t,
+                      rotation: ((t.rotation ?? 0) + 45) % 360,
+                    });
+                  }}
+                  onFlipSticker={() => {
+                    const p = activeDirectObject.obj.payload as unknown as StickerObjectPayload;
+                    updateStickerPayload(activeDirectObject.pageId, activeDirectObject.obj.id, {
+                      flipX: !p?.flipX,
+                    });
+                  }}
+                  onRotateSticker={() => {
                     const t = activeDirectObject.obj.transform;
                     updateObjectTransform(activeDirectObject.pageId, activeDirectObject.obj.id, {
                       ...t,
@@ -1188,6 +1210,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             rulerVisible={rulerState.visible}
             onToggleRuler={handleToggleRuler}
             onInsertShape={() => setShapeStudioMode('insert')}
+            onInsertSticker={() => setStickerModalOpen(true)}
             onInsertImage={handleInsertImagePrompt}
             onInsertTable={() => setInsertTableOpen(true)}
             onToggleStylusOnly={(isPenOnly) =>
@@ -1350,6 +1373,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             addShapeObject(payload, size);
             showToast('Shape added — drag corners to resize or tap Style');
           }
+        }}
+      />
+
+      {/* Vector Sticker Studio Modal (70 curated stickers) */}
+      <StickerLibraryModal
+        visible={stickerModalOpen}
+        onClose={() => setStickerModalOpen(false)}
+        onSelectSticker={(payload, size) => {
+          addStickerObject(payload, size);
+          showToast(`Added ${payload.label}`);
         }}
       />
 

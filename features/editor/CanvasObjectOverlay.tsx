@@ -22,6 +22,7 @@ import {
   CopyPlus,
   Crop,
   Edit3,
+  FlipHorizontal2,
   Palette,
   Plus,
   RotateCw,
@@ -48,6 +49,8 @@ interface CanvasObjectOverlayProps {
   onRotateImage: () => void;
   onEditShape: () => void;
   onRotateShape: () => void;
+  onFlipSticker: () => void;
+  onRotateSticker: () => void;
   onEditTable: () => void;
   onAddTableRow: () => void;
   onAddTableCol: () => void;
@@ -69,6 +72,8 @@ export function CanvasObjectOverlay({
   onRotateImage,
   onEditShape,
   onRotateShape,
+  onFlipSticker,
+  onRotateSticker,
   onEditTable,
   onAddTableRow,
   onAddTableCol,
@@ -96,10 +101,11 @@ export function CanvasObjectOverlay({
 
   const isImage = object.type === 'image';
   const isShape = object.type === 'shape';
+  const isSticker = object.type === 'sticker';
   const shapeKind = isShape ? (object.payload as unknown as ShapeObjectPayload)?.kind : null;
-  const lockAspect = isImage || shapeKind === 'square' || shapeKind === 'circle';
-  const minW = isImage || isShape ? 36 : 120;
-  const minH = isImage || isShape ? 24 : 72;
+  const lockAspect = isImage || isSticker || shapeKind === 'square' || shapeKind === 'circle';
+  const minW = isImage || isShape || isSticker ? 36 : 120;
+  const minH = isImage || isShape || isSticker ? 24 : 72;
 
   const beginDrag = (mode: HandleMode, evt: GestureResponderEvent) => {
     dragRef.current = {
@@ -279,6 +285,31 @@ export function CanvasObjectOverlay({
                 accessibilityLabel="Rotate shape 45 degrees"
               >
                 <RotateCw size={15} color={palette.textPrimary} />
+              </Pressable>
+            </>
+          ) : isSticker ? (
+            <>
+              <Pressable
+                onPress={() => {
+                  void hapticSelection();
+                  onFlipSticker();
+                }}
+                style={styles.barBtn}
+                accessibilityLabel="Flip sticker horizontally"
+              >
+                <FlipHorizontal2 size={15} color={palette.accent} />
+                <Text style={[styles.barBtnText, { color: palette.accent }]}>Flip</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  void hapticSelection();
+                  onRotateSticker();
+                }}
+                style={styles.barBtn}
+                accessibilityLabel="Rotate sticker 45 degrees"
+              >
+                <RotateCw size={15} color={palette.textPrimary} />
+                <Text style={[styles.barBtnText, { color: palette.textPrimary }]}>45°</Text>
               </Pressable>
             </>
           ) : (

@@ -47,6 +47,7 @@ import {
   TOOL_DEFAULTS,
 } from '../../engine/ink/smoothing';
 import { PAPER_PALETTES } from '../../ui/theme/tokens';
+import { drawStickerOnPdfPage } from './stickerPdfDrawer';
 
 export interface PdfExportResult {
   fileUri: string | null;
@@ -183,6 +184,8 @@ export async function buildNotebookPdfBytes(
         await drawImageToPdf(pdfDoc, pdfPage, obj, effectivePageHeight);
       } else if (obj.type === 'shape') {
         drawShapeToPdf(pdfPage, obj, effectivePageHeight);
+      } else if (obj.type === 'sticker') {
+        drawStickerOnPdfPage(pdfPage, obj, effectivePageHeight, rgb, degrees);
       }
     }
 
