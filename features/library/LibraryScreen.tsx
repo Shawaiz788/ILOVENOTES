@@ -7,7 +7,7 @@
  * - Compact (<600dp / Split View): collapsible drawer + 2 column grid + thumb-zone FAB
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,16 +19,18 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowDownUp,
   BookOpen,
   ChevronDown,
   ChevronRight,
+  FileText,
   FileUp,
   Folder as FolderIcon,
   FolderPlus,
+  Frame,
   Heart,
   LayoutGrid,
   List as ListIcon,
@@ -59,7 +61,11 @@ import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 import { pickAndImportPdfAsNotebook } from '../pdf/pdfImporter';
 import { CreateFolderModal } from './CreateFolderModal';
 import { CreateNotebookModal } from './CreateNotebookModal';
-import { useLibraryStore, type LibrarySection } from './libraryStore';
+import {
+  useLibraryStore,
+  type LibrarySection,
+  type NotebookCardStyle,
+} from './libraryStore';
 import { LibrarySidebar } from './LibrarySidebar';
 import { NotebookActionSheet } from './NotebookActionSheet';
 
@@ -81,6 +87,12 @@ const SORT_CYCLE: { field: SortField; label: string }[] = [
   { field: 'title', label: 'Name' },
 ];
 
+const CARD_STYLE_CYCLE: { id: NotebookCardStyle; label: string }[] = [
+  { id: 'framed', label: 'Framed' },
+  { id: 'page', label: 'Page' },
+  { id: 'cover', label: 'Cover' },
+];
+
 export function LibraryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -93,10 +105,13 @@ export function LibraryScreen() {
     folders,
     notebooks,
     trashedNotebooks,
+    firstPageByNotebookId,
+    firstPageContentByPageId,
     activeSection,
     activeFolderId,
     collapsedFolderIds,
     viewMode,
+    cardStyle,
     sortField,
     sortDirection,
     searchQuery,
@@ -106,6 +121,7 @@ export function LibraryScreen() {
     toggleFolderCollapsed,
     setAllFoldersCollapsed,
     setViewMode,
+    setCardStyle,
     setSort,
     setSearchQuery,
     createFolder,
@@ -152,6 +168,15 @@ export function LibraryScreen() {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  // Refresh first-page previews whenever returning from the Editor
+  useFocusEffect(
+    useCallback(() => {
+      if (useLibraryStore.getState().isInitialized) {
+        void refresh();
+      }
+    }, [refresh]),
+  );
 
   useKeyboardShortcuts({
     onNew: () => setCreateNbOpen(true),
@@ -268,6 +293,12 @@ export function LibraryScreen() {
     setSort(next.field);
   };
 
+  const handleCycleCardStyle = () => {
+    const idx = CARD_STYLE_CYCLE.findIndex((s) => s.id === cardStyle);
+    const next = CARD_STYLE_CYCLE[(idx + 1) % CARD_STYLE_CYCLE.length]!;
+    setCardStyle(next.id);
+  };
+
   const handleConfirmEmptyTrash = () => {
     Alert.alert(
       'Empty Trash?',
@@ -308,6 +339,9 @@ export function LibraryScreen() {
   );
 
   const activeSortLabel = SORT_CYCLE.find((s) => s.field === sortField)?.label ?? 'Modified';
+  const activeCardStyleLabel =
+    CARD_STYLE_CYCLE.find((s) => s.id === cardStyle)?.label ?? 'Framed';
+  const CardStyleIcon = cardStyle === 'framed' ? Frame : cardStyle === 'page' ? FileText : BookOpen;
   const numColumns = viewMode === 'list' ? 1 : layout.libraryColumns;
 
   const sidebarNode = (
@@ -499,6 +533,9 @@ export function LibraryScreen() {
   );
 
   const renderNotebookItem = ({ item }: { item: Notebook }) => {
+    const firstPage = firstPageByNotebookId[item.id] ?? null;
+    const firstPageContent = firstPage ? firstPageContentByPageId[firstPage.id] ?? null : null;
+
     if (viewMode === 'list') {
       return (
         <Pressable
@@ -523,6 +560,11 @@ export function LibraryScreen() {
             <NotebookCover
               title={item.title}
               coverId={item.coverId}
+              cardStyle={cardStyle}
+              firstPage={firstPage}
+              firstPageContent={firstPageContent}
+              defaultBackground={item.defaultPaperBackground}
+              defaultTemplateId={item.defaultTemplateId}
               isFavorite={item.isFavorite}
               compact
             />
@@ -561,6 +603,11 @@ export function LibraryScreen() {
           <NotebookCover
             title={item.title}
             coverId={item.coverId}
+            cardStyle={cardStyle}
+            firstPage={firstPage}
+            firstPageContent={firstPageContent}
+            defaultBackground={item.defaultPaperBackground}
+            defaultTemplateId={item.defaultTemplateId}
             isFavorite={item.isFavorite}
             pageCount={item.pageCount ?? 1}
           />
@@ -627,6 +674,24 @@ export function LibraryScreen() {
           </View>
 
           <View style={styles.topActions}>
+            <Pressable
+              testID="library-card-style-btn"
+              onPress={() => {
+                void hapticSelection();
+                handleCycleCardStyle();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Display style: ${activeCardStyleLabel} (tap to switch)`}
+              style={[
+                styles.sortPill,
+                { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder },
+              ]}
+            >
+              <CardStyleIcon size={14} color={palette.accent} />
+              <Text style={[styles.sortPillText, { color: palette.accent }]}>
+                {activeCardStyleLabel}
+              </Text>
+            </Pressable>
             <IconButton
               icon={
                 viewMode === 'grid' ? (

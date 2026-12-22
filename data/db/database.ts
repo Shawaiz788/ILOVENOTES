@@ -93,6 +93,7 @@ export interface NotesDatabase {
 
   // Pages
   listPages(notebookId: string): Promise<PageMetadata[]>;
+  listFirstPages(): Promise<Record<string, PageMetadata>>;
   addPage(
     notebookId: string,
     options?: {
@@ -814,6 +815,23 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
     return rows.map(mapPage);
   }
 
+  async listFirstPages(): Promise<Record<string, PageMetadata>> {
+    const db = await this.ensureDb();
+    const rows = await db.getAllAsync<PageRow>(`
+      SELECT p.* FROM pages p
+      WHERE p.page_index = (
+        SELECT MIN(p2.page_index) FROM pages p2 WHERE p2.notebook_id = p.notebook_id
+      )
+    `);
+    const result: Record<string, PageMetadata> = {};
+    for (const row of rows) {
+      if (!result[row.notebook_id]) {
+        result[row.notebook_id] = mapPage(row);
+      }
+    }
+    return result;
+  }
+
   async addPage(
     notebookId: string,
     options?: {
@@ -1406,6 +1424,17 @@ class WebNotesDatabase implements NotesDatabase {
     return this.state.pages
       .filter((p) => p.notebookId === notebookId)
       .sort((a, b) => a.pageIndex - b.pageIndex);
+  }
+
+  async listFirstPages(): Promise<Record<string, PageMetadata>> {
+    const result: Record<string, PageMetadata> = {};
+    for (const page of this.state.pages) {
+      const existing = result[page.notebookId];
+      if (!existing || page.pageIndex < existing.pageIndex) {
+        result[page.notebookId] = page;
+      }
+    }
+    return result;
   }
 
   async addPage(

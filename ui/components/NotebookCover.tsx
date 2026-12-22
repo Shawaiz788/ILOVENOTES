@@ -1,13 +1,22 @@
 /**
- * Tactile stationery notebook cover card used in the Library grid/list.
- * Features a bound left spine, cream paper belly-band label, subtle page-edge
- * thickness, heart motif watermark, and favorite badge.
+ * Tactile stationery notebook card used in the Library grid/list.
+ * Supports 3 user-selectable display styles:
+ * - `framed` (default): Cover color & bound spine framing a live preview of Page 1.
+ * - `page`: Clean borderless full-bleed first-page preview.
+ * - `cover`: Classic cloth hardcover with paper belly-band title & heart watermark.
  */
 
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Heart } from 'lucide-react-native';
-import type { CoverStyleId } from '../../data/models/types';
+import type {
+  CoverStyleId,
+  PageContent,
+  PageMetadata,
+  PaperBackgroundId,
+  PaperTemplateId,
+} from '../../data/models/types';
+import type { NotebookCardStyle } from '../../features/library/libraryStore';
 import { useTheme } from '../theme/ThemeProvider';
 import {
   createSoftShadow,
@@ -16,10 +25,16 @@ import {
   spacing,
   typography,
 } from '../theme/tokens';
+import { FirstPagePreview } from './FirstPagePreview';
 
 interface NotebookCoverProps {
   title: string;
   coverId: CoverStyleId;
+  cardStyle?: NotebookCardStyle;
+  firstPage?: PageMetadata | null;
+  firstPageContent?: PageContent | null;
+  defaultBackground?: PaperBackgroundId;
+  defaultTemplateId?: PaperTemplateId;
   isFavorite?: boolean;
   pageCount?: number;
   compact?: boolean;
@@ -28,6 +43,11 @@ interface NotebookCoverProps {
 export function NotebookCover({
   title,
   coverId,
+  cardStyle = 'framed',
+  firstPage,
+  firstPageContent,
+  defaultBackground = 'cream',
+  defaultTemplateId = 'lined',
   isFavorite = false,
   pageCount,
   compact = false,
@@ -35,6 +55,109 @@ export function NotebookCover({
   const { palette } = useTheme();
   const theme = NOTEBOOK_COVERS[coverId] ?? NOTEBOOK_COVERS.rose_quartz;
 
+  // Style 2: Clean Full-Bleed First-Page Preview (no hardcover frame)
+  if (cardStyle === 'page') {
+    return (
+      <View style={[styles.outerWrap, createSoftShadow(palette, 'md')]}>
+        <View
+          style={[
+            styles.paperEdge,
+            {
+              backgroundColor: palette.mode === 'dark' ? '#DDD8CE' : '#FAF7F0',
+              borderColor: palette.border,
+            },
+          ]}
+        />
+        <View
+          style={[
+            styles.pageOnlyBody,
+            {
+              borderColor: palette.border,
+              backgroundColor: palette.bgSurface,
+            },
+          ]}
+        >
+          <FirstPagePreview
+            page={firstPage}
+            content={firstPageContent}
+            fallbackBackground={defaultBackground}
+            fallbackTemplateId={defaultTemplateId}
+            compact={compact}
+          />
+          {isFavorite ? (
+            <View style={styles.favoriteBadge} accessibilityLabel="Favorite notebook">
+              <Heart size={compact ? 11 : 13} color="#FFFFFF" fill="#FFFFFF" />
+            </View>
+          ) : null}
+          {!compact && typeof pageCount === 'number' ? (
+            <View style={styles.pageCountPill}>
+              <Text style={styles.pageCountPillText}>{pageCount}p</Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
+  // Style 1 (Default): Stationery Cover Framing the First Page Preview
+  if (cardStyle === 'framed') {
+    return (
+      <View style={[styles.outerWrap, createSoftShadow(palette, 'md')]}>
+        {/* Subtle stacked paper pages peeking on right edge */}
+        <View
+          style={[
+            styles.paperEdge,
+            {
+              backgroundColor: palette.mode === 'dark' ? '#DDD8CE' : '#FAF7F0',
+              borderColor: palette.border,
+            },
+          ]}
+        />
+        {/* Main hardcover frame */}
+        <View style={[styles.coverBody, { backgroundColor: theme.primary }]}>
+          {/* Bound cloth spine */}
+          <View style={[styles.spine, { backgroundColor: theme.spine }]} />
+
+          {/* Decorative subtle crease highlight */}
+          <View style={styles.spineCrease} />
+
+          {/* Recessed inner frame window showing Page 1 */}
+          <View
+            style={[
+              styles.frameWindowOuter,
+              compact && styles.frameWindowOuterCompact,
+            ]}
+          >
+            <View style={styles.frameWindowInner}>
+              <FirstPagePreview
+                page={firstPage}
+                content={firstPageContent}
+                fallbackBackground={defaultBackground}
+                fallbackTemplateId={defaultTemplateId}
+                compact={compact}
+              />
+            </View>
+          </View>
+
+          {/* Favorite heart badge */}
+          {isFavorite ? (
+            <View style={styles.favoriteBadge} accessibilityLabel="Favorite notebook">
+              <Heart size={compact ? 11 : 13} color="#FFFFFF" fill="#FFFFFF" />
+            </View>
+          ) : null}
+
+          {/* Compact page count badge */}
+          {!compact && typeof pageCount === 'number' ? (
+            <View style={styles.framedPagePill}>
+              <Text style={styles.pageCountPillText}>{pageCount}p</Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
+  // Style 3: Classic Stationery Cloth Cover
   return (
     <View style={[styles.outerWrap, createSoftShadow(palette, 'md')]}>
       {/* Subtle stacked paper pages peeking on right edge */}
@@ -181,5 +304,59 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: spacing.sm,
     right: spacing.sm,
+  },
+  pageOnlyBody: {
+    flex: 1,
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  frameWindowOuter: {
+    flex: 1,
+    marginLeft: '17%',
+    marginRight: '8%',
+    marginVertical: '9%',
+    borderRadius: radii.sm,
+    padding: 2,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  frameWindowOuterCompact: {
+    marginLeft: '17%',
+    marginRight: '8%',
+    marginVertical: '8%',
+    padding: 1,
+    borderRadius: radii.xs,
+  },
+  frameWindowInner: {
+    flex: 1,
+    borderRadius: radii.xs,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(26, 27, 32, 0.14)',
+  },
+  pageCountPill: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(26, 27, 32, 0.62)',
+  },
+  framedPagePill: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(26, 27, 32, 0.52)',
+  },
+  pageCountPillText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: typography.weight.semibold,
+    fontVariant: ['tabular-nums'],
   },
 });

@@ -6,12 +6,22 @@
 
 import { create } from 'zustand';
 import { notesDb, type CreateNotebookInput } from '../../data/db/database';
-import type { Folder, Notebook, SortDirection, SortField } from '../../data/models/types';
+import type {
+  Folder,
+  Notebook,
+  PageContent,
+  PageMetadata,
+  SortDirection,
+  SortField,
+} from '../../data/models/types';
+import { loadPageContent } from '../../data/storage/pageStorage';
 
 export type LibrarySection = 'all' | 'recents' | 'favorites' | 'trash' | 'folder';
 export type LibraryViewMode = 'grid' | 'list';
+export type NotebookCardStyle = 'framed' | 'page' | 'cover';
 
 const COLLAPSED_FOLDERS_KEY = 'collapsed_folders_v1';
+const CARD_STYLE_KEY = 'library_card_style_v1';
 
 interface LibraryState {
   isInitialized: boolean;
@@ -20,11 +30,14 @@ interface LibraryState {
   notebooks: Notebook[];
   trashedFolders: Folder[];
   trashedNotebooks: Notebook[];
+  firstPageByNotebookId: Record<string, PageMetadata>;
+  firstPageContentByPageId: Record<string, PageContent>;
 
   activeSection: LibrarySection;
   activeFolderId: string | null;
   collapsedFolderIds: Record<string, boolean>;
   viewMode: LibraryViewMode;
+  cardStyle: NotebookCardStyle;
   sortField: SortField;
   sortDirection: SortDirection;
   searchQuery: string;
@@ -35,6 +48,7 @@ interface LibraryState {
   toggleFolderCollapsed: (folderId: string) => void;
   setAllFoldersCollapsed: (collapsed: boolean) => void;
   setViewMode: (mode: LibraryViewMode) => void;
+  setCardStyle: (style: NotebookCardStyle) => void;
   setSort: (field: SortField, direction?: SortDirection) => void;
   setSearchQuery: (query: string) => void;
 
@@ -64,11 +78,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   notebooks: [],
   trashedFolders: [],
   trashedNotebooks: [],
+  firstPageByNotebookId: {},
+  firstPageContentByPageId: {},
 
   activeSection: 'all',
   activeFolderId: null,
   collapsedFolderIds: {},
   viewMode: 'grid',
+  cardStyle: 'framed',
   sortField: 'updatedAt',
   sortDirection: 'desc',
   searchQuery: '',
@@ -82,15 +99,21 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     try {
       await notesDb.init();
       try {
-        const rawCollapsed = await notesDb.getSetting(COLLAPSED_FOLDERS_KEY);
+        const [rawCollapsed, rawCardStyle] = await Promise.all([
+          notesDb.getSetting(COLLAPSED_FOLDERS_KEY),
+          notesDb.getSetting(CARD_STYLE_KEY),
+        ]);
         if (rawCollapsed) {
           const parsed = JSON.parse(rawCollapsed) as Record<string, boolean>;
           if (parsed && typeof parsed === 'object') {
             set({ collapsedFolderIds: parsed });
           }
         }
+        if (rawCardStyle === 'framed' || rawCardStyle === 'page' || rawCardStyle === 'cover') {
+          set({ cardStyle: rawCardStyle });
+        }
       } catch {
-        // Ignore corrupt persisted folder collapse state
+        // Ignore corrupt persisted library preferences
       }
       await get().refresh();
       set({ isInitialized: true });
@@ -100,16 +123,56 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   refresh: async () => {
-    const [allFolders, allNotebooks] = await Promise.all([
+    const [allFolders, allNotebooks, firstPages] = await Promise.all([
       notesDb.listFolders(true),
       notesDb.listNotebooks(true),
+      notesDb.listFirstPages(),
     ]);
+    const activeNotebooks = allNotebooks.filter((n) => n.deletedAt === null);
     set({
       folders: allFolders.filter((f) => f.deletedAt === null),
       trashedFolders: allFolders.filter((f) => f.deletedAt !== null),
-      notebooks: allNotebooks.filter((n) => n.deletedAt === null),
+      notebooks: activeNotebooks,
       trashedNotebooks: allNotebooks.filter((n) => n.deletedAt !== null),
+      firstPageByNotebookId: firstPages,
     });
+
+    // Hydrate first-page stroke/object previews asynchronously so library paints immediately
+    const existingCache = get().firstPageContentByPageId;
+    const pagesToLoad = activeNotebooks
+      .map((nb) => firstPages[nb.id])
+      .filter((pg): pg is PageMetadata => Boolean(pg))
+      .filter((pg) => {
+        const cached = existingCache[pg.id];
+        return !cached || cached.updatedAt < pg.updatedAt;
+      });
+
+    if (pagesToLoad.length > 0) {
+      const loadedEntries = await Promise.all(
+        pagesToLoad.map(async (pg) => {
+          try {
+            const content = await loadPageContent(pg.id);
+            return [pg.id, content] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const patch: Record<string, PageContent> = {};
+      for (const entry of loadedEntries) {
+        if (entry) {
+          patch[entry[0]] = entry[1];
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        set((state) => ({
+          firstPageContentByPageId: {
+            ...state.firstPageContentByPageId,
+            ...patch,
+          },
+        }));
+      }
+    }
   },
 
   setSection: (section, folderId = null) =>
@@ -144,6 +207,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }),
 
   setViewMode: (viewMode) => set({ viewMode }),
+
+  setCardStyle: (cardStyle) => {
+    set({ cardStyle });
+    void notesDb.setSetting(CARD_STYLE_KEY, cardStyle).catch(() => {});
+  },
 
   setSort: (field, direction) =>
     set((state) => {
