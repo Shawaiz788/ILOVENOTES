@@ -1,6 +1,6 @@
 /**
  * Page, View Mode & Export Options modal sheet for the Editor screen:
- * - Switch Vertical / Horizontal / Single-Page view modes
+ * - Switch Vertical / Horizontal view modes
  * - Change current page template & paper tone
  * - Rotate page 90°, Duplicate page, Add page
  * - Toggle Stylus-Only & Floating Favorite Pens Dock
@@ -71,7 +71,6 @@ const PAPER_BG_KEYS: PaperBackgroundId[] = ['cream', 'white', 'dark'];
 const VIEW_MODES: { id: ViewMode; label: string }[] = [
   { id: 'vertical', label: 'Vertical' },
   { id: 'horizontal', label: 'Horizontal' },
-  { id: 'single', label: 'Single' },
 ];
 
 export function PageOptionsSheet({

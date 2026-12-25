@@ -78,7 +78,6 @@ const PAPER_TONES: PaperBackgroundId[] = ['cream', 'white', 'dark'];
 const VIEW_MODES: { id: ViewMode; label: string }[] = [
   { id: 'vertical', label: 'Vertical' },
   { id: 'horizontal', label: 'Horizontal' },
-  { id: 'single', label: 'Single' },
 ];
 
 export function SettingsScreen() {

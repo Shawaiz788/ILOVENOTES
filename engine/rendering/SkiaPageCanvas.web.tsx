@@ -3,9 +3,9 @@
  * Native iOS and Android builds always use `SkiaPageCanvas.tsx` (GPU Skia).
  */
 
-import { PAGE_HINT_HEIGHT, pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
+import { AddPageFooter } from '../../ui/components/AddPageFooter';
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Pressable, Text, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Image as SvgImage, Line, Path, Rect } from 'react-native-svg';
 import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindow';
 import { createId } from '../../data/models/id';
@@ -404,8 +404,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       ? worldLayout.rects
       : bufferedPages(worldLayout.rects, first, last);
 
-    const hint = pageHintLayout(viewport.width, viewport.height, controlsBottom);
-    return (
+    return (<>
       <View
         style={[styles.container, { backgroundColor: canvasBgColor }]}
         onLayout={onLayout}
@@ -601,27 +600,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             </Svg>
           ) : null}
         </div>
-        {viewMode === 'vertical' && pages.length > 0 && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={onPullAddPage}
-            style={[styles.addPage, {
-              top: pageHintTop(originY + worldLayout.totalHeight * totalScale, viewport.height, hint.maxTop),
-              width: hint.width, backgroundColor: hintBackground,
-            }]}
-          >
-            <Text style={{ color: hintColor }}>+ Tap or swipe up to add Page {pages.length + 1}</Text>
-          </Pressable>
-        )}
       </View>
-    );
+      <AddPageFooter
+        width={viewport.width}
+        controlsBottom={controlsBottom}
+        color={hintColor}
+        background={hintBackground}
+        deskColor={canvasBgColor}
+        nextPage={pages.length + 1}
+        horizontal={viewMode === 'horizontal'}
+        onAdd={onPullAddPage}
+      />
+    </>);
   },
 );
 
 const styles = StyleSheet.create({
-  addPage: {
-    position: 'absolute', alignSelf: 'center', height: PAGE_HINT_HEIGHT, borderRadius: 12,
-    justifyContent: 'center', alignItems: 'center',
-  },
   container: { flex: 1, overflow: 'hidden' },
 });

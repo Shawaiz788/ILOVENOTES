@@ -26,7 +26,7 @@ interface FavoritePensDockProps {
   activeColor: string;
   activeWidth: number;
   activeInkEffect: InkEffectId;
-  toolbarAtBottom: boolean;
+  bottomOffset: number;
   onSelectPreset: (preset: FavoritePenPreset) => void;
   onAddCurrent: () => void;
   onRemovePreset: (id: string) => void;
@@ -95,7 +95,7 @@ export function FavoritePensDock({
   activeColor,
   activeWidth,
   activeInkEffect,
-  toolbarAtBottom,
+  bottomOffset,
   onSelectPreset,
   onAddCurrent,
   onRemovePreset,
@@ -109,7 +109,6 @@ export function FavoritePensDock({
 
   const containerPositionStyle: ViewStyle = (() => {
     const topOffset = spacing.sm;
-    const bottomOffset = (toolbarAtBottom ? 0 : insets.bottom) + 64;
     switch (position) {
       case 'top-left':
         return { top: topOffset, left: spacing.sm + insets.left };

@@ -226,6 +226,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
           const parsed = JSON.parse(raw) as Partial<PersistedSettingsPayload>;
           set({
             ...parsed,
+            // Older editor toggles saved single-page view as a scroll direction.
+            defaultViewMode: parsed.defaultViewMode === 'horizontal' ? 'horizontal' : 'vertical',
             favoritePens:
               Array.isArray(parsed.favoritePens) && parsed.favoritePens.length > 0
                 ? parsed.favoritePens

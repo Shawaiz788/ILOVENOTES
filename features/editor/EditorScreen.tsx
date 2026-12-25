@@ -43,7 +43,6 @@ import {
   Redo2,
   SlidersHorizontal,
   Sparkles,
-  Square,
   Trash2,
   Undo2,
   X,
@@ -64,6 +63,7 @@ import {
 } from '../../engine/rendering/SkiaPageCanvas';
 import { useKeyboardShortcuts } from '../../native/keyboardShortcuts';
 import { IconButton } from '../../ui/components/IconButton';
+import { pageHintLayout } from '../../ui/responsive/pageHint';
 import { useLayout } from '../../ui/responsive/useLayout';
 import { editorPalette } from './editorAppearance';
 import { useTheme } from '../../ui/theme/ThemeProvider';
@@ -446,12 +446,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
   const handleCycleViewMode = () => {
     void hapticSelection();
-    const next =
-      defaultViewMode === 'vertical'
-        ? 'horizontal'
-        : defaultViewMode === 'horizontal'
-          ? 'single'
-          : 'vertical';
+    const next = defaultViewMode === 'horizontal' ? 'vertical' : 'horizontal';
     setDefaultViewMode(next);
     showToast(
       next === 'vertical'
@@ -533,13 +528,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const safeWidth = layout.width - insets.left - insets.right;
   const stackHeader = safeWidth < 510;
   const hudBottom = (isToolbarTop ? insets.bottom : 0) + 12;
+  const workspaceWidth = canvasMeta?.viewport.width || layout.width;
+  const footer = pageHintLayout(workspaceWidth - insets.left - insets.right, hudBottom);
 
-  const ViewModeIcon =
-    defaultViewMode === 'vertical'
-      ? ArrowUpDown
-      : defaultViewMode === 'horizontal'
-        ? ArrowLeftRight
-        : Square;
+  const ViewModeIcon = defaultViewMode === 'horizontal' ? ArrowLeftRight : ArrowUpDown;
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bgCanvas }]}>
@@ -905,7 +897,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   activeColor={activeColor}
                   activeWidth={activeWidth}
                   activeInkEffect={activeInkEffect}
-                  toolbarAtBottom={!isToolbarTop}
+                  bottomOffset={footer.height}
                   onSelectPreset={applyFavoritePen}
                   onAddCurrent={() => {
                     const added = addFavoritePen(

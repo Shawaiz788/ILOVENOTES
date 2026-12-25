@@ -11,7 +11,7 @@
  * - Direct tap-to-select Images & Tables (even while using the Pen tool!) + cropped/rotated Skia images.
  */
 
-import { PAGE_HINT_HEIGHT, pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
+import { AddPageFooter } from '../../ui/components/AddPageFooter';
 import React, {
   useCallback,
   useEffect,
@@ -23,7 +23,6 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -47,8 +46,7 @@ import {
   type Transforms3d,
 } from '@shopify/react-native-skia';
 import { Gesture, GestureDetector, State } from 'react-native-gesture-handler';
-import Animated, {
-  useAnimatedStyle,
+import {
   useAnimatedReaction,
   cancelAnimation,
   runOnJS,
@@ -60,7 +58,6 @@ import Animated, {
   Easing,
   type DerivedValue,
 } from 'react-native-reanimated';
-import { Plus } from 'lucide-react-native';
 import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindow';
 import { createId } from '../../data/models/id';
 import type {
@@ -77,7 +74,7 @@ import type {
   ViewMode,
 } from '../../data/models/types';
 import type { ActiveLassoState, ActiveObjectSelection } from '../../features/editor/editorStore';
-import { radii, spacing, typography } from '../../ui/theme/tokens';
+import { radii, typography } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 import {
   clampPanToBounds,
@@ -471,9 +468,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     } = props;
 
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
-    const { width: hintWidth, maxTop, endPadding } = pageHintLayout(
-      viewport.width, viewport.height, controlsBottom,
-    );
     const [hasDetectedStylus, setHasDetectedStylus] = useState(false);
     const [pullAddReady, setPullAddReady] = useState(false);
     const [cameraSnapshot, setCameraSnapshot] = useState({ zoom: 1, panX: 0, panY: 0 });
@@ -1593,7 +1587,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
           if (!didAdd && viewport.width > 0) {
             const bounds = computeCameraBounds({
-              verticalEndPadding: endPadding,
               pageWidth: pageWidthSV.value,
               totalWidth: worldLayoutRef.current.totalWidth,
               totalHeight: worldLayoutRef.current.totalHeight,
@@ -1802,7 +1795,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         liveLassoSvg,
         onSelectObject,
         evaluatePullAddPage,
-        endPadding,
         pageWidthSV,
         panX,
         panY,
@@ -1839,7 +1831,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           setPullAddReady(false);
           if (viewport.width > 0) {
             const bounds = computeCameraBounds({
-              verticalEndPadding: endPadding,
               pageWidth: pageWidthSV.value,
               totalWidth: worldLayoutRef.current.totalWidth,
               totalHeight: worldLayoutRef.current.totalHeight,
@@ -1863,7 +1854,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
         if (!didAdd && viewport.width > 0) {
           const bounds = computeCameraBounds({
-            verticalEndPadding: endPadding,
             pageWidth: pageWidthSV.value,
             totalWidth: worldLayoutRef.current.totalWidth,
             totalHeight: worldLayoutRef.current.totalHeight,
@@ -1891,7 +1881,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
         }
       },
-      [evaluatePullAddPage, endPadding, pageWidthSV, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
+      [evaluatePullAddPage, pageWidthSV, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
     );
 
     // Keep all JS gesture callbacks behind a ref so `composedGesture` NEVER tears down
@@ -2339,14 +2329,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       smartDarkMode,
     ]);
 
-    const lastRect = worldLayout.rects[worldLayout.rects.length - 1];
-    const bottom = lastRect ? lastRect.y + lastRect.height : 0;
-    const addPageStyle = useAnimatedStyle(() => {
-      const pageEnd = panY.value + bottom * fitScaleSV.value * userZoom.value;
-      return { transform: [{ translateY: pageHintTop(pageEnd, viewport.height, maxTop) }] };
-    });
-
-    return (
+    return (<>
       <View
         style={[styles.container, { backgroundColor: canvasBgColor }]}
         onLayout={onLayout}
@@ -2578,26 +2561,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           </Canvas>
         </GestureDetector>
 
-        {/* Tappable "+ Add Page" ghost card cleanly resting after the last page */}
-        {viewMode === 'vertical' && lastRect && viewport.width > 0 ? (
-          <Animated.View style={[styles.addPageAnchor, addPageStyle]} pointerEvents="box-none">
-            <Pressable
-              onPress={() => {
-                void hapticImpact('light');
-                onPullAddPage();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Add Page ${pages.length + 1}`}
-              style={[styles.addPageGhostBtn, { width: hintWidth, backgroundColor: hintBackground }]}
-            >
-              <Plus size={16} color={hintColor} />
-              <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.addPageGhostText, { color: hintColor }]}>
-                {pullAddReady ? 'Release' : 'Tap or swipe up'} to add Page {pages.length + 1}
-              </Text>
-            </Pressable>
-          </Animated.View>
-        ) : null}
-
         {/* Pointer-transparent Table Cell Text Overlay */}
         {tableOverlays.map((tbl) => (
           <View
@@ -2632,19 +2595,19 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           </View>
         ))}
 
-        {/* Pull-to-add-page visual confirmation */}
-        {pullAddReady && viewMode === 'horizontal' ? (
-          <View pointerEvents="none" style={styles.pullBadgeWrap}>
-            <View style={styles.pullBadge}>
-              <Plus size={16} color="#FFFFFF" />
-              <Text style={styles.pullBadgeText}>
-                Release to add Page {pages.length + 1}
-              </Text>
-            </View>
-          </View>
-        ) : null}
       </View>
-    );
+      <AddPageFooter
+        width={viewport.width}
+        controlsBottom={controlsBottom}
+        color={hintColor}
+        background={hintBackground}
+        deskColor={canvasBgColor}
+        nextPage={pages.length + 1}
+        horizontal={viewMode === 'horizontal'}
+        ready={pullAddReady}
+        onAdd={onPullAddPage}
+      />
+    </>);
   },
 );
 
@@ -2669,27 +2632,6 @@ const styles = StyleSheet.create({
     color: 'rgba(26, 27, 32, 0.72)',
     fontVariant: ['tabular-nums'],
   },
-  addPageAnchor: {
-    position: 'absolute',
-    top: 0,
-    left: 16,
-    right: 16,
-    alignItems: 'center',
-  },
-  addPageGhostBtn: {
-    height: PAGE_HINT_HEIGHT,
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  addPageGhostText: {
-    flexShrink: 1,
-    fontSize: typography.size.caption,
-    fontWeight: typography.weight.semibold,
-  },
   tableTextBox: {
     position: 'absolute',
     overflow: 'hidden',
@@ -2702,26 +2644,5 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: 4,
     justifyContent: 'center',
-  },
-  pullBadgeWrap: {
-    position: 'absolute',
-    bottom: 72,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-  pullBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    backgroundColor: '#E2556E',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-  },
-  pullBadgeText: {
-    color: '#FFFFFF',
-    fontSize: typography.size.caption,
-    fontWeight: typography.weight.semibold,
   },
 });
