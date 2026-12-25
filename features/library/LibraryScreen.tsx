@@ -58,7 +58,8 @@ import {
   typography,
 } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
-import { pickAndImportPdfAsNotebook } from '../pdf/pdfImporter';
+import { importIncomingPdf, pickAndImportPdfAsNotebook } from '../pdf/pdfImporter';
+import { drainIncomingPdfs, useIncomingPdfs } from '../pdf/incomingPdfs';
 import { CreateFolderModal } from './CreateFolderModal';
 import { CreateNotebookModal } from './CreateNotebookModal';
 import {
@@ -102,6 +103,7 @@ export function LibraryScreen() {
 
   const {
     isLoading,
+    isInitialized,
     folders,
     notebooks,
     trashedNotebooks,
@@ -144,6 +146,30 @@ export function LibraryScreen() {
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [actionNotebook, setActionNotebook] = useState<Notebook | null>(null);
   const [importingPdf, setImportingPdf] = useState(false);
+
+  const pendingPdf = useIncomingPdfs(queue => queue[0]);
+  const hasIncoming = Boolean(pendingPdf);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isInitialized || !hasIncoming || importingPdf) return;
+      let lastId: string | undefined;
+      void drainIncomingPdfs(
+        async ({ uri, name }) => {
+          const notebook = await importIncomingPdf(uri, name);
+          lastId = notebook.id;
+        },
+        name => Alert.alert(
+          'Could not open PDF',
+          `Check that “${name}” is available, readable and not password protected.`,
+        ),
+      ).then(() => {
+        if (!lastId) return;
+        void refresh();
+        router.push(`/editor/${lastId}`);
+      });
+    }, [hasIncoming, importingPdf, isInitialized, refresh, router]),
+  );
 
   const handleImportPdf = async () => {
     if (importingPdf) return;
@@ -633,6 +659,21 @@ export function LibraryScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bgCanvas }]}>
+      {pendingPdf && !importingPdf && (
+        <Modal transparent animationType="fade" visible>
+          <View style={styles.importOverlay}>
+            <View style={[styles.importPanel, { backgroundColor: palette.bgSurface }]}>
+              <ActivityIndicator size="large" color={palette.accent} />
+              <Text style={{ color: palette.textPrimary, fontWeight: typography.weight.semibold }}>
+                Importing PDF…
+              </Text>
+              <Text numberOfLines={2} style={{ color: palette.textSecondary }}>
+                {pendingPdf.name}
+              </Text>
+            </View>
+          </View>
+        </Modal>
+      )}
       {/* Persistent Sidebar on Expanded Tablets / Desktop (>840dp) */}
       {layout.showPersistentSidebar ? (
         <View style={{ width: layout.sidebarWidth }}>{sidebarNode}</View>
@@ -986,6 +1027,19 @@ export function LibraryScreen() {
 }
 
 const styles = StyleSheet.create({
+  importOverlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  importPanel: {
+    alignItems: 'center',
+    maxWidth: '85%',
+    borderRadius: 20,
+    gap: spacing.sm,
+    padding: spacing.lg,
+  },
   root: {
     flex: 1,
     flexDirection: 'row',

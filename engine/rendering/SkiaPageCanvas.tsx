@@ -664,7 +664,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const activePointsRef = useRef<StrokePoint[]>([]);
     const activePageRectRef = useRef<PageWorldRect | null>(null);
     const strokeStartTimeRef = useRef<number>(0);
-    const lastPressureRef = useRef<number>(0.55);
     const activeModeRef = useRef<
       'draw' | 'erase' | 'lasso_draw' | 'lasso_move' | 'lasso_resize' | 'laser' | 'pan' | 'ignore'
     >('ignore');
@@ -1076,7 +1075,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     };
 
     const handleSingleBegin = useCallback(
-      (token: number, sx: number, sy: number, pointerType?: number) => {
+      (token: number, sx: number, sy: number, sampleTime: number, pointerType?: number) => {
         clearHoldTimer();
         activeStrokeTokenRef.current = token;
         cancelAnimation(panX);
@@ -1240,8 +1239,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         activeModeRef.current = 'draw';
         wasHeldSnappedKindRef.current = null;
         activeRulerEdgeRef.current = null;
-        strokeStartTimeRef.current = Date.now();
-        lastPressureRef.current = 0.55;
+        strokeStartTimeRef.current = sampleTime;
 
         let startLocal = localPt;
         if (rulerState.visible) {
@@ -1296,7 +1294,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     );
 
     const handleSingleUpdate = useCallback(
-      (token: number, sx: number, sy: number, tx: number, ty: number) => {
+      (token: number, sx: number, sy: number, tx: number, ty: number, sampleTime: number) => {
         if (token !== activeStrokeTokenRef.current) return;
         const mode = activeModeRef.current;
         if (mode === 'ignore') return;
@@ -1441,7 +1439,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
         const pts = activePointsRef.current;
         const prev = pts[pts.length - 1] ?? null;
-        const dt = Date.now() - strokeStartTimeRef.current;
+        const dt = sampleTime - strokeStartTimeRef.current;
 
         if (prev && targetLocal.x === prev.x && targetLocal.y === prev.y) return;
         // The newest point is always raw. Settle only its predecessor.
@@ -1455,9 +1453,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const pressure = simulatePressureFromVelocity(
           prev,
           { x: targetLocal.x, y: targetLocal.y, t: dt },
-          lastPressureRef.current,
+          prev?.pressure,
+          baseFit.scale * userZoom.value,
         );
-        lastPressureRef.current = pressure;
         pts.push({ x: targetLocal.x, y: targetLocal.y, pressure, tilt: 0, t: dt });
         updateLivePathWorld(pts, rect);
 
@@ -1478,6 +1476,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         panX,
         panY,
         userZoom,
+        baseFit.scale,
         evaluatePullAddPage,
         screenToWorld,
         liveLassoSvg,
@@ -1729,6 +1728,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             bbox: computeStrokeBBox(processedPoints, strokeWidth * 1.5),
             createdAt: strokeStartTimeRef.current || Date.now(),
             isStraight,
+            nibVersion: penTool === 'highlighter' ? undefined : 2,
             raw: isRawStroke ? true : undefined,
             inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
           });
@@ -1848,14 +1848,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     };
 
     const callSingleBegin = useCallback(
-      (token: number, sx: number, sy: number, pointerType?: number) => {
-        gestureHandlersRef.current.handleSingleBegin(token, sx, sy, pointerType);
+      (token: number, sx: number, sy: number, sampleTime: number, pointerType?: number) => {
+        gestureHandlersRef.current.handleSingleBegin(token, sx, sy, sampleTime, pointerType);
       },
       [],
     );
     const callSingleUpdate = useCallback(
-      (token: number, sx: number, sy: number, tx: number, ty: number) => {
-        gestureHandlersRef.current.handleSingleUpdate(token, sx, sy, tx, ty);
+      (token: number, sx: number, sy: number, tx: number, ty: number, sampleTime: number) => {
+        gestureHandlersRef.current.handleSingleUpdate(token, sx, sy, tx, ty, sampleTime);
       },
       [],
     );
@@ -1911,7 +1911,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           singleBeganSV.value = true;
           const token = singleTokenSV.value + 1;
           singleTokenSV.value = token;
-          runOnJS(callSingleBegin)(token, e.x, e.y, e.pointerType);
+          runOnJS(callSingleBegin)(token, e.x, e.y, nowWorkletMs(), e.pointerType);
         })
         .onUpdate((e) => {
           'worklet';
@@ -1930,6 +1930,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             e.y,
             e.translationX,
             e.translationY,
+            nowWorkletMs(),
           );
         })
         .onFinalize((e) => {

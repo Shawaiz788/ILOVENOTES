@@ -37,7 +37,7 @@ import {
   buildCenterlineSvgPath,
   buildVariableWidthOutline,
   outlineToSvgPath,
-  TOOL_DEFAULTS,
+  usesPenOutline,
 } from '../ink/smoothing';
 
 export function buildPaperPicture(
@@ -354,7 +354,6 @@ function drawCommittedStroke(
 ): void {
   if (stroke.points.length === 0) return;
 
-  const profile = TOOL_DEFAULTS[stroke.tool];
   const effect: InkEffectId = stroke.inkEffect ?? 'solid';
   const isSmartDarkInverted = smartDarkActive && page.background !== 'dark';
   const effectiveColor = adaptStrokeColorForSmartDark(
@@ -509,8 +508,10 @@ function drawCommittedStroke(
     paint.setBlendMode(stroke.blendMode === 'multiply' ? BlendMode.Multiply : BlendMode.SrcOver);
   }
 
-  if (profile.usesVariableWidth) {
-    const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool, isRawStroke);
+  if (usesPenOutline(stroke)) {
+    const outline = buildVariableWidthOutline(
+      stroke.points, stroke.width, stroke.tool, isRawStroke, stroke.nibVersion === 2,
+    );
     const svg = outlineToSvgPath(outline, !isRawStroke);
     if (!svg) return;
     const skPath = Skia.Path.MakeFromSVGString(svg);

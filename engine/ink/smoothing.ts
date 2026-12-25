@@ -7,7 +7,7 @@
  * by the Skia renderer, the vector PDF exporter, and Jest unit tests.
  */
 
-import type { BoundingBox, PenToolType, StrokePoint } from '../../data/models/types';
+import type { BoundingBox, PenToolType, Stroke, StrokePoint } from '../../data/models/types';
 
 export interface Point2D {
   x: number;
@@ -39,7 +39,7 @@ export const TOOL_DEFAULTS: Record<
     maxWidthFactor: 1.04,
     opacity: 1,
     blendMode: 'srcOver',
-    usesVariableWidth: false,
+    usesVariableWidth: true,
     smoothingStrength: 0.18,
   },
   brush: {
@@ -105,13 +105,16 @@ export function simulatePressureFromVelocity(
   prev: StrokePoint | null,
   curr: { x: number; y: number; t: number },
   lastPressure = 0.55,
+  screenScale = 1,
 ): number {
   if (!prev) return 0.55;
+  // Measure screen travel so zooming doesn't turn fast writing into heavy ink.
+  // Smooth width over time, independently of the coordinates and input rate.
   const dt = Math.max(curr.t - prev.t, 1);
-  const dist = distanceBetween(prev, curr);
-  const velocity = dist / dt;
-  const target = clamp(0.84 - velocity * 0.34, 0.28, 0.92);
-  return lastPressure * 0.72 + target * 0.28;
+  const speed = (distanceBetween(prev, curr) * screenScale) / dt;
+  const target = 0.18 + 0.72 / (1 + (speed / 0.48) ** 2);
+  const gain = 1 - Math.exp(-Math.min(dt, 40) / 24);
+  return lastPressure + (target - lastPressure) * gain;
 }
 
 /**
@@ -269,18 +272,84 @@ export function buildCenterlineSvgPath(points: StrokePoint[], raw = false): stri
   return raw ? buildRawCenterlineSvgPath(points) : buildSmoothCenterlineSvgPath(points);
 }
 
+export function usesPenOutline(stroke: Pick<Stroke, 'tool' | 'nibVersion'>): boolean {
+  return TOOL_DEFAULTS[stroke.tool].usesVariableWidth &&
+    (stroke.tool !== 'ballpoint' || stroke.nibVersion === 2);
+}
+
+// A fixed oblique nib, a steel ball, a flexible tip and dry graphite respond
+// differently even at the same nominal width and writing speed.
+function nibFactor(tool: PenToolType, pressure: number, dx: number, dy: number): number {
+  const load = pressure - 0.55;
+  switch (tool) {
+    case 'fountain': {
+      // Project an elliptical nib onto the stroke normal. Reversing the
+      // direction of travel across the same line preserves the nib angle.
+      const across = 0.5 * dx + 0.8660254 * dy;
+      return Math.sqrt(0.46 ** 2 + 1.6 * across ** 2) * (1 + 0.32 * load);
+    }
+    case 'ballpoint':
+      return 1 + 0.16 * load;
+    case 'brush':
+      return (1.04 + 1.1 * load) * (1 + 0.38 * dy);
+    case 'pencil':
+      return 0.94 + 0.38 * load;
+    case 'highlighter':
+      return 1;
+  }
+}
+
+// Break up the two graphite edges independently. A repeatable pattern along
+// the stroke keeps the texture steady during a pan, redraw or PDF export.
+function graphiteEdge(edge: Point2D[], seed: number, width: number): Point2D[] {
+  const result = [edge[0]!];
+  for (let i = 1; i < edge.length; i++) {
+    const a = edge[i - 1]!;
+    const b = edge[i]!;
+    const len = distanceBetween(a, b);
+    const steps = Math.min(24, Math.max(2, Math.ceil(len / 1.1)));
+    if (len < 0.01) continue;
+    for (let j = 1; j < steps; j++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const offset = (seed / 4294967296 - 0.5) * Math.min(1.1, width * 0.42);
+      result.push({
+        x: a.x + (b.x - a.x) * (j / steps) - (b.y - a.y) * offset / len,
+        y: a.y + (b.y - a.y) * (j / steps) + (b.x - a.x) * offset / len,
+      });
+    }
+    result.push(b);
+  }
+  return result;
+}
+
 export function buildVariableWidthOutline(
   rawPoints: StrokePoint[],
   baseWidth: number,
   tool: PenToolType,
   raw = false,
+  dynamicNib = true,
 ): Point2D[] {
   if (rawPoints.length === 0) return [];
 
   const profile = TOOL_DEFAULTS[tool];
-  const radiusFor = (p: StrokePoint, index: number, total: number): number => {
+  const travel: number[] = [0];
+  const radiusFor = (p: StrokePoint, index: number, total: number, dx = 1, dy = 0): number => {
     const pressure = clamp(p.pressure, 0.08, 1);
     const tiltFactor = 1 + Math.min(Math.abs(p.tilt), 1.0) * 0.22;
+    if (dynamicNib) {
+      if (total === 1) return Math.max(0.25, baseWidth * 0.5);
+      let factor = nibFactor(tool, pressure, dx, dy);
+      if (tool === 'brush' && total > 2) {
+        const length = travel[total - 1]!;
+        const at = travel[index]!;
+        const ramp = Math.max(0.001, Math.min(length * 0.42, baseWidth * 3.2));
+        const entry = clamp(at / (ramp * 0.65), 0, 1);
+        const exit = clamp((length - at) / ramp, 0, 1);
+        const strength = clamp(length / (baseWidth * 2), 0, 1);
+        factor *= 1 - strength * (0.5 * (1 - entry) ** 2 + 0.88 * (1 - exit) ** 2);
+      }
+      return Math.max(0.13, baseWidth * factor * tiltFactor * 0.5);
+    }
     let taper = 1;
     if (total >= 5 && (tool === 'fountain' || tool === 'brush')) {
       if (index === 0) taper = 0.82;
@@ -299,15 +368,36 @@ export function buildVariableWidthOutline(
   const minSegDist = raw ? Number.EPSILON : 0.25;
   const pts: StrokePoint[] = [rawPoints[0]!];
   for (let i = 1; i < rawPoints.length; i++) {
-    if (distanceBetween(pts[pts.length - 1]!, rawPoints[i]!) >= minSegDist) {
-      pts.push(rawPoints[i]!);
+    const a = pts[pts.length - 1]!;
+    const b = rawPoints[i]!;
+    const distance = distanceBetween(a, b);
+    if (distance < minSegDist) continue;
+    // Even fast two-sample flicks need enough cross sections for a brush tip.
+    if (dynamicNib && tool === 'brush') {
+      const steps = Math.min(12, Math.ceil(distance / Math.max(baseWidth, 1)));
+      for (let j = 1; j < steps; j++) {
+        const f = j / steps;
+        pts.push({
+          x: a.x + (b.x - a.x) * f,
+          y: a.y + (b.y - a.y) * f,
+          pressure: a.pressure + (b.pressure - a.pressure) * f,
+          tilt: a.tilt + (b.tilt - a.tilt) * f,
+          t: a.t + (b.t - a.t) * f,
+        });
+      }
     }
+    pts.push(b);
   }
   if (pts.length === 1) {
     const p = pts[0]!;
     return buildCirclePolygon(p, radiusFor(p, 0, 1), 10);
   }
 
+  if (dynamicNib && tool === 'brush') {
+    for (let i = 1; i < pts.length; i++) {
+      travel.push(travel[i - 1]! + distanceBetween(pts[i - 1]!, pts[i]!));
+    }
+  }
   const leftEdge: Point2D[] = [];
   const rightEdge: Point2D[] = [];
 
@@ -333,7 +423,7 @@ export function buildVariableWidthOutline(
 
     const nx = -dy;
     const ny = dx;
-    const r = radiusFor(curr, i, pts.length);
+    const r = radiusFor(curr, i, pts.length, dx, dy);
 
     leftEdge.push({ x: curr.x + nx * r, y: curr.y + ny * r });
     rightEdge.push({ x: curr.x - nx * r, y: curr.y - ny * r });
@@ -342,21 +432,25 @@ export function buildVariableWidthOutline(
   const lastPt = pts[pts.length - 1]!;
   const prevLast = pts[pts.length - 2]!;
   const endAngle = Math.atan2(lastPt.y - prevLast.y, lastPt.x - prevLast.x);
-  const endRadius = radiusFor(lastPt, pts.length - 1, pts.length);
+  const endRadius = radiusFor(lastPt, pts.length - 1, pts.length, Math.cos(endAngle), Math.sin(endAngle));
   const endCap = buildArcPoints(lastPt, endRadius, endAngle + Math.PI / 2, endAngle - Math.PI / 2, 4);
 
   const firstPt = pts[0]!;
   const nextFirst = pts[1]!;
   const startAngle = Math.atan2(nextFirst.y - firstPt.y, nextFirst.x - firstPt.x);
-  const startRadius = radiusFor(firstPt, 0, pts.length);
+  const startRadius = radiusFor(firstPt, 0, pts.length, Math.cos(startAngle), Math.sin(startAngle));
   const startCap = buildArcPoints(
     firstPt,
     startRadius,
     startAngle - Math.PI / 2,
-    startAngle + Math.PI / 2,
+    startAngle + Math.PI / 2 - (dynamicNib ? 2 * Math.PI : 0),
     4,
   );
 
+  if (dynamicNib && tool === 'pencil') {
+    return [...graphiteEdge(leftEdge, 17, baseWidth), ...endCap,
+      ...graphiteEdge(rightEdge, 71, baseWidth).reverse(), ...startCap];
+  }
   return [...leftEdge, ...endCap, ...rightEdge.reverse(), ...startCap];
 }
 

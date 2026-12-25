@@ -15,7 +15,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: 'com.ilovenotes.app',
     infoPlist: {
       UIApplicationSupportsMultipleScenes: true,
-      UISupportsDocumentBrowser: true,
+      CFBundleDocumentTypes: [
+        {
+          CFBundleTypeName: 'PDF Document',
+          CFBundleTypeRole: 'Viewer',
+          LSHandlerRank: 'Alternate',
+          LSItemContentTypes: ['com.adobe.pdf'],
+        },
+      ],
       LSSupportsOpeningDocumentsInPlace: true,
       NSPhotoLibraryUsageDescription:
         'I Love Notes accesses your photos so you can insert images directly onto your notebook pages.',

@@ -1,5 +1,6 @@
 import {
   stabilizeStroke,
+  usesPenOutline,
   buildCenterlineSvgPath,
   buildRawCenterlineSvgPath,
   buildSmoothCenterlineSvgPath,
@@ -227,5 +228,56 @@ describe('Stroke Smoothing, Ribbon Geometry, Eraser & Palm Rejection', () => {
         hasDetectedStylus: true,
       }),
     ).toBe('pan');
+  });
+});
+
+describe('Handwriting nibs', () => {
+  const line = (pressure = 0.55): StrokePoint[] =>
+    Array.from({ length: 21 }, (_, i) => ({ x: i * 3, y: 0, t: i * 8, pressure, tilt: 0 }));
+
+  test('same width and input give four distinct marks', () => {
+    const points = line();
+    const nibs = ['ballpoint', 'fountain', 'brush', 'pencil'] as const;
+    const paths = nibs.map(tool => outlineToSvgPath(buildVariableWidthOutline(points, 4, tool)));
+    expect(new Set(paths).size).toBe(4);
+    const vertical = points.map(p => ({ ...p, x: 0, y: p.x }));
+    const width = (tool: Stroke['tool'], pts: StrokePoint[]) => {
+      const edge = buildVariableWidthOutline(pts, 4, tool)[0]!;
+      return Math.hypot(edge.x, edge.y) * 2;
+    };
+    expect(width('fountain', vertical)).toBeGreaterThan(width('fountain', points) * 1.4);
+    expect(width('ballpoint', vertical)).toBeCloseTo(width('ballpoint', points));
+    const brush = buildVariableWidthOutline(points, 4, 'brush');
+    expect(brush[20]!.y).toBeLessThan(brush[10]!.y / 4);
+    expect(brush[0]!.y).toBeLessThan(brush[10]!.y);
+    const pencil = buildVariableWidthOutline(points, 4, 'pencil');
+    expect(pencil).toEqual(buildVariableWidthOutline(points, 4, 'pencil'));
+    expect(new Set(pencil.slice(0, 12).map(p => p.y)).size).toBeGreaterThan(4);
+  });
+
+  test('slower strokes gain weight, with more contrast on brush than ballpoint', () => {
+    const response = (tool: Stroke['tool']) => {
+      const radius = (p: number) => buildVariableWidthOutline(line(p), 4, tool)[10]!.y;
+      return radius(0.86) / radius(0.19);
+    };
+    for (const tool of ['brush', 'fountain', 'ballpoint', 'pencil'] as const) {
+      expect(response(tool)).toBeGreaterThan(1);
+    }
+    expect(response('ballpoint')).toBeLessThan(1.15);
+    expect(response('brush')).toBeGreaterThan(1.8);
+  });
+
+  test('screen speed is consistent across zoom and pointer sampling rates', () => {
+    const start = line()[0]!;
+    const p = simulatePressureFromVelocity(start, { x: 16, y: 0, t: 16 });
+    const half = simulatePressureFromVelocity(start, { x: 8, y: 0, t: 8 });
+    expect(simulatePressureFromVelocity(start, { x: 8, y: 0, t: 8 }, half)).toBeCloseTo(p);
+    expect(simulatePressureFromVelocity(start, { x: 8, y: 0, t: 16 }, 0.55, 2)).toBeCloseTo(p);
+  });
+
+  test('legacy ballpoint stays uniform and highlighter stays flat', () => {
+    expect(usesPenOutline({ tool: 'ballpoint' })).toBe(false);
+    expect(usesPenOutline({ tool: 'ballpoint', nibVersion: 2 })).toBe(true);
+    expect(usesPenOutline({ tool: 'highlighter', nibVersion: 2 })).toBe(false);
   });
 });

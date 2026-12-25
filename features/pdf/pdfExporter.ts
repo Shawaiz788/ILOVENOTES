@@ -44,7 +44,7 @@ import {
   buildCenterlineSvgPath,
   buildVariableWidthOutline,
   outlineToSvgPath,
-  TOOL_DEFAULTS,
+  usesPenOutline,
 } from '../../engine/ink/smoothing';
 import { PAPER_PALETTES } from '../../ui/theme/tokens';
 import { drawStickerOnPdfPage } from './stickerPdfDrawer';
@@ -498,7 +498,6 @@ function drawPaperTemplateToPdf(pdfPage: PDFPage, page: PageMetadata): void {
 function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): void {
   if (stroke.points.length === 0) return;
 
-  const profile = TOOL_DEFAULTS[stroke.tool];
   const effect = stroke.inkEffect ?? 'solid';
   const color = parseHexToPdfRgb(stroke.color);
   const blendMode = stroke.blendMode === 'multiply' ? BlendMode.Multiply : BlendMode.Normal;
@@ -578,8 +577,10 @@ function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): 
     return;
   }
 
-  if (profile.usesVariableWidth) {
-    const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool, stroke.raw);
+  if (usesPenOutline(stroke)) {
+    const outline = buildVariableWidthOutline(
+      stroke.points, stroke.width, stroke.tool, stroke.raw, stroke.nibVersion === 2,
+    );
     const svgPath = outlineToSvgPath(outline, !stroke.raw);
     if (!svgPath) return;
 

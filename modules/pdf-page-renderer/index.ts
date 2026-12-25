@@ -22,6 +22,7 @@ export interface RenderedPdfPageResult {
 }
 
 interface PdfPageRendererNative {
+  copyIncomingPdf?(sourceUri: string, destinationUri: string): Promise<void>;
   getPdfInfo(pdfUri: string): Promise<PdfDocumentInfo>;
   renderPage(
     pdfUri: string,
@@ -45,6 +46,12 @@ function getNativeModule(): PdfPageRendererNative | null {
 
 export function isNativePdfRendererAvailable(): boolean {
   return getNativeModule() !== null;
+}
+
+export async function copyIncomingPdf(sourceUri: string, destinationUri: string): Promise<void> {
+  const mod = getNativeModule();
+  if (!mod?.copyIncomingPdf) throw new Error('Install the latest iOS build to open PDFs.');
+  await mod.copyIncomingPdf(sourceUri, destinationUri);
 }
 
 export async function getPdfInfo(pdfUri: string): Promise<PdfDocumentInfo | null> {

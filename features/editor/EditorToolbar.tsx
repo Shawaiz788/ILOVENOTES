@@ -47,6 +47,7 @@ import {
   buildVariableWidthOutline,
   HOLD_SNAP_PRESETS,
   outlineToSvgPath,
+  simulatePressureFromVelocity,
   STABILIZER_PRESETS,
   TOOL_DEFAULTS,
 } from '../../engine/ink/smoothing';
@@ -387,16 +388,26 @@ const ERASER_SIZE_PRESETS = [
   { label: 'Large', radius: 32 },
 ];
 
-const PREVIEW_SAMPLE_POINTS: StrokePoint[] = Array.from({ length: 24 }, (_, i) => {
-  const frac = i / 23;
-  return {
-    x: 20 + frac * 260,
-    y: 26 + Math.sin(frac * Math.PI * 2.2) * 11,
-    pressure: 0.35 + 0.55 * Math.sin(frac * Math.PI),
-    tilt: 0.1,
-    t: i * 16,
-  };
-});
+// A connected handwriting sample with rising hairlines and slower downstrokes.
+function previewHandwriting(): StrokePoint[] {
+  const points: StrokePoint[] = [];
+  for (let i = 0; i <= 120; i++) {
+    const u = i / 120;
+    const angle = u * Math.PI * 8;
+    const lift = Math.sin(angle);
+    const point = {
+      x: 20 + u * 260 + 8 * lift,
+      y: 26 - 13 * lift,
+      t: i * 6 - 12 * lift,
+    };
+    const previous = points[i - 1];
+    const pressure = simulatePressureFromVelocity(previous ?? null, point, previous?.pressure);
+    points.push({ ...point, pressure, tilt: 0 });
+  }
+  return points;
+}
+
+const PREVIEW_SAMPLE_POINTS = previewHandwriting();
 
 export function EditorToolbar({
   mode,
@@ -938,7 +949,7 @@ export function EditorToolbar({
                             strokeWidth={Math.max(activePenWidth, 3.2)}
                             strokeLinecap="round"
                           />
-                          {PREVIEW_SAMPLE_POINTS.filter((_, i) => i % 2 === 1).map((pt, idx) => (
+                          {PREVIEW_SAMPLE_POINTS.filter((_, i) => i % 10 === 5).map((pt, idx) => (
                             <SvgCircle
                               key={idx}
                               cx={pt.x + (idx % 2 === 0 ? 1.5 : -1.5)}

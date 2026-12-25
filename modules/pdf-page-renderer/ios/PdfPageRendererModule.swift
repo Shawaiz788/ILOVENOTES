@@ -45,6 +45,36 @@ public final class PdfPageRendererModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PdfPageRenderer")
 
+    // Files and iCloud can hand us a security-scoped URL outside the sandbox.
+    // Coordinate the read while the grant is active, then use only our own copy.
+    AsyncFunction("copyIncomingPdf") { (sourceUri: String, destinationUri: String) in
+      guard let source = URL(string: sourceUri), source.isFileURL,
+            source.pathExtension.lowercased() == "pdf",
+            let destination = URL(string: destinationUri), destination.isFileURL else {
+        throw PdfRendererError.unableToOpenDocument
+      }
+      let granted = source.startAccessingSecurityScopedResource()
+      defer {
+        if granted { source.stopAccessingSecurityScopedResource() }
+      }
+
+      var coordinationError: NSError?
+      var copyError: Error?
+      NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
+        do {
+          try FileManager.default.copyItem(at: url, to: destination)
+        } catch {
+          copyError = error
+        }
+      }
+      if let error = coordinationError { throw error }
+      if let error = copyError { throw error }
+      guard let document = PDFDocument(url: destination), !document.isLocked, document.pageCount > 0 else {
+        try? FileManager.default.removeItem(at: destination)
+        throw PdfRendererError.unableToOpenDocument
+      }
+    }
+
     AsyncFunction("getPdfInfo") { (pdfUri: String) -> [String: Any] in
       let url = resolveFileURL(pdfUri)
       guard let doc = PDFDocument(url: url) else {

@@ -29,6 +29,7 @@ import { detectScribbleToErase } from '../ink/scribbleDetector';
 import {
   buildCenterlineSvgPath,
   buildVariableWidthOutline,
+  usesPenOutline,
   computeStrokeBBox,
   outlineToSvgPath,
   simulatePressureFromVelocity,
@@ -97,7 +98,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const activeModeRef = useRef<'draw' | 'erase' | 'lasso' | 'pan' | 'ignore'>('ignore');
     const panOriginRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
     const strokeStartRef = useRef(0);
-    const lastPressureRef = useRef(0.55);
+    const firstSampleTime = useRef(0);
     const eraseBeforeRef = useRef<Stroke[] | null>(null);
     const eraseCurrRef = useRef<Stroke[]>([]);
     const lastEraseRef = useRef<Point2D | null>(null);
@@ -230,7 +231,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
       activeModeRef.current = 'draw';
       strokeStartRef.current = Date.now();
-      lastPressureRef.current = 0.55;
+      firstSampleTime.current = e.timeStamp;
       setLivePoints([{ x: local.x, y: local.y, pressure: 0.55, tilt: 0, t: 0 }]);
     };
 
@@ -288,12 +289,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
         return;
       }
-      const dt = Date.now() - strokeStartRef.current;
+      const dt = e.timeStamp - firstSampleTime.current;
       setLivePoints((prev) => {
         const last = prev[prev.length - 1] ?? null;
         if (last && local.x === last.x && local.y === last.y) return prev;
-        const p = simulatePressureFromVelocity(last, { x: local.x, y: local.y, t: dt }, lastPressureRef.current);
-        lastPressureRef.current = p;
+        const p = simulatePressureFromVelocity(last, { x: local.x, y: local.y, t: dt }, last?.pressure, totalScale);
         return [...prev, { x: local.x, y: local.y, pressure: p, tilt: 0, t: dt }];
       });
     };
@@ -366,6 +366,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           bbox: computeStrokeBBox(pts, strokeWidth * 1.5),
           createdAt: strokeStartRef.current || Date.now(),
           isStraight,
+          nibVersion: penTool === 'highlighter' ? undefined : 2,
           raw: !isStraight && level <= 0 ? true : undefined,
           inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
         });
@@ -506,14 +507,16 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                       })}
 
                       {strokes.map((st) => {
-                        const prof = TOOL_DEFAULTS[st.tool];
                         const strokeCol = adaptStrokeColorForSmartDark(
                           st.color,
                           pageMeta.background,
                           smartDarkMode,
                         );
-                        if (prof.usesVariableWidth) {
-                          const d = outlineToSvgPath(buildVariableWidthOutline(st.points, st.width, st.tool, st.raw), !st.raw);
+                        if (usesPenOutline(st)) {
+                          const outline = buildVariableWidthOutline(
+                            st.points, st.width, st.tool, st.raw, st.nibVersion === 2,
+                          );
+                          const d = outlineToSvgPath(outline, !st.raw);
                           return <Path key={st.id} d={d} fill={strokeCol} opacity={st.opacity} />;
                         }
                         return (

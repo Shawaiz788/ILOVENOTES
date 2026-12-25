@@ -90,6 +90,8 @@ export interface Stroke {
   isStraight?: boolean;
   /** True when drawn with stabilizer off (0%) — renders exact raw polyline without B-spline smoothing */
   raw?: boolean;
+  /** Missing on older strokes, which keep their original pen geometry. */
+  nibVersion?: 2;
   /** Optional creative ink effect (Goodnotes 6 Dotted/Dashed + CollaNote Rainbow/Neon/Glitter/Shadow/Outline/Gradient) */
   inkEffect?: InkEffectId;
 }

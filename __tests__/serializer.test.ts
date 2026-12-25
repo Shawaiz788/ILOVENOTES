@@ -87,6 +87,7 @@ describe('Compact Delta Page Serializer (.ilnp)', () => {
           bbox: computeStrokeBBox(pts, 4),
           createdAt: 1700000001000,
           raw: true,
+          nibVersion: 2,
         },
         {
           id: 'stk_smooth',
@@ -105,6 +106,8 @@ describe('Compact Delta Page Serializer (.ilnp)', () => {
     const encoded = serializePageContent(page);
     const decoded = deserializePageContent(encoded, 'pg_raw');
     expect(decoded.strokes).toHaveLength(2);
+    expect(decoded.strokes[0]!.nibVersion).toBe(2);
+    expect(decoded.strokes[1]!.nibVersion).toBeUndefined();
     expect(decoded.strokes[0]!.raw).toBe(true);
     expect(decoded.strokes[1]!.raw).toBeUndefined();
   });

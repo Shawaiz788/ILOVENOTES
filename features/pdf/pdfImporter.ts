@@ -22,6 +22,7 @@ import {
   toPortableMediaPath,
 } from '../../data/storage/mediaPaths';
 import {
+  copyIncomingPdf,
   getPdfInfo,
   renderPdfPageToPng,
   type PdfPageDimensions,
@@ -245,12 +246,25 @@ export async function pickAndImportPdfAsNotebook(
   }
 
   const asset = picked.assets[0]!;
-  const persistedPdfUri = await persistPickedPdfFile(asset.uri);
+  return createPdfNotebook(await persistPickedPdfFile(asset.uri), asset.name, folderId);
+}
+
+export async function importIncomingPdf(uri: string, name: string): Promise<Notebook> {
+  const destination = new File(getPdfsDirectory(), `${createId('pdf')}.pdf`);
+  await copyIncomingPdf(uri, destination.uri);
+  return createPdfNotebook(destination.uri, name, null);
+}
+
+async function createPdfNotebook(
+  persistedPdfUri: string,
+  name: string,
+  folderId: string | null,
+): Promise<Notebook> {
   const portablePdfSourcePath = toPortableMediaPath(persistedPdfUri);
   const pageDims = await inspectPdfPages(persistedPdfUri);
 
   await notesDb.init();
-  const title = cleanPdfTitle(asset.name);
+  const title = cleanPdfTitle(name);
   const { notebook, firstPage } = await notesDb.createNotebook({
     title,
     coverId: 'midnight_ink',
