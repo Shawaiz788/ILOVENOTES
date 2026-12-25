@@ -10,7 +10,6 @@ interface Props {
   controlsBottom: number;
   color: string;
   background: string;
-  deskColor: string;
   nextPage: number;
   horizontal: boolean;
   ready?: boolean;
@@ -22,7 +21,6 @@ export function AddPageFooter({
   controlsBottom,
   color,
   background,
-  deskColor,
   nextPage,
   horizontal,
   ready,
@@ -39,10 +37,8 @@ export function AddPageFooter({
       style={[
         styles.footer,
         {
-          height: layout.height,
           paddingLeft: left,
           paddingRight: right,
-          backgroundColor: deskColor,
         },
       ]}
     >

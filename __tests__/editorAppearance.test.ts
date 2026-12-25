@@ -1,5 +1,5 @@
 import { editorPalette } from '../features/editor/editorAppearance';
-import { PAGE_HINT_HEIGHT, pageHintLayout } from '../ui/responsive/pageHint';
+import { PAGE_HINT_HEIGHT, pageHintLayout, pageHintOffset } from '../ui/responsive/pageHint';
 import { darkPalette, lightPalette } from '../ui/theme/tokens';
 
 describe('Editor controls', () => {
@@ -13,6 +13,14 @@ describe('Editor controls', () => {
       accentSoft: '#3b222a',
     });
     expect(editorPalette(lightPalette)).toMatchObject(lightPalette);
+  });
+
+  it('follows the last edge only while the button fits below it', () => {
+    expect(pageHintOffset(400, 600, 100)).toBe(400);
+    expect(pageHintOffset(500, 600, 100)).toBe(500);
+    for (const edge of [-1, 501, 800]) {
+      expect(pageHintOffset(edge, 600, 100)).toBeGreaterThan(600);
+    }
   });
 
   test.each([320, 390, 600, 739, 740, 768, 1024, 1366])(

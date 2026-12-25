@@ -3,6 +3,8 @@
  * Native iOS and Android builds always use `SkiaPageCanvas.tsx` (GPU Skia).
  */
 
+import { pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddPageFooter } from '../../ui/components/AddPageFooter';
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
@@ -404,7 +406,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       ? worldLayout.rects
       : bufferedPages(worldLayout.rects, first, last);
 
-    return (<>
+    const insets = useSafeAreaInsets();
+    const required = pageHintLayout(viewport.width - insets.left - insets.right, controlsBottom).height;
+    const finalRect = worldLayout.rects[worldLayout.rects.length - 1];
+    const lastBottom = finalRect ? finalRect.y + finalRect.height : 0;
+    const offset = pageHintOffset(originY + lastBottom * totalScale, viewport.height, required);
+    return (
       <View
         style={[styles.container, { backgroundColor: canvasBgColor }]}
         onLayout={onLayout}
@@ -600,21 +607,25 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             </Svg>
           ) : null}
         </div>
+        {finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
+          <View pointerEvents="box-none" style={[styles.hintAnchor, {top: offset}]}>
+            <AddPageFooter
+              width={viewport.width}
+              controlsBottom={controlsBottom}
+              color={hintColor}
+              background={hintBackground}
+              nextPage={pages.length + 1}
+              horizontal={viewMode === 'horizontal'}
+              onAdd={onPullAddPage}
+            />
+          </View>
+        ) : null}
       </View>
-      <AddPageFooter
-        width={viewport.width}
-        controlsBottom={controlsBottom}
-        color={hintColor}
-        background={hintBackground}
-        deskColor={canvasBgColor}
-        nextPage={pages.length + 1}
-        horizontal={viewMode === 'horizontal'}
-        onAdd={onPullAddPage}
-      />
-    </>);
+    );
   },
 );
 
 const styles = StyleSheet.create({
+  hintAnchor: { position: 'absolute', top: 0, left: 0, right: 0 },
   container: { flex: 1, overflow: 'hidden' },
 });

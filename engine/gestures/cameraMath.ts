@@ -172,6 +172,7 @@ export function findPageAtWorldPoint(
 }
 
 export interface CameraBoundsInput {
+  verticalEndPadding?: number;
   pageWidth?: number;
   totalWidth: number;
   totalHeight: number;
@@ -256,7 +257,8 @@ export function computeCameraBounds(input: CameraBoundsInput): CameraBounds {
     minPanY = centeredY - Math.max(64, input.viewportHeight * 0.2);
     maxPanY = centeredY + Math.max(64, input.viewportHeight * 0.2);
   } else {
-    minPanY = Math.min(padY, input.viewportHeight - contentH - padY);
+    const endPad = input.viewMode === 'vertical' ? Math.max(padY, input.verticalEndPadding ?? 0) : padY;
+    minPanY = Math.min(padY, input.viewportHeight - contentH - endPad);
     maxPanY = Math.max(padY, input.viewportHeight - contentH - padY);
   }
 
