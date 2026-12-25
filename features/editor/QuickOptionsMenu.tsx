@@ -81,7 +81,7 @@ export function QuickOptionsMenu({
   onToggleFavoriteDock,
   onOpenSettings,
 }: QuickOptionsMenuProps) {
-  const { palette } = useTheme();
+  const { palette, isDark, setThemeMode } = useTheme();
   const stabilizerPresetLabel =
     stabilizerLevel <= 0
       ? 'Off'
@@ -128,7 +128,13 @@ export function QuickOptionsMenu({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.listContent}
           >
-            {/* Hero Smart Dark Mode Highlight Row */}
+            <QuickToggleRow
+              icon={<MoonStar size={16} color={palette.textSecondary} />}
+              title="Dark interface"
+              subtitle="Change menus and toolbars. Paper stays the same."
+              value={isDark}
+              onChange={(dark) => setThemeMode(dark ? 'dark' : 'light')}
+            />
             <View
               style={[
                 styles.heroRow,
@@ -143,7 +149,7 @@ export function QuickOptionsMenu({
               </View>
               <View style={styles.rowTextWrap}>
                 <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>
-                  Smart Dark Mode
+                  Dark paper
                 </Text>
                 <Text style={[styles.rowSub, { color: palette.textSecondary }]}>
                   Inverts light paper &amp; dark ink on-screen (keeps PDF normal)

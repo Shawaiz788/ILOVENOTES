@@ -257,30 +257,27 @@ export function clampPanToBounds(
 
 export interface PullAddPageInput {
   viewMode: ViewMode;
-  currentPageIndex: number;
   pageCount: number;
-  zoom: number;
   wasPinch: boolean;
   dragDeltaX: number;
   dragDeltaY: number;
-  overscrollX: number;
-  overscrollY: number;
+  viewport: { width: number; height: number };
+  layout: { totalWidth: number; totalHeight: number };
+  panX: number;
+  panY: number;
+  scale: number;
 }
 
-/**
- * Bulletproof guard for Pull-to-Add-Page:
- * Only returns true when the user is ALREADY viewing the last page, is NOT
- * pinching/zooming out, and deliberately drags past the end of the last page.
- */
+// The selected page follows the viewport center and can lag behind a drag.
+// Measure the actual end of the notebook in screen points at every zoom.
 export function shouldTriggerPullAddPage(input: PullAddPageInput): boolean {
-  if (input.viewMode === 'single') return false;
-  if (input.pageCount <= 0) return false;
-  if (input.currentPageIndex !== input.pageCount - 1) return false;
-  if (input.wasPinch) return false;
-  if (input.zoom < 0.85 || input.zoom > 1.18) return false;
-
-  if (input.viewMode === 'vertical') {
-    return input.dragDeltaY <= -95 && input.overscrollY >= 78;
-  }
-  return input.dragDeltaX <= -95 && input.overscrollX >= 78;
+  if (input.viewMode === 'single' || input.pageCount <= 0 || input.wasPinch) return false;
+  const vertical = input.viewMode === 'vertical';
+  const along = vertical ? input.dragDeltaY : input.dragDeltaX;
+  const across = vertical ? input.dragDeltaX : input.dragDeltaY;
+  const { viewport, layout, scale, panX, panY } = input;
+  const beyond = vertical
+    ? viewport.height - 96 - (panY + layout.totalHeight * scale)
+    : viewport.width - 64 - (panX + layout.totalWidth * scale);
+  return along <= -80 && -along > Math.abs(across) && beyond >= 48;
 }

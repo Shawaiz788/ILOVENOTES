@@ -413,14 +413,21 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     }
   }, [importingPdf, appendImportedPdfPages, showToast]);
 
+  const addingPageRef = useRef(false);
   const handlePullAddPage = useCallback(async () => {
-    const added = await appendNewPage();
-    if (added) {
-      const nextIdx = useEditorStore.getState().pages.length - 1;
-      setTimeout(() => {
-        canvasRef.current?.scrollToPage(nextIdx);
-      }, 60);
-      showToast(`Added Page ${nextIdx + 1}`);
+    if (addingPageRef.current) return;
+    addingPageRef.current = true;
+    try {
+      const added = await appendNewPage();
+      if (added) {
+        const nextIdx = useEditorStore.getState().pages.length - 1;
+        setTimeout(() => canvasRef.current?.scrollToPage(nextIdx), 60);
+        showToast(`Added Page ${nextIdx + 1}`);
+      }
+    } catch {
+      showToast('Could not add a page. Please try again.');
+    } finally {
+      addingPageRef.current = false;
     }
   }, [appendNewPage, showToast]);
 

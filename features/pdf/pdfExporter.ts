@@ -41,7 +41,7 @@ import {
 } from '../../data/storage/mediaPaths';
 import { buildShapeSvgPath } from '../../engine/ink/shapes';
 import {
-  buildSmoothCenterlineSvgPath,
+  buildCenterlineSvgPath,
   buildVariableWidthOutline,
   outlineToSvgPath,
   TOOL_DEFAULTS,
@@ -504,7 +504,7 @@ function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): 
   const blendMode = stroke.blendMode === 'multiply' ? BlendMode.Multiply : BlendMode.Normal;
 
   if (effect === 'dotted' || effect === 'dashed') {
-    const svgPath = buildSmoothCenterlineSvgPath(stroke.points);
+    const svgPath = buildCenterlineSvgPath(stroke.points, stroke.raw);
     if (!svgPath) return;
     pdfPage.drawSvgPath(svgPath, {
       x: 0,
@@ -524,7 +524,7 @@ function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): 
   }
 
   if (effect === 'neon') {
-    const svgPath = buildSmoothCenterlineSvgPath(stroke.points);
+    const svgPath = buildCenterlineSvgPath(stroke.points, stroke.raw);
     if (!svgPath) return;
     pdfPage.drawSvgPath(svgPath, {
       x: 0,
@@ -557,7 +557,7 @@ function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): 
   }
 
   if (effect === 'outline') {
-    const svgPath = buildSmoothCenterlineSvgPath(stroke.points);
+    const svgPath = buildCenterlineSvgPath(stroke.points, stroke.raw);
     if (!svgPath) return;
     pdfPage.drawSvgPath(svgPath, {
       x: 0,
@@ -579,8 +579,8 @@ function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): 
   }
 
   if (profile.usesVariableWidth) {
-    const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool);
-    const svgPath = outlineToSvgPath(outline);
+    const outline = buildVariableWidthOutline(stroke.points, stroke.width, stroke.tool, stroke.raw);
+    const svgPath = outlineToSvgPath(outline, !stroke.raw);
     if (!svgPath) return;
 
     pdfPage.drawSvgPath(svgPath, {
@@ -594,7 +594,7 @@ function drawStrokeToPdf(pdfPage: PDFPage, stroke: Stroke, pageHeight: number): 
     return;
   }
 
-  const svgPath = buildSmoothCenterlineSvgPath(stroke.points);
+  const svgPath = buildCenterlineSvgPath(stroke.points, stroke.raw);
   if (!svgPath) return;
 
   pdfPage.drawSvgPath(svgPath, {

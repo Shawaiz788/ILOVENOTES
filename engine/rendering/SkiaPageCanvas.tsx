@@ -45,7 +45,8 @@ import {
   type Transforms3d,
 } from '@shopify/react-native-skia';
 import { Gesture, GestureDetector, State } from 'react-native-gesture-handler';
-import {
+import Animated, {
+  useAnimatedStyle,
   cancelAnimation,
   runOnJS,
   useDerivedValue,
@@ -101,14 +102,15 @@ import {
 } from '../ink/lasso';
 import { detectScribbleToErase } from '../ink/scribbleDetector';
 import {
-  applyPostStrokeStabilization,
+  buildVariableWidthOutline,
+  outlineToSvgPath,
   buildRawCenterlineSvgPath,
   buildSmoothCenterlineSvgPath,
   computeStrokeBBox,
   simulatePressureFromVelocity,
   smoothOrSnapHeldStroke,
   snapToStraightLine,
-  stabilizeLivePoint,
+  stabilizeInteriorPoint,
   TOOL_DEFAULTS,
   type HoldSnapKind,
   type Point2D,
@@ -667,7 +669,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       'draw' | 'erase' | 'lasso_draw' | 'lasso_move' | 'lasso_resize' | 'laser' | 'pan' | 'ignore'
     >('ignore');
     const activeRulerEdgeRef = useRef<-1 | 1 | null>(null);
-    const lastRawLocalRef = useRef<Point2D | null>(null);
+    const previousRawPointRef = useRef<Point2D | null>(null);
     const laserTrailsRef = useRef<LaserTrail[]>([]);
     const activeLaserIdRef = useRef<string | null>(null);
     const laserRafRef = useRef<number | null>(null);
@@ -836,23 +838,17 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         wasPinch: boolean,
         triggerIfReady: boolean,
       ): boolean => {
-        const totalScale = baseFit.scale * z;
-        const { totalWidth, totalHeight } = worldLayoutRef.current;
-        const bottomScreenY = py + totalHeight * totalScale;
-        const rightScreenX = px + totalWidth * totalScale;
-        const overscrollY = viewport.height - 96 - bottomScreenY;
-        const overscrollX = viewport.width - 64 - rightScreenX;
-
         const ready = shouldTriggerPullAddPage({
           viewMode,
-          currentPageIndex: currentPageIdxRef.current,
           pageCount: pagesCountRef.current,
-          zoom: z,
           wasPinch,
           dragDeltaX,
           dragDeltaY,
-          overscrollX,
-          overscrollY,
+          viewport,
+          layout: worldLayoutRef.current,
+          scale: baseFit.scale * z,
+          panX: px,
+          panY: py,
         });
 
         setPullAddReady(ready && !triggerIfReady);
@@ -863,7 +859,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
         return false;
       },
-      [baseFit.scale, viewport.width, viewport.height, viewMode, onPullAddPage],
+      [baseFit.scale, viewport, viewMode, onPullAddPage],
     );
 
     const scrollToPageInternal = useCallback(
@@ -939,6 +935,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
     }, []);
 
+    const liveOutline = isPenTool(tool) && TOOL_DEFAULTS[tool].usesVariableWidth &&
+      !['neon', 'outline', 'dotted', 'dashed'].includes(inkEffect);
     const updateLivePathWorld = useCallback(
       (localPts: StrokePoint[], rect: PageWorldRect, forceSmooth = false) => {
         if (localPts.length === 0) {
@@ -958,11 +956,18 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
         const worldPts = localPts.map((p) => ({ ...p, x: p.x + ox, y: p.y + oy }));
         const useRawPath = !forceSmooth && (!strokeSmoothingEnabled || stabilizerLevel <= 0);
+        if (liveOutline && isPenTool(tool)) {
+          liveSvgPath.value = outlineToSvgPath(
+            buildVariableWidthOutline(worldPts, strokeWidth, tool, useRawPath),
+            !useRawPath,
+          );
+          return;
+        }
         liveSvgPath.value = useRawPath
           ? buildRawCenterlineSvgPath(worldPts)
           : buildSmoothCenterlineSvgPath(worldPts);
       },
-      [liveSvgPath, tool, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
+      [liveSvgPath, tool, liveOutline, strokeWidth, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
     );
 
     const scheduleHoldToSnap = useCallback(() => {
@@ -1004,13 +1009,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           return;
         }
         clearHoldTimer();
+        setPullAddReady(false);
         activeStrokeTokenRef.current = 0;
         activeModeRef.current = 'ignore';
         activePointsRef.current = [];
         lassoPointsRef.current = [];
         wasHeldSnappedKindRef.current = null;
         activeRulerEdgeRef.current = null;
-        lastRawLocalRef.current = null;
+        previousRawPointRef.current = null;
         tapCandidateRef.current = null;
         liveSvgPath.value = '';
         liveLassoSvg.value = '';
@@ -1250,7 +1256,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           }
         }
 
-        lastRawLocalRef.current = startLocal;
+        previousRawPointRef.current = startLocal;
         holdAnchorPtRef.current = startLocal;
         activePointsRef.current = [
           { x: startLocal.x, y: startLocal.y, pressure: 0.55, tilt: 0, t: 0 },
@@ -1433,31 +1439,26 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           };
         }
 
-        lastRawLocalRef.current = targetLocal;
         const pts = activePointsRef.current;
         const prev = pts[pts.length - 1] ?? null;
         const dt = Date.now() - strokeStartTimeRef.current;
 
-        // Real-time velocity-adaptive stabilizer (strictly bypassed when stabilizer is 0%/Off or snapped to ruler)
-        const isRawMode = !strokeSmoothingEnabled || stabilizerLevel <= 0;
-        const effectiveStab = activeRulerEdgeRef.current !== null || isRawMode ? 0 : stabilizerLevel;
-        const stabilized =
-          effectiveStab <= 0
-            ? targetLocal
-            : stabilizeLivePoint(prev, targetLocal, prev ? dt - prev.t : 16, effectiveStab);
-
-        const minStep = effectiveStab <= 0 ? 0.1 : 0.35;
-        if (prev && Math.hypot(stabilized.x - prev.x, stabilized.y - prev.y) < minStep) {
-          return;
+        if (prev && targetLocal.x === prev.x && targetLocal.y === prev.y) return;
+        // The newest point is always raw. Settle only its predecessor.
+        if (prev && pts.length >= 2 && previousRawPointRef.current && strokeSmoothingEnabled &&
+            stabilizerLevel > 0 && activeRulerEdgeRef.current === null) {
+          pts[pts.length - 1] = stabilizeInteriorPoint(
+            previousRawPointRef.current, prev, targetLocal, stabilizerLevel,
+          );
         }
-
+        previousRawPointRef.current = prev;
         const pressure = simulatePressureFromVelocity(
           prev,
-          { x: stabilized.x, y: stabilized.y, t: dt },
+          { x: targetLocal.x, y: targetLocal.y, t: dt },
           lastPressureRef.current,
         );
         lastPressureRef.current = pressure;
-        pts.push({ x: stabilized.x, y: stabilized.y, pressure, tilt: 0, t: dt });
+        pts.push({ x: targetLocal.x, y: targetLocal.y, pressure, tilt: 0, t: dt });
         updateLivePathWorld(pts, rect);
 
         if (
@@ -1674,30 +1675,15 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const rawPoints = activePointsRef.current;
           const wasSnappedKind = wasHeldSnappedKindRef.current;
           const usedRuler = activeRulerEdgeRef.current !== null;
-          const finalRawPt = lastRawLocalRef.current;
           activePointsRef.current = [];
           wasHeldSnappedKindRef.current = null;
           activeRulerEdgeRef.current = null;
-          lastRawLocalRef.current = null;
+          previousRawPointRef.current = null;
           liveSvgPath.value = '';
 
           if (rawPoints.length === 0 || !isPenTool(tool)) return;
 
           const isRawMode = !strokeSmoothingEnabled || stabilizerLevel <= 0;
-
-          // Endpoint catch-up when strong fluid stabilization lagged slightly behind pen lift
-          if (!wasSnappedKind && !usedRuler && !isRawMode && stabilizerLevel > 25 && finalRawPt && rawPoints.length > 1) {
-            const last = rawPoints[rawPoints.length - 1]!;
-            if (Math.hypot(finalRawPt.x - last.x, finalRawPt.y - last.y) > 2) {
-              rawPoints.push({
-                x: last.x + (finalRawPt.x - last.x) * 0.65,
-                y: last.y + (finalRawPt.y - last.y) * 0.65,
-                pressure: last.pressure,
-                tilt: 0,
-                t: Date.now() - strokeStartTimeRef.current,
-              });
-            }
-          }
 
           if (scribbleToEraseEnabled && tool !== 'highlighter' && wasSnappedKind === null && !usedRuler) {
             const existing = strokesMapRef.current[rect.pageId] ?? [];
@@ -1727,15 +1713,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           } else if (penTool === 'highlighter' && highlighterStraightAssist && rawPoints.length >= 2) {
             processedPoints = snapToStraightLine(rawPoints);
             isStraight = true;
-          } else if (!isRawMode) {
-            processedPoints = applyPostStrokeStabilization(
-              rawPoints,
-              stabilizerLevel,
-              profile.smoothingStrength,
-            );
           } else {
-            processedPoints = rawPoints.slice();
-            isRawStroke = true;
+            processedPoints = rawPoints;
+            isRawStroke = isRawMode;
           }
 
           onCommitStroke(rect.pageId, {
@@ -2029,7 +2009,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           if (wasMulti) {
             multiTouchEndTimeSV.value = nowWorkletMs();
           }
-          if (didPan) {
+          if (didPan && e.state === STATE_CANCELLED) {
+            runOnJS(callTwoFingerPanEnd)(0, 0, 0, 0, true);
+          } else if (didPan) {
             runOnJS(callTwoFingerPanEnd)(dx, dy, e.velocityX, e.velocityY, false);
           }
         });
@@ -2067,6 +2049,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             const initDelta = Math.abs(e.scale / pinchInitScaleSV.value - 1);
             if (initDelta <= 0.035) return;
             wasPinchSV.value = true;
+            runOnJS(setPullAddReady)(false);
             panAnchoredSV.value = false;
           }
 
@@ -2268,9 +2251,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       smartDarkMode,
     ]);
 
-    // Subtle page margin labels & tappable "+ Add Page" ghost card at the end of scroll
-    const totalScaleScreen = baseFit.scale * cameraSnapshot.zoom;
-    const lastRect = worldLayout.rects[worldLayout.rects.length - 1] ?? null;
+    const lastRect = worldLayout.rects[worldLayout.rects.length - 1];
+    const bottom = lastRect ? lastRect.y + lastRect.height : 0;
+    const addPageStyle = useAnimatedStyle(() => ({
+      transform: [{ translateY: panY.value + bottom * fitScaleSV.value * userZoom.value + 12 }],
+    }));
 
     return (
       <View
@@ -2329,7 +2314,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                   ) : (
                     <Path
                       path={activeSkPath}
-                      style="stroke"
+                      style={liveOutline ? 'fill' : 'stroke'}
                       color={
                         inkEffect === 'rainbow' && tool !== 'highlighter'
                           ? '#FF4D9D'
@@ -2506,26 +2491,22 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
         {/* Tappable "+ Add Page" ghost card cleanly resting after the last page */}
         {viewMode === 'vertical' && lastRect && viewport.width > 0 ? (
-          <Pressable
-            onPress={() => {
-              void hapticImpact('light');
-              onPullAddPage();
-            }}
-            accessibilityLabel={`Add Page ${pages.length + 1}`}
-            style={[
-              styles.addPageGhostBtn,
-              {
-                top: cameraSnapshot.panY + (lastRect.y + lastRect.height + 16) * totalScaleScreen,
-                left: cameraSnapshot.panX + lastRect.x * totalScaleScreen,
-                width: Math.max(160, lastRect.width * totalScaleScreen),
-              },
-            ]}
-          >
-            <Plus size={16} color="#E2556E" />
-            <Text style={styles.addPageGhostText}>
-              Tap or pull down to add Page {pages.length + 1}
-            </Text>
-          </Pressable>
+          <Animated.View style={[styles.addPageAnchor, addPageStyle]} pointerEvents="box-none">
+            <Pressable
+              onPress={() => {
+                void hapticImpact('light');
+                onPullAddPage();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Add Page ${pages.length + 1}`}
+              style={styles.addPageGhostBtn}
+            >
+              <Plus size={16} color="#E2556E" />
+              <Text style={styles.addPageGhostText}>
+                Tap or swipe up to add Page {pages.length + 1}
+              </Text>
+            </Pressable>
+          </Animated.View>
         ) : null}
 
         {/* Pointer-transparent Table Cell Text Overlay */}
@@ -2599,8 +2580,16 @@ const styles = StyleSheet.create({
     color: 'rgba(26, 27, 32, 0.72)',
     fontVariant: ['tabular-nums'],
   },
-  addPageGhostBtn: {
+  addPageAnchor: {
     position: 'absolute',
+    top: 0,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+  },
+  addPageGhostBtn: {
+    width: '100%',
+    maxWidth: 440,
     height: 48,
     borderRadius: radii.lg,
     borderWidth: 1.5,

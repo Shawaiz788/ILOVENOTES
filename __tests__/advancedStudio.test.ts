@@ -13,10 +13,9 @@ import {
 import { deserializePageContent, serializePageContent } from '../engine/ink/serializer';
 import { buildShapeSvgPath, SHAPE_CATALOG } from '../engine/ink/shapes';
 import {
-  applyPostStrokeStabilization,
+  stabilizeStroke,
   computeStrokeBBox,
   smoothOrSnapHeldStroke,
-  stabilizeLivePoint,
 } from '../engine/ink/smoothing';
 import { useLibraryStore } from '../features/library/libraryStore';
 import { buildNotebookPdfBytes } from '../features/pdf/pdfExporter';
@@ -166,22 +165,6 @@ describe('Hold-to-Draw-Shape Recognizer (Square, Rectangle, Triangle, Circle, El
 
 describe('Real-Time Pen Stabilizer Physics', () => {
   test('passes exact raw coordinates when stabilizer is Off (0) and damps jitter at Soft/Fluid', () => {
-    const prev: StrokePoint = { x: 100, y: 100, pressure: 0.5, tilt: 0, t: 0 };
-    const raw = { x: 120, y: 110 };
-
-    const offPt = stabilizeLivePoint(prev, raw, 16, 0);
-    expect(offPt).toEqual(raw);
-
-    const softPt = stabilizeLivePoint(prev, raw, 16, 40);
-    const fluidPt = stabilizeLivePoint(prev, raw, 16, 90);
-
-    // Stronger stabilizer stays closer to prev (stronger smoothing / damping)
-    expect(softPt.x).toBeGreaterThan(prev.x);
-    expect(softPt.x).toBeLessThan(raw.x);
-    expect(fluidPt.x).toBeGreaterThan(prev.x);
-    expect(fluidPt.x).toBeLessThan(softPt.x);
-
-    // Post-stroke StreamLine smoothing noticeably reduces zig-zag hand tremor from Off -> Soft -> Fluid
     const jittery: StrokePoint[] = Array.from({ length: 30 }, (_, i) => ({
       x: 20 + i * 8,
       y: 100 + (i % 2 === 0 ? 7 : -7),
@@ -191,9 +174,17 @@ describe('Real-Time Pen Stabilizer Physics', () => {
     }));
     const variance = (pts: StrokePoint[]) =>
       pts.reduce((acc, p) => acc + Math.abs(p.y - 100), 0) / pts.length;
-    const rawVar = variance(applyPostStrokeStabilization(jittery, 0));
-    const softVar = variance(applyPostStrokeStabilization(jittery, 40));
-    const fluidVar = variance(applyPostStrokeStabilization(jittery, 90));
+    for (const level of [0, 40, 90, 100]) {
+      const filtered = stabilizeStroke(jittery, level);
+      for (let i = 1; i <= jittery.length; i++) {
+        const live = stabilizeStroke(jittery.slice(0, i), level);
+        expect(live[i - 1]).toEqual(jittery[i - 1]);
+        expect(live.slice(0, -1)).toEqual(filtered.slice(0, i - 1));
+      }
+    }
+    const rawVar = variance(stabilizeStroke(jittery, 0));
+    const softVar = variance(stabilizeStroke(jittery, 40));
+    const fluidVar = variance(stabilizeStroke(jittery, 90));
     expect(softVar).toBeLessThan(rawVar);
     expect(fluidVar).toBeLessThan(softVar * 0.45);
   });

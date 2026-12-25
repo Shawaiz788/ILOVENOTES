@@ -296,7 +296,7 @@ export function buildVariableWidthOutline(
     return buildCirclePolygon(p, radiusFor(p, 0, 1), 10);
   }
 
-  const minSegDist = raw ? 0.05 : 0.25;
+  const minSegDist = raw ? Number.EPSILON : 0.25;
   const pts: StrokePoint[] = [rawPoints[0]!];
   for (let i = 1; i < rawPoints.length; i++) {
     if (distanceBetween(pts[pts.length - 1]!, rawPoints[i]!) >= minSegDist) {
@@ -430,96 +430,32 @@ export const HOLD_SNAP_PRESETS: { id: string; label: string; delayMs: number }[]
 ];
 
 /**
- * Real-time rope / StreamLine stabilizer (Procreate & CollaNote style).
- * - `0` (Off): exact raw pointer coordinates (zero smoothing).
- * - `20` (Basic): crisp anti-jitter filtering.
- * - `40` (Soft): gentle pull with small 2.2pt rope slack.
- * - `68` (Silky): unmistakable weighted pull-string (7pt rope + smooth inertia).
- * - `90–100` (Fluid): heavy calligraphy StreamLine (14pt rope + ultra-silky glide).
+ * Once the next sample arrives, settle the middle sample between its
+ * original neighbors. Never move the tip or feed filtered points back in.
  */
-export function stabilizeLivePoint(
-  prev: StrokePoint | null,
-  raw: Point2D,
-  dtMs: number,
-  stabilizerLevel: number,
-): Point2D {
-  if (!prev || stabilizerLevel <= 0) {
-    return { x: raw.x, y: raw.y };
-  }
-  const s = clamp(stabilizerLevel / 100, 0, 1);
-  const dx = raw.x - prev.x;
-  const dy = raw.y - prev.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 0.001) return { x: prev.x, y: prev.y };
-
-  // Progressive pull-string rope deadzone (kicks in smoothly above Basic)
-  const ropeRadius = s <= 0.2 ? 0 : Math.pow((s - 0.2) / 0.8, 1.35) * 15;
-  if (ropeRadius > 0 && dist <= ropeRadius) {
-    const creep = 0.06 * (1 - s * 0.5);
-    return {
-      x: prev.x + dx * creep,
-      y: prev.y + dy * creep,
-    };
-  }
-
-  // Pull target sits at the taut end of the virtual rope behind the cursor
-  const effectiveDist = Math.max(0, dist - ropeRadius * 0.82);
-  const pullTargetX = prev.x + (dx / dist) * effectiveDist;
-  const pullTargetY = prev.y + (dy / dist) * effectiveDist;
-
-  // Exponential glide factor — strongly differentiated across Basic / Soft / Silky / Fluid
-  const speed = dist / Math.max(dtMs, 4);
-  const baseAlpha = Math.pow(1 - s, 1.75) * 0.72 + 0.07;
-  const speedBoost = clamp(speed * 0.06, 0, 0.09);
-  const alpha = clamp(baseAlpha + speedBoost, 0.06, 0.88);
-
-  return {
-    x: prev.x + (pullTargetX - prev.x) * alpha,
-    y: prev.y + (pullTargetY - prev.y) * alpha,
-  };
+export function stabilizeInteriorPoint(
+  before: Point2D,
+  point: StrokePoint,
+  after: Point2D,
+  level: number,
+): StrokePoint {
+  if (level <= 0) return point;
+  const dx = (before.x + after.x) / 2 - point.x;
+  const dy = (before.y + after.y) / 2 - point.y;
+  // Bound corrections on sparse input and preserve tight reversals.
+  const span = distanceBetween(before, after);
+  const weight = 0.5 * clamp(level / 100, 0, 1);
+  const gain = weight * Math.min(1, Math.min(12, span) / Math.max(0.001, Math.hypot(dx, dy)));
+  return { ...point, x: point.x + dx * gain, y: point.y + dy * gain };
 }
 
-/**
- * Multi-pass post-stroke StreamLine smoothing scaled clearly to `stabilizerLevel`.
- * Preserves sharp handwriting turns at Basic/Soft and creates sweeping calligraphic
- * curves at Silky/Fluid.
- */
-export function applyPostStrokeStabilization(
-  points: StrokePoint[],
-  stabilizerLevel: number,
-  baseStrength = 0.22,
-): StrokePoint[] {
-  if (points.length <= 2 || stabilizerLevel <= 0) {
-    return points.slice();
-  }
-  const s = clamp(stabilizerLevel / 100, 0, 1);
-  const passes = s <= 0.25 ? 1 : s <= 0.5 ? 2 : s <= 0.75 ? 4 : 7;
-  const passStrength = clamp(baseStrength + s * 0.42, 0.18, 0.65);
-
-  let current = points.slice();
-  for (let p = 0; p < passes; p++) {
-    if (s >= 0.6) {
-      const nextPts: StrokePoint[] = [current[0]!];
-      const w = clamp(0.26 + (s - 0.5) * 0.52, 0.26, 0.52);
-      for (let i = 1; i < current.length - 1; i++) {
-        const a = current[i - 1]!;
-        const b = current[i]!;
-        const c = current[i + 1]!;
-        nextPts.push({
-          x: b.x * (1 - w) + (a.x + c.x) * 0.5 * w,
-          y: b.y * (1 - w) + (a.y + c.y) * 0.5 * w,
-          pressure: b.pressure * 0.6 + (a.pressure + c.pressure) * 0.2,
-          tilt: b.tilt,
-          t: b.t,
-        });
-      }
-      nextPts.push(current[current.length - 1]!);
-      current = nextPts;
-    } else {
-      current = smoothStrokePoints(current, passStrength);
-    }
-  }
-  return simplifyPoints(current, s >= 0.6 ? 0.22 : 0.12);
+export function stabilizeStroke(points: StrokePoint[], level: number): StrokePoint[] {
+  if (level <= 0 || points.length < 3) return points;
+  return points.map((point, i) =>
+    i === 0 || i === points.length - 1
+      ? point
+      : stabilizeInteriorPoint(points[i - 1]!, point, points[i + 1]!, level),
+  );
 }
 
 export type HoldSnapKind =

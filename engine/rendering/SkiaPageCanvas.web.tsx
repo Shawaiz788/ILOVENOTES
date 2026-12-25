@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, Text, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Image as SvgImage, Line, Path, Rect } from 'react-native-svg';
 import { createId } from '../../data/models/id';
 import type {
@@ -18,6 +18,7 @@ import type {
 import { buildShapeSvgPath } from '../ink/shapes';
 import {
   computeMultiPageLayout,
+  shouldTriggerPullAddPage,
   findPageAtWorldPoint,
   type PageWorldRect,
 } from '../gestures/cameraMath';
@@ -26,13 +27,12 @@ import { applyPrecisionEraser, applyStrokeEraser } from '../ink/eraser';
 import { computeSelectionBBox, findLassoSelection } from '../ink/lasso';
 import { detectScribbleToErase } from '../ink/scribbleDetector';
 import {
-  buildSmoothCenterlineSvgPath,
+  buildCenterlineSvgPath,
   buildVariableWidthOutline,
   computeStrokeBBox,
   outlineToSvgPath,
-  simplifyPoints,
   simulatePressureFromVelocity,
-  smoothStrokePoints,
+  stabilizeStroke,
   snapToStraightLine,
   TOOL_DEFAULTS,
   type Point2D,
@@ -58,6 +58,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       eraserRadius,
       eraserHighlighterOnly,
       strokeSmoothingEnabled,
+      stabilizerLevel,
       scribbleToEraseEnabled,
       highlighterStraightAssist,
       stylusOnlyMode,
@@ -65,6 +66,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       lassoSelection,
       onSelectLasso,
       onSelectObject,
+      onPullAddPage,
       onCommitStroke,
       onLiveErasePreview,
       onCommitEraseBatch,
@@ -78,6 +80,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     } = props;
 
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
+    const level = strokeSmoothingEnabled ? stabilizerLevel : 0;
     const [zoom, setZoom] = useState(1);
     const [pan, setPan] = useState({ x: 0, y: 0 });
     const [livePoints, setLivePoints] = useState<StrokePoint[]>([]);
@@ -132,12 +135,15 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             return next;
           });
         },
-        scrollToPage: () => {
+        scrollToPage: (index) => {
+          const rect = worldLayout.rects.find((r) => r.pageIndex === index);
+          if (!rect) return;
           setZoom(1);
-          setPan({ x: 0, y: 0 });
+          setPan({ x: -rect.x * baseScale, y: -rect.y * baseScale });
+          onZoomChange?.(100);
         },
       }),
-      [onZoomChange],
+      [onZoomChange, worldLayout, baseScale],
     );
 
     const screenToWorld = useCallback(
@@ -285,17 +291,27 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       const dt = Date.now() - strokeStartRef.current;
       setLivePoints((prev) => {
         const last = prev[prev.length - 1] ?? null;
-        if (last && Math.hypot(local.x - last.x, local.y - last.y) < 0.4) return prev;
+        if (last && local.x === last.x && local.y === last.y) return prev;
         const p = simulatePressureFromVelocity(last, { x: local.x, y: local.y, t: dt }, lastPressureRef.current);
         lastPressureRef.current = p;
         return [...prev, { x: local.x, y: local.y, pressure: p, tilt: 0, t: dt }];
       });
     };
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
       const mode = activeModeRef.current;
       activeModeRef.current = 'ignore';
+      const start = panOriginRef.current;
       panOriginRef.current = null;
+      if (mode === 'pan' && start && event.type === 'pointerup') {
+        const dragDeltaX = pan.x - start.px;
+        const dragDeltaY = pan.y - start.py;
+        if (shouldTriggerPullAddPage({
+          viewMode, pageCount: pages.length, wasPinch: false, dragDeltaX, dragDeltaY,
+          viewport, layout: worldLayout, scale: totalScale, panX: originX, panY: originY,
+        })) onPullAddPage();
+        return;
+      }
       const r = activeRectRef.current;
 
       if (mode === 'lasso' && r) {
@@ -337,9 +353,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const isStraight = penTool === 'highlighter' && highlighterStraightAssist && raw.length >= 2;
         const pts = isStraight
           ? snapToStraightLine(raw)
-          : strokeSmoothingEnabled
-            ? simplifyPoints(smoothStrokePoints(raw, prof.smoothingStrength), 0.12)
-            : raw;
+          : stabilizeStroke(raw, level);
 
         onCommitStroke(r.pageId, {
           id: createId('stk'),
@@ -352,11 +366,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           bbox: computeStrokeBBox(pts, strokeWidth * 1.5),
           createdAt: strokeStartRef.current || Date.now(),
           isStraight,
+          raw: !isStraight && level <= 0 ? true : undefined,
           inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
         });
       }
     };
 
+    const previewPoints = stabilizeStroke(livePoints, level);
+    const previewOutline = isPenTool(tool) && TOOL_DEFAULTS[tool].usesVariableWidth;
     const totalScale = baseScale * zoom;
 
     return (
@@ -496,13 +513,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                           smartDarkMode,
                         );
                         if (prof.usesVariableWidth) {
-                          const d = outlineToSvgPath(buildVariableWidthOutline(st.points, st.width, st.tool));
+                          const d = outlineToSvgPath(buildVariableWidthOutline(st.points, st.width, st.tool, st.raw), !st.raw);
                           return <Path key={st.id} d={d} fill={strokeCol} opacity={st.opacity} />;
                         }
                         return (
                           <Path
                             key={st.id}
-                            d={buildSmoothCenterlineSvgPath(st.points)}
+                            d={buildCenterlineSvgPath(st.points, st.raw)}
                             fill="none"
                             stroke={strokeCol}
                             strokeWidth={st.width}
@@ -531,15 +548,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
                 {livePoints.length > 0 && activeRectRef.current && isPenTool(tool) ? (
                   <Path
-                    d={buildSmoothCenterlineSvgPath(
-                      livePoints.map((p) => ({
-                        ...p,
-                        x: p.x + activeRectRef.current!.x,
-                        y: p.y + activeRectRef.current!.y,
-                      })),
-                    )}
-                    fill="none"
-                    stroke={color}
+                    x={activeRectRef.current.x}
+                    y={activeRectRef.current.y}
+                    d={previewOutline
+                      ? outlineToSvgPath(buildVariableWidthOutline(previewPoints, strokeWidth, tool, level <= 0), level > 0)
+                      : buildCenterlineSvgPath(previewPoints, level <= 0)}
+                    fill={previewOutline ? color : 'none'}
+                    fillOpacity={TOOL_DEFAULTS[tool].opacity}
+                    stroke={previewOutline ? 'none' : color}
                     strokeWidth={strokeWidth}
                     strokeOpacity={TOOL_DEFAULTS[tool].opacity}
                     strokeLinecap={tool === 'highlighter' ? 'square' : 'round'}
@@ -554,11 +570,25 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             </Svg>
           ) : null}
         </div>
+        {viewMode === 'vertical' && pages.length > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onPullAddPage}
+            style={[styles.addPage, { top: originY + worldLayout.totalHeight * totalScale + 12 }]}
+          >
+            <Text style={{ color: '#E2556E' }}>+ Tap or swipe up to add Page {pages.length + 1}</Text>
+          </Pressable>
+        )}
       </View>
     );
   },
 );
 
 const styles = StyleSheet.create({
+  addPage: {
+    position: 'absolute', alignSelf: 'center', width: '90%', maxWidth: 440,
+    height: 48, justifyContent: 'center', alignItems: 'center',
+    borderWidth: 1, borderStyle: 'dashed', borderColor: '#E2556E', borderRadius: 16,
+  },
   container: { flex: 1, overflow: 'hidden' },
 });

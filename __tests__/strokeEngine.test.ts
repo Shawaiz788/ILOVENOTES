@@ -1,5 +1,5 @@
 import {
-  applyPostStrokeStabilization,
+  stabilizeStroke,
   buildCenterlineSvgPath,
   buildRawCenterlineSvgPath,
   buildSmoothCenterlineSvgPath,
@@ -11,7 +11,6 @@ import {
   simulatePressureFromVelocity,
   smoothStrokePoints,
   snapToStraightLine,
-  stabilizeLivePoint,
 } from '../engine/ink/smoothing';
 import { applyPrecisionEraser, applyStrokeEraser } from '../engine/ink/eraser';
 import { classifyPointerType, decidePointerAction } from '../engine/gestures/palmRejection';
@@ -96,9 +95,7 @@ describe('Stroke Smoothing, Ribbon Geometry, Eraser & Palm Rejection', () => {
       { x: 20, y: 0, pressure: 0.5, tilt: 0, t: 32 },
     ];
 
-    // Live point stabilizer & post-stroke stabilizer return exact untouched raw coordinates at level 0
-    expect(stabilizeLivePoint(sharpV[0]!, { x: 10, y: 20 }, 16, 0)).toEqual({ x: 10, y: 20 });
-    expect(applyPostStrokeStabilization(sharpV, 0)).toEqual(sharpV);
+    expect(stabilizeStroke(sharpV, 0)).toEqual(sharpV);
 
     // Raw centerline uses straight L segments passing through every raw vertex (no Q rounding!)
     const rawCenter = buildRawCenterlineSvgPath(sharpV);

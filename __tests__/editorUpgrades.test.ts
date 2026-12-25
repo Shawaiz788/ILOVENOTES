@@ -111,66 +111,28 @@ describe('Focal-Point Pinch Zoom & Multi-Page Layout', () => {
     expect(hitH?.localX).toBe(50);
   });
 
-  test('shouldTriggerPullAddPage NEVER triggers on page 1, during pinch, or when zoomed out', () => {
-    // Page 1 of 3-page notebook -> MUST be false!
-    expect(
-      shouldTriggerPullAddPage({
-        viewMode: 'vertical',
-        currentPageIndex: 0,
-        pageCount: 3,
-        zoom: 1.0,
-        wasPinch: false,
-        dragDeltaX: 0,
-        dragDeltaY: -140,
-        overscrollX: 0,
-        overscrollY: 120,
-      }),
-    ).toBe(false);
-
-    // During pinch on last page -> MUST be false!
-    expect(
-      shouldTriggerPullAddPage({
-        viewMode: 'vertical',
-        currentPageIndex: 2,
-        pageCount: 3,
-        zoom: 1.0,
-        wasPinch: true,
-        dragDeltaX: 0,
-        dragDeltaY: -140,
-        overscrollX: 0,
-        overscrollY: 120,
-      }),
-    ).toBe(false);
-
-    // Zoomed out to 55% -> MUST be false!
-    expect(
-      shouldTriggerPullAddPage({
-        viewMode: 'vertical',
-        currentPageIndex: 2,
-        pageCount: 3,
-        zoom: 0.55,
-        wasPinch: false,
-        dragDeltaX: 0,
-        dragDeltaY: -140,
-        overscrollX: 0,
-        overscrollY: 120,
-      }),
-    ).toBe(false);
-
-    // Deliberate pull past last page at normal zoom -> true!
-    expect(
-      shouldTriggerPullAddPage({
-        viewMode: 'vertical',
-        currentPageIndex: 2,
-        pageCount: 3,
-        zoom: 1.0,
-        wasPinch: false,
-        dragDeltaX: 0,
-        dragDeltaY: -120,
-        overscrollX: 0,
-        overscrollY: 95,
-      }),
-    ).toBe(true);
+  test('pull uses the notebook edge across zoom changes, independent of selection', () => {
+    const pull = {
+      viewMode: 'vertical' as const, pageCount: 3, wasPinch: false,
+      dragDeltaX: 0, dragDeltaY: -140,
+      viewport: { width: 390, height: 844 },
+      layout: { totalWidth: 595, totalHeight: 2580 },
+      panX: 0, panY: -1950, scale: 1,
+    };
+    for (const zoom of [0.45, 1, 2]) {
+      const scale = 0.6 * zoom;
+      const panY = 844 - 160 - 2580 * scale;
+      expect(shouldTriggerPullAddPage({ ...pull, panY, scale })).toBe(true);
+      expect(shouldTriggerPullAddPage({ ...pull, panY: panY + 170, scale })).toBe(false);
+    }
+    expect(shouldTriggerPullAddPage({ ...pull, wasPinch: true })).toBe(false);
+    expect(shouldTriggerPullAddPage({ ...pull, panY: 0 })).toBe(false);
+    expect(shouldTriggerPullAddPage({ ...pull, dragDeltaY: -15 })).toBe(false);
+    expect(shouldTriggerPullAddPage({ ...pull, dragDeltaX: 200 })).toBe(false);
+    expect(shouldTriggerPullAddPage({ ...pull, viewMode: 'single' })).toBe(false);
+    expect(shouldTriggerPullAddPage({
+      ...pull, viewMode: 'horizontal', dragDeltaX: -110, dragDeltaY: 0, panX: -350,
+    })).toBe(true);
 
     const bounds = computeCameraBounds({
       totalWidth: 595,
