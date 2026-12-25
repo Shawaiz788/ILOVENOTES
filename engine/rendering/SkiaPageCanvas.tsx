@@ -11,6 +11,7 @@
  * - Direct tap-to-select Images & Tables (even while using the Pen tool!) + cropped/rotated Skia images.
  */
 
+import { pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
 import React, {
   useCallback,
   useEffect,
@@ -19,6 +20,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   Pressable,
@@ -47,15 +49,19 @@ import {
 import { Gesture, GestureDetector, State } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
+  useAnimatedReaction,
   cancelAnimation,
   runOnJS,
   useDerivedValue,
   useSharedValue,
+  makeMutable,
   withDecay,
-  withSpring,
+  withTiming,
+  Easing,
   type DerivedValue,
 } from 'react-native-reanimated';
 import { Plus } from 'lucide-react-native';
+import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindow';
 import { createId } from '../../data/models/id';
 import type {
   BoundingBox,
@@ -76,6 +82,7 @@ import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 import {
   clampPanToBounds,
   computeCameraBounds,
+  constrainPageX,
   computeMultiPageLayout,
   computePinchCameraUpdate,
   findPageAtWorldPoint,
@@ -115,6 +122,7 @@ import {
   type HoldSnapKind,
   type Point2D,
 } from '../ink/smoothing';
+import { createStrokePreview } from '../ink/strokePreview';
 import { buildPaperPicture, buildStrokesPicture } from './skiaDrawing';
 import {
   adaptStrokeColorForSmartDark,
@@ -176,6 +184,7 @@ export interface SkiaPageCanvasProps {
     label?: string,
   ) => void;
   onActivePageChange: (index: number) => void;
+  onPrefetchPages: (first: number, last: number) => void;
   onPullAddPage: () => void;
   onCanvasTapOutside?: () => void;
   onUndoShortcut: () => void;
@@ -189,11 +198,16 @@ export interface SkiaPageCanvasProps {
     viewport: { width: number; height: number },
   ) => void;
   canvasBgColor: string;
+  controlsBottom?: number;
+  hintColor?: string;
+  hintBackground?: string;
   smartDarkMode?: boolean;
 }
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
+// Identical, monotonic timing keeps page translation and scale in sync.
+const CAMERA_TIMING = { duration: 220, easing: Easing.out(Easing.cubic) };
 const STATE_CANCELLED = State.CANCELLED;
 
 function nowWorkletMs(): number {
@@ -441,6 +455,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onScribbleErase,
       onCommitPageState,
       onActivePageChange,
+      onPrefetchPages,
       onPullAddPage,
       onCanvasTapOutside,
       onUndoShortcut,
@@ -449,6 +464,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onZoomChange,
       onCameraChange,
       canvasBgColor,
+      controlsBottom = 12,
+      hintColor = '#ff8098',
+      hintBackground = '#3b222a',
       smartDarkMode = false,
     } = props;
 
@@ -484,11 +502,19 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const panX = useSharedValue(0);
     const panY = useSharedValue(0);
     const fitScaleSV = useSharedValue(1);
+    const pageWidthSV = useSharedValue(595);
     const totalWidthSV = useSharedValue(595);
     const totalHeightSV = useSharedValue(842);
     const viewportWSV = useSharedValue(390);
     const viewportHSV = useSharedValue(800);
-    const viewModeCodeSV = useSharedValue(0); // 0=vertical, 1=horizontal, 2=single
+    const modeSV = useSharedValue(viewMode);
+    const constrainX = useCallback((x: number, zoom: number) => {
+      'worklet';
+      return constrainPageX(
+        x, viewportWSV.value, totalWidthSV.value, pageWidthSV.value,
+        fitScaleSV.value * zoom, modeSV.value,
+      );
+    }, [viewportWSV, totalWidthSV, pageWidthSV, fitScaleSV, modeSV]);
 
     // Pinch / Two-finger scroll anchors & unified camera state machine
     const pinchStartZoom = useSharedValue(1);
@@ -543,7 +569,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       totalHeightSV.value = worldLayout.totalHeight;
       viewportWSV.value = viewport.width;
       viewportHSV.value = viewport.height;
-      viewModeCodeSV.value = viewMode === 'vertical' ? 0 : viewMode === 'horizontal' ? 1 : 2;
+      modeSV.value = viewMode;
+      pageWidthSV.value = activePage?.width ?? worldLayout.totalWidth;
     }, [
       baseFit.scale,
       worldLayout.totalWidth,
@@ -556,9 +583,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       totalHeightSV,
       viewportWSV,
       viewportHSV,
-      viewModeCodeSV,
+      modeSV,
+      pageWidthSV,
+      activePage?.width,
     ]);
 
+    const worldLayoutRef = useRef(worldLayout);
+    worldLayoutRef.current = worldLayout;
     const hasInitializedCameraRef = useRef(false);
 
     const computeCenteredPanForRect = useCallback(
@@ -574,15 +605,18 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       [baseFit.scale, viewport.width, viewport.height, viewMode],
     );
 
-    // Initial camera frame & single-page transitions
+    // Background PDF renders replace page metadata. Only actual single-page
+    // transitions should recenter the camera, not a neighbor finishing its load.
+    const singlePageId = viewMode === 'single' ? activePage?.id : undefined;
     useEffect(() => {
       if (viewport.width <= 0 || viewport.height <= 0) return;
-      const targetRect =
-        worldLayout.rects.find((r) => r.pageIndex === currentPageIndex) ?? worldLayout.rects[0];
+      const layout = worldLayoutRef.current;
+      const targetRect = layout.rects.find(r => r.pageId === singlePageId) ?? layout.rects[0];
       if (!targetRect) return;
       if (!hasInitializedCameraRef.current || viewMode === 'single') {
         hasInitializedCameraRef.current = true;
         const target = computeCenteredPanForRect(targetRect, 1);
+        cancelAnimation(userZoom);
         cancelAnimation(panX);
         cancelAnimation(panY);
         userZoom.value = 1;
@@ -593,7 +627,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           onZoomChange?.(100);
           onCameraChange?.(
             { zoom: 1, panX: target.x, panY: target.y, fitScale: baseFit.scale },
-            worldLayout,
+            layout,
             viewport,
           );
         });
@@ -602,8 +636,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     }, [
       viewport,
       viewMode,
-      currentPageIndex,
-      worldLayout,
+      singlePageId,
       baseFit.scale,
       computeCenteredPanForRect,
       userZoom,
@@ -621,11 +654,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           worldLayout.rects.find((r) => r.pageIndex === currentPageIndex) ?? worldLayout.rects[0];
         if (targetRect && viewport.width > 0) {
           const target = computeCenteredPanForRect(targetRect, 1);
+          cancelAnimation(userZoom);
           cancelAnimation(panX);
           cancelAnimation(panY);
-          userZoom.value = withSpring(1, { damping: 22, stiffness: 240 });
-          panX.value = withSpring(target.x, { damping: 22, stiffness: 240 });
-          panY.value = withSpring(target.y, { damping: 22, stiffness: 240 });
+          userZoom.value = withTiming(1, CAMERA_TIMING);
+          panX.value = withTiming(target.x, CAMERA_TIMING);
+          panY.value = withTiming(target.y, CAMERA_TIMING);
           const id = requestAnimationFrame(() => {
             setCameraSnapshot({ zoom: 1, panX: target.x, panY: target.y });
             onZoomChange?.(100);
@@ -653,7 +687,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     ]);
 
     // Live UI-thread stroke / lasso / eraser SharedValues
-    const liveSvgPath = useSharedValue('');
+    const [preview] = useState(() => createStrokePreview(initial => makeMutable(initial)));
+    const activeSkPath = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
     const liveLassoSvg = useSharedValue('');
     const eraserVisible = useSharedValue(false);
     const eraserWorldX = useSharedValue(0);
@@ -742,8 +777,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     strokesMapRef.current = strokesByPageId;
     const objectsMapRef = useRef(objectsByPageId);
     objectsMapRef.current = objectsByPageId;
-    const worldLayoutRef = useRef(worldLayout);
-    worldLayoutRef.current = worldLayout;
     const lassoSelRef = useRef(lassoSelection);
     lassoSelRef.current = lassoSelection;
     const selectedObjRef = useRef(selectedObject);
@@ -756,7 +789,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     // Camera matrix applied directly to Skia <Group>
     const cameraTransform = useDerivedValue(() => {
       const totalScale = fitScaleSV.value * userZoom.value;
-      return [{ translateX: panX.value }, { translateY: panY.value }, { scale: totalScale }];
+      return [
+        { translateX: constrainX(panX.value, userZoom.value) },
+        { translateY: panY.value },
+        { scale: totalScale },
+      ];
     });
 
     const lassoPreviewTransform = useDerivedValue<Transforms3d>(() => {
@@ -767,12 +804,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         { translateX: -lassoOriginX.value },
         { translateY: -lassoOriginY.value },
       ];
-    });
-
-    const activeSkPath = useDerivedValue(() => {
-      const svg = liveSvgPath.value;
-      if (!svg) return Skia.Path.Make();
-      return Skia.Path.MakeFromSVGString(svg) ?? Skia.Path.Make();
     });
 
     const activeLassoSkPath = useDerivedValue(() => {
@@ -827,6 +858,22 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       [baseFit.scale, viewport, viewMode, onActivePageChange, onZoomChange, onCameraChange],
     );
 
+    // Rotation, split view and mixed-size PDFs can change the fit without a gesture.
+    useEffect(() => {
+      if (viewport.width <= 0 || !activePage?.width || viewMode === 'horizontal') return;
+      const frame = requestAnimationFrame(() => {
+        const x = constrainX(panX.value, userZoom.value);
+        if (Math.abs(x - panX.value) > 0.01) {
+          panX.value = x;
+          syncCameraSnapshotJS(userZoom.value, x, panY.value);
+        }
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [
+      viewport.width, activePage?.width, worldLayout.totalWidth, baseFit.scale, viewMode,
+      constrainX, panX, panY, userZoom, syncCameraSnapshotJS,
+    ]);
+
     const evaluatePullAddPage = useCallback(
       (
         px: number,
@@ -866,11 +913,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const rect = worldLayoutRef.current.rects.find((r) => r.pageIndex === index);
         if (!rect || viewport.width <= 0) return;
         const target = computeCenteredPanForRect(rect, 1);
+        cancelAnimation(userZoom);
         cancelAnimation(panX);
         cancelAnimation(panY);
-        userZoom.value = withSpring(1, { damping: 22, stiffness: 240 });
-        panX.value = withSpring(target.x, { damping: 22, stiffness: 240 });
-        panY.value = withSpring(target.y, { damping: 22, stiffness: 240 });
+        userZoom.value = withTiming(1, CAMERA_TIMING);
+        panX.value = withTiming(target.x, CAMERA_TIMING);
+        panY.value = withTiming(target.y, CAMERA_TIMING);
         syncCameraSnapshotJS(1, target.x, target.y);
       },
       [viewport.width, computeCenteredPanForRect, userZoom, panX, panY, syncCameraSnapshotJS],
@@ -897,15 +945,17 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             minZoom: MIN_ZOOM,
             maxZoom: MAX_ZOOM,
           });
-          userZoom.value = withSpring(updated.zoom, { damping: 22, stiffness: 240 });
-          panX.value = withSpring(updated.panX, { damping: 22, stiffness: 240 });
-          panY.value = withSpring(updated.panY, { damping: 22, stiffness: 240 });
-          syncCameraSnapshotJS(updated.zoom, updated.panX, updated.panY);
+          const nextX = constrainX(updated.panX, updated.zoom);
+          userZoom.value = withTiming(updated.zoom, CAMERA_TIMING);
+          panX.value = withTiming(nextX, CAMERA_TIMING);
+          panY.value = withTiming(updated.panY, CAMERA_TIMING);
+          syncCameraSnapshotJS(updated.zoom, nextX, updated.panY);
         },
         scrollToPage: scrollToPageInternal,
       }),
       [
         scrollToPageInternal,
+        constrainX,
         userZoom,
         panX,
         panY,
@@ -920,11 +970,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       (sx: number, sy: number): Point2D => {
         const totalScale = baseFit.scale * userZoom.value;
         return {
-          x: (sx - panX.value) / (totalScale || 1),
+          x: (sx - constrainX(panX.value, userZoom.value)) / (totalScale || 1),
           y: (sy - panY.value) / (totalScale || 1),
         };
       },
-      [baseFit.scale, userZoom, panX, panY],
+      [baseFit.scale, userZoom, panX, panY, constrainX],
     );
 
     const clearHoldTimer = useCallback(() => {
@@ -939,7 +989,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const updateLivePathWorld = useCallback(
       (localPts: StrokePoint[], rect: PageWorldRect, forceSmooth = false) => {
         if (localPts.length === 0) {
-          liveSvgPath.value = '';
+          preview.cancel();
           return;
         }
         const ox = rect.x;
@@ -949,24 +999,24 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const snapped = snapToStraightLine(localPts);
           const a = snapped[0]!;
           const b = snapped[snapped.length - 1]!;
-          liveSvgPath.value = `M ${(a.x + ox).toFixed(1)} ${(a.y + oy).toFixed(1)} L ${(b.x + ox).toFixed(1)} ${(b.y + oy).toFixed(1)}`;
+          preview.draw(`M ${(a.x + ox).toFixed(1)} ${(a.y + oy).toFixed(1)} L ${(b.x + ox).toFixed(1)} ${(b.y + oy).toFixed(1)}`);
           return;
         }
 
         const worldPts = localPts.map((p) => ({ ...p, x: p.x + ox, y: p.y + oy }));
         const useRawPath = !forceSmooth && (!strokeSmoothingEnabled || stabilizerLevel <= 0);
         if (liveOutline && isPenTool(tool)) {
-          liveSvgPath.value = outlineToSvgPath(
+          preview.draw(outlineToSvgPath(
             buildVariableWidthOutline(worldPts, strokeWidth, tool, useRawPath),
             !useRawPath,
-          );
+          ));
           return;
         }
-        liveSvgPath.value = useRawPath
+        preview.draw(useRawPath
           ? buildRawCenterlineSvgPath(worldPts)
-          : buildSmoothCenterlineSvgPath(worldPts);
+          : buildSmoothCenterlineSvgPath(worldPts));
       },
-      [liveSvgPath, tool, liveOutline, strokeWidth, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
+      [preview, tool, liveOutline, strokeWidth, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
     );
 
     const scheduleHoldToSnap = useCallback(() => {
@@ -1017,14 +1067,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         activeRulerEdgeRef.current = null;
         previousRawPointRef.current = null;
         tapCandidateRef.current = null;
-        liveSvgPath.value = '';
+        preview.cancel();
         liveLassoSvg.value = '';
         eraserVisible.value = false;
         lassoDx.value = 0;
         lassoDy.value = 0;
         lassoScale.value = 1;
       },
-      [clearHoldTimer, liveSvgPath, liveLassoSvg, eraserVisible, lassoDx, lassoDy, lassoScale],
+      [clearHoldTimer, preview, liveLassoSvg, eraserVisible, lassoDx, lassoDy, lassoScale],
     );
 
     const selectionWorldInfo = useMemo(() => {
@@ -1078,6 +1128,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       (token: number, sx: number, sy: number, sampleTime: number, pointerType?: number) => {
         clearHoldTimer();
         activeStrokeTokenRef.current = token;
+        cancelAnimation(userZoom);
         cancelAnimation(panX);
         cancelAnimation(panY);
         onCanvasTapOutside?.();
@@ -1116,7 +1167,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
         if (action === 'pan' || !hit) {
           activeModeRef.current = 'pan';
-          singlePanStartX.value = panX.value;
+          singlePanStartX.value = constrainX(panX.value, userZoom.value);
           singlePanStartY.value = panY.value;
           return;
         }
@@ -1263,6 +1314,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       },
       [
         clearHoldTimer,
+        constrainX,
+        userZoom,
         panX,
         panY,
         onCanvasTapOutside,
@@ -1307,7 +1360,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
 
         if (mode === 'pan') {
-          const nextX = singlePanStartX.value + tx;
+          const nextX = constrainX(singlePanStartX.value + tx, userZoom.value);
           const nextY = singlePanStartY.value + ty;
           panX.value = nextX;
           panY.value = nextY;
@@ -1471,6 +1524,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
       },
       [
+        constrainX,
         singlePanStartX,
         singlePanStartY,
         panX,
@@ -1519,14 +1573,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             // Discard accidental 1-point ink dot and select the object directly!
             activePointsRef.current = [];
             lassoPointsRef.current = [];
-            liveSvgPath.value = '';
+            preview.cancel();
             liveLassoSvg.value = '';
             void hapticSelection();
             onSelectObject({ pageId: tap.pageId, objectId: hitObj.id });
             return;
           } else if (selectedObjRef.current) {
             activePointsRef.current = [];
-            liveSvgPath.value = '';
+            preview.cancel();
             onSelectObject(null);
             return;
           }
@@ -1536,6 +1590,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
           if (!didAdd && viewport.width > 0) {
             const bounds = computeCameraBounds({
+              pageWidth: pageWidthSV.value,
               totalWidth: worldLayoutRef.current.totalWidth,
               totalHeight: worldLayoutRef.current.totalHeight,
               viewportWidth: viewport.width,
@@ -1544,18 +1599,18 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
               zoom: userZoom.value,
               viewMode,
             });
-            panX.value = withDecay(
+            panX.value = bounds.minPanX === bounds.maxPanX ? bounds.minPanX : withDecay(
               { velocity: vx, deceleration: 0.994, clamp: [bounds.minPanX, bounds.maxPanX] },
-              () => {
+              (finished) => {
                 'worklet';
-                runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+                if (finished) runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
               },
             );
             panY.value = withDecay(
               { velocity: vy, deceleration: 0.994, clamp: [bounds.minPanY, bounds.maxPanY] },
-              () => {
+              (finished) => {
                 'worklet';
-                runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+                if (finished) runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
               },
             );
           } else {
@@ -1678,9 +1733,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           wasHeldSnappedKindRef.current = null;
           activeRulerEdgeRef.current = null;
           previousRawPointRef.current = null;
-          liveSvgPath.value = '';
-
-          if (rawPoints.length === 0 || !isPenTool(tool)) return;
+          if (rawPoints.length === 0 || !isPenTool(tool)) {
+            preview.cancel();
+            return;
+          }
 
           const isRawMode = !strokeSmoothingEnabled || stabilizerLevel <= 0;
 
@@ -1689,6 +1745,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             const scribble = detectScribbleToErase(rawPoints, existing);
             if (scribble.isScribble && scribble.erasedStrokeIds.length > 0) {
               void hapticImpact('medium');
+              preview.cancel();
               onScribbleErase(rect.pageId, scribble.erasedStrokeIds);
               return;
             }
@@ -1717,7 +1774,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             isRawStroke = isRawMode;
           }
 
-          onCommitStroke(rect.pageId, {
+          const stroke: Stroke = {
             id: createId('stk'),
             tool: penTool,
             color,
@@ -1731,15 +1788,17 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             nibVersion: penTool === 'highlighter' ? undefined : 2,
             raw: isRawStroke ? true : undefined,
             inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
-          });
+          };
+          preview.commit(() => onCommitStroke(rect.pageId, stroke));
         }
       },
       [
         clearHoldTimer,
-        liveSvgPath,
+        preview,
         liveLassoSvg,
         onSelectObject,
         evaluatePullAddPage,
+        pageWidthSV,
         panX,
         panY,
         userZoom,
@@ -1775,6 +1834,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           setPullAddReady(false);
           if (viewport.width > 0) {
             const bounds = computeCameraBounds({
+              pageWidth: pageWidthSV.value,
               totalWidth: worldLayoutRef.current.totalWidth,
               totalHeight: worldLayoutRef.current.totalHeight,
               viewportWidth: viewport.width,
@@ -1785,8 +1845,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             });
             const clamped = clampPanToBounds(panX.value, panY.value, bounds);
             if (clamped.wasClamped) {
-              panX.value = withSpring(clamped.panX, { damping: 24, stiffness: 220 });
-              panY.value = withSpring(clamped.panY, { damping: 24, stiffness: 220 });
+              panX.value = withTiming(clamped.panX, CAMERA_TIMING);
+              panY.value = withTiming(clamped.panY, CAMERA_TIMING);
               syncCameraSnapshotJS(userZoom.value, clamped.panX, clamped.panY);
               return;
             }
@@ -1797,6 +1857,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
         if (!didAdd && viewport.width > 0) {
           const bounds = computeCameraBounds({
+            pageWidth: pageWidthSV.value,
             totalWidth: worldLayoutRef.current.totalWidth,
             totalHeight: worldLayoutRef.current.totalHeight,
             viewportWidth: viewport.width,
@@ -1805,25 +1866,25 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             zoom: userZoom.value,
             viewMode,
           });
-          panX.value = withDecay(
+          panX.value = bounds.minPanX === bounds.maxPanX ? bounds.minPanX : withDecay(
             { velocity: vx, deceleration: 0.994, clamp: [bounds.minPanX, bounds.maxPanX] },
-            () => {
+            (finished) => {
               'worklet';
-              runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+              if (finished) runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
             },
           );
           panY.value = withDecay(
             { velocity: vy, deceleration: 0.994, clamp: [bounds.minPanY, bounds.maxPanY] },
-            () => {
+            (finished) => {
               'worklet';
-              runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
+              if (finished) runOnJS(syncCameraSnapshotJS)(userZoom.value, panX.value, panY.value);
             },
           );
         } else {
           syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
         }
       },
-      [evaluatePullAddPage, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
+      [evaluatePullAddPage, pageWidthSV, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
     );
 
     // Keep all JS gesture callbacks behind a ref so `composedGesture` NEVER tears down
@@ -1979,10 +2040,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           if (wasPinchSV.value) return;
 
           if (!panAnchoredSV.value) {
+            cancelAnimation(userZoom);
             cancelAnimation(panX);
             cancelAnimation(panY);
             panAnchoredSV.value = true;
-            twoFingerStartPanX.value = panX.value;
+            twoFingerStartPanX.value = constrainX(panX.value, userZoom.value);
             twoFingerStartPanY.value = panY.value;
             panBaseTxSV.value = e.translationX;
             panBaseTySV.value = e.translationY;
@@ -1991,7 +2053,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
           const dx = e.translationX - panBaseTxSV.value;
           const dy = e.translationY - panBaseTySV.value;
-          const nextX = twoFingerStartPanX.value + dx;
+          const nextX = constrainX(twoFingerStartPanX.value + dx, userZoom.value);
           const nextY = twoFingerStartPanY.value + dy;
           panX.value = nextX;
           panY.value = nextY;
@@ -2064,11 +2126,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           }
 
           if (!pinchAnchoredSV.value) {
+            cancelAnimation(userZoom);
             cancelAnimation(panX);
             cancelAnimation(panY);
             pinchAnchoredSV.value = true;
             pinchStartZoom.value = userZoom.value;
-            pinchStartPanX.value = panX.value;
+            pinchStartPanX.value = constrainX(panX.value, userZoom.value);
             pinchStartPanY.value = panY.value;
             pinchStartFocalX.value = e.focalX;
             pinchStartFocalY.value = e.focalY;
@@ -2093,7 +2156,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             maxZoom: MAX_ZOOM,
           });
           userZoom.value = updated.zoom;
-          panX.value = updated.panX;
+          panX.value = constrainX(updated.panX, updated.zoom);
           panY.value = updated.panY;
           prevFocalXSV.value = e.focalX;
           prevFocalYSV.value = e.focalY;
@@ -2136,6 +2199,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
       return Gesture.Simultaneous(twoFingerUndoTap, pinchZoom, twoFingerPan, singlePointer);
     }, [
+      constrainX,
       callSingleBegin,
       callAbortSingle,
       callSingleUpdate,
@@ -2180,23 +2244,39 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const activeProfile = isPenTool(tool) ? TOOL_DEFAULTS[tool] : null;
     const eraserOpacity = useDerivedValue(() => (eraserVisible.value ? 1 : 0));
 
-    const visibleRects = useMemo(() => {
-      if (viewMode === 'single' || viewport.width <= 0) return worldLayout.rects;
-      const totalScale = baseFit.scale * cameraSnapshot.zoom;
-      const viewMinX = -cameraSnapshot.panX / (totalScale || 1) - 420;
-      const viewMaxX = (viewport.width - cameraSnapshot.panX) / (totalScale || 1) + 420;
-      const viewMinY = -cameraSnapshot.panY / (totalScale || 1) - 520;
-      const viewMaxY = (viewport.height - cameraSnapshot.panY) / (totalScale || 1) + 520;
+    // Track page crossings during both dragging and inertial scrolling. Keep
+    // this independent of the settled camera so prefetch never changes selection.
+    const [range, setRange] = useState({ first: 0, last: 0 });
+    const ends = useMemo(() => pageEnds(worldLayout.rects, viewMode), [worldLayout.rects, viewMode]);
+    useAnimatedReaction(
+      () => {
+        if (modeSV.value === 'single' || !ends.length) return null;
+        const horizontal = modeSV.value === 'horizontal';
+        return visiblePageRange(
+          ends,
+          horizontal ? panX.value : panY.value,
+          horizontal ? viewportWSV.value : viewportHSV.value,
+          fitScaleSV.value * userZoom.value,
+        );
+      },
+      (next, previous) => {
+        if (next && (next.first !== previous?.first || next.last !== previous?.last)) {
+          runOnJS(setRange)(next);
+        }
+      },
+    );
 
-      const filtered = worldLayout.rects.filter(
-        (r) =>
-          r.x + r.width >= viewMinX &&
-          r.x <= viewMaxX &&
-          r.y + r.height >= viewMinY &&
-          r.y <= viewMaxY,
-      );
-      return filtered.length > 0 ? filtered : worldLayout.rects.slice(0, 2);
-    }, [viewMode, viewport, worldLayout.rects, baseFit.scale, cameraSnapshot]);
+    const first = viewMode === 'single' ? currentPageIndex : Math.min(range.first, pages.length - 1);
+    const last = viewMode === 'single' ? currentPageIndex : Math.min(range.last, pages.length - 1);
+    useEffect(() => {
+      if (first >= 0) onPrefetchPages(first, last);
+    }, [first, last, pages.length, onPrefetchPages]);
+
+    // Mount the buffered layers, including useImage, before they enter the viewport.
+    const visibleRects = useMemo(
+      () => viewMode === 'single' ? worldLayout.rects : bufferedPages(worldLayout.rects, first, last),
+      [viewMode, worldLayout.rects, first, last],
+    );
 
     const selectedStrokeSet = useMemo(
       () => (lassoSelection ? new Set(lassoSelection.strokeIds) : null),
@@ -2254,9 +2334,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const lastRect = worldLayout.rects[worldLayout.rects.length - 1];
     const bottom = lastRect ? lastRect.y + lastRect.height : 0;
-    const addPageStyle = useAnimatedStyle(() => ({
-      transform: [{ translateY: panY.value + bottom * fitScaleSV.value * userZoom.value + 12 }],
-    }));
+    const { width: hintWidth, maxTop } = pageHintLayout(viewport.width, viewport.height, controlsBottom);
+    const addPageStyle = useAnimatedStyle(() => {
+      const pageEnd = panY.value + bottom * fitScaleSV.value * userZoom.value;
+      return { transform: [{ translateY: pageHintTop(pageEnd, viewport.height, maxTop) }] };
+    });
 
     return (
       <View
@@ -2500,10 +2582,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
               }}
               accessibilityRole="button"
               accessibilityLabel={`Add Page ${pages.length + 1}`}
-              style={styles.addPageGhostBtn}
+              style={[styles.addPageGhostBtn, { width: hintWidth, backgroundColor: hintBackground }]}
             >
-              <Plus size={16} color="#E2556E" />
-              <Text style={styles.addPageGhostText}>
+              <Plus size={16} color={hintColor} />
+              <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.addPageGhostText, { color: hintColor }]}>
                 Tap or swipe up to add Page {pages.length + 1}
               </Text>
             </Pressable>
@@ -2589,21 +2671,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   addPageGhostBtn: {
-    width: '100%',
-    maxWidth: 440,
-    height: 48,
-    borderRadius: radii.lg,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: 'rgba(226, 85, 110, 0.42)',
-    backgroundColor: 'rgba(226, 85, 110, 0.06)',
+    height: 44,
+    borderRadius: 12,
+    paddingHorizontal: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
   },
   addPageGhostText: {
-    color: '#E2556E',
+    flexShrink: 1,
     fontSize: typography.size.caption,
     fontWeight: typography.weight.semibold,
   },

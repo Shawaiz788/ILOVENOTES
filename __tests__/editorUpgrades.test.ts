@@ -1,5 +1,6 @@
 import {
   computeCameraBounds,
+  constrainPageX,
   computeMultiPageLayout,
   computePinchCameraUpdate,
   findPageAtWorldPoint,
@@ -355,6 +356,32 @@ describe('Smart Dark Mode Color & Paper Adaptation', () => {
     expect(adaptStrokeColorForSmartDark('#E2556E', 'white', true)).toBe('#E2556E');
     // Already-dark paper leaves ink untouched
     expect(adaptStrokeColorForSmartDark('#1A1B20', 'dark', true)).toBe('#1A1B20');
+  });
+});
+
+describe('Horizontal page lock', () => {
+  test.each(['vertical', 'single'] as const)('centers a fitting page in %s mode during drag and decay', mode => {
+    for (const zoom of [0.5, 1, 1.4]) {
+      const scale = 0.8 * zoom;
+      const center = (820 - 595 * scale) / 2;
+      for (const x of [-500, 0, 1000]) {
+        expect(constrainPageX(x, 820, 595, 595, scale, mode)).toBeCloseTo(center);
+      }
+      const bounds = computeCameraBounds({
+        totalWidth: 595, totalHeight: 842, viewportWidth: 820, viewportHeight: 1100,
+        fitScale: 0.8, zoom, viewMode: mode,
+      });
+      expect(bounds.minPanX).toBeCloseTo(center);
+      expect(bounds.maxPanX).toBeCloseTo(center);
+    }
+  });
+
+  test('mixed PDF sizes center the active sheet, and magnification exposes both edges', () => {
+    expect(constrainPageX(90, 800, 1000, 600, 1, 'vertical')).toBe(-100);
+    expect(constrainPageX(90, 800, 1000, 600, 2, 'vertical')).toBe(-400);
+    expect(constrainPageX(-950, 800, 1000, 600, 2, 'vertical')).toBe(-800);
+    expect(constrainPageX(-560, 800, 1000, 600, 2, 'vertical')).toBe(-560);
+    expect(constrainPageX(-560, 800, 1000, 600, 1, 'horizontal')).toBe(-560);
   });
 });
 

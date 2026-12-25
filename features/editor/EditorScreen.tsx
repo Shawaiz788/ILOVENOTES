@@ -65,6 +65,7 @@ import {
 import { useKeyboardShortcuts } from '../../native/keyboardShortcuts';
 import { IconButton } from '../../ui/components/IconButton';
 import { useLayout } from '../../ui/responsive/useLayout';
+import { editorPalette } from './editorAppearance';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
@@ -101,7 +102,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const layout = useLayout();
-  const { palette } = useTheme();
+  const palette = editorPalette(useTheme().palette);
   const canvasRef = useRef<SkiaPageCanvasHandle>(null);
 
   const {
@@ -127,6 +128,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     closeEditor,
     selectPage,
     setCurrentPageIndexPassive,
+    prefetchPages,
     applyFavoritePen,
     setZoomPercent,
     commitStrokeOnPage,
@@ -304,7 +306,15 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         setIsExporting(false);
       }
     },
-    [notebook, isExporting, loadAllPagesForExport, pages, showToast],
+    [
+      notebook,
+      isExporting,
+      loadAllPagesForExport,
+      pages,
+      showToast,
+      setExportModalOpen,
+      setOptionsOpen,
+    ],
   );
 
   const handlePickImageFromSource = useCallback(
@@ -313,7 +323,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         if (source === 'camera') {
           const perm = await ImagePicker.requestCameraPermissionsAsync();
           if (!perm.granted) {
-            Alert.alert('Camera Permission', 'Please allow camera access in Settings to take a photo.');
+            Alert.alert(
+              'Camera Permission',
+              'Please allow camera access in Settings to take a photo.',
+            );
             return;
           }
           const result = await ImagePicker.launchCameraAsync({
@@ -411,7 +424,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     } finally {
       setImportingPdf(false);
     }
-  }, [importingPdf, appendImportedPdfPages, showToast]);
+  }, [importingPdf, appendImportedPdfPages, showToast, setOptionsOpen]);
 
   const addingPageRef = useRef(false);
   const handlePullAddPage = useCallback(async () => {
@@ -502,9 +515,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     const obj = (objectsByPageId[selectedObject.pageId] ?? []).find(
       (o) => o.id === selectedObject.objectId,
     );
-    const pageRect = canvasMeta.worldLayout.rects.find(
-      (r) => r.pageId === selectedObject.pageId,
-    );
+    const pageRect = canvasMeta.worldLayout.rects.find((r) => r.pageId === selectedObject.pageId);
     if (!obj || !pageRect) return null;
     return { obj, pageRect, pageId: selectedObject.pageId };
   }, [selectedObject, canvasMeta, objectsByPageId]);
@@ -512,8 +523,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   // Studio desk backdrop customized via DeskToneId (and darkened cleanly if Smart Dark Mode is active)
   const deskPreset = DESK_TONES[deskToneId] ?? DESK_TONES.linen;
   const canvasBackdrop =
-    palette.mode === 'dark' || smartDarkMode ? deskPreset.darkBg : deskPreset.lightBg;
+    palette.mode === 'dark' && deskToneId === 'linen'
+      ? palette.bgCanvas
+      : palette.mode === 'dark' || smartDarkMode
+        ? deskPreset.darkBg
+        : deskPreset.lightBg;
   const isToolbarTop = toolbarPlacement === 'top';
+
+  const safeWidth = layout.width - insets.left - insets.right;
+  const stackHeader = safeWidth < 510;
+  const hudBottom = (isToolbarTop ? insets.bottom : 0) + 12;
 
   const ViewModeIcon =
     defaultViewMode === 'vertical'
@@ -528,16 +547,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       <View
         style={[
           styles.topHeader,
+          stackHeader && styles.stackedHeader,
           {
             paddingTop: insets.top + spacing.xxs,
             paddingLeft: insets.left + spacing.xs,
             paddingRight: insets.right + spacing.xs,
             backgroundColor: palette.bgSurface,
-            borderBottomColor: palette.borderSubtle,
           },
         ]}
       >
-        <View style={styles.headerLeft}>
+        <View style={[styles.headerLeft, stackHeader && styles.stackedLeft]}>
           <IconButton
             testID="editor-back-btn"
             icon={<ChevronLeft size={22} color={palette.textPrimary} />}
@@ -549,6 +568,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           <IconButton
             testID="editor-quick-options-btn"
             active={quickMenuOpen || smartDarkMode}
+            style={{
+              borderWidth: 0,
+              backgroundColor: quickMenuOpen || smartDarkMode ? palette.accentSoft : undefined,
+            }}
             icon={
               <View style={styles.quickBtnWrap}>
                 <SlidersHorizontal
@@ -574,11 +597,12 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           <IconButton
             testID="editor-thumbnails-btn"
             active={thumbnailsOpen}
+            style={{
+              borderWidth: 0,
+              backgroundColor: thumbnailsOpen ? palette.accentSoft : undefined,
+            }}
             icon={
-              <Grid2x2
-                size={20}
-                color={thumbnailsOpen ? palette.accent : palette.textSecondary}
-              />
+              <Grid2x2 size={20} color={thumbnailsOpen ? palette.accent : palette.textSecondary} />
             }
             onPress={() => setThumbnailsOpen((v) => !v)}
             accessibilityLabel="Toggle page thumbnails"
@@ -601,44 +625,36 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   },
                 ]}
               />
-              <Text style={[styles.statusText, { color: palette.textSecondary }]}>
+              <Text numberOfLines={1} style={[styles.statusText, { color: palette.textSecondary }]}>
                 {saveStatus === 'saved'
                   ? 'Saved'
                   : saveStatus === 'saving'
                     ? 'Saving...'
                     : 'Unsaved'}
                 {smartDarkMode ? ' · Night' : ''}
-                {stylusOnlyMode ? ' · Pen Only' : ''}
+                {stylusOnlyMode ? ' · Pen only' : ''}
               </Text>
             </View>
           </View>
         </View>
 
-        <View style={styles.headerRight}>
+        <View style={[styles.headerRight, stackHeader && styles.spread]}>
           <Pressable
             testID="editor-viewmode-btn"
             onPress={handleCycleViewMode}
             accessibilityRole="button"
             accessibilityLabel={`Page view mode: ${defaultViewMode} (tap to switch)`}
-            style={[
-              styles.viewModePill,
-              { backgroundColor: palette.bgCanvas, borderColor: palette.border },
-            ]}
+            style={[styles.viewModePill, { backgroundColor: palette.group }]}
           >
             <ViewModeIcon size={15} color={palette.textSecondary} />
-            {!layout.isCompact ? (
+            {(stackHeader && safeWidth >= 340) || safeWidth >= 580 ? (
               <Text style={[styles.viewModePillText, { color: palette.textPrimary }]}>
                 {defaultViewMode[0]!.toUpperCase()}
                 {defaultViewMode.slice(1)}
               </Text>
             ) : null}
           </Pressable>
-          <View
-            style={[
-              styles.undoGroup,
-              { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-            ]}
-          >
+          <View style={[styles.undoGroup, { backgroundColor: palette.group }]}>
             <IconButton
               testID="editor-undo-btn"
               disabled={!canUndo}
@@ -654,15 +670,13 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
               accessibilityLabel="Redo"
             />
           </View>
-          {!layout.isCompact ? (
-            <IconButton
-              testID="editor-export-btn"
-              disabled={isExporting}
-              icon={<FileDown size={20} color={palette.textPrimary} />}
-              onPress={() => setExportModalOpen(true)}
-              accessibilityLabel="Export PDF"
-            />
-          ) : null}
+          <IconButton
+            testID="editor-export-btn"
+            disabled={isExporting}
+            icon={<FileDown size={20} color={palette.textPrimary} />}
+            onPress={() => setExportModalOpen(true)}
+            accessibilityLabel="Export PDF"
+          />
           <IconButton
             testID="editor-options-btn"
             icon={<MoreHorizontal size={20} color={palette.textPrimary} />}
@@ -684,9 +698,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           onInsertTable={() => setInsertTableOpen(true)}
           onToggleStylusOnly={(isPenOnly) =>
             showToast(
-              isPenOnly
-                ? 'Pen Only mode — finger scrolls & zooms'
-                : 'Touch + Pen writing enabled',
+              isPenOnly ? 'Pen Only mode — finger scrolls & zooms' : 'Touch + Pen writing enabled',
             )
           }
           onFavoritePinResult={(added) =>
@@ -779,6 +791,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 onPreviewPageState={previewPageState}
                 onCommitPageState={commitPageState}
                 onActivePageChange={handleActivePageScrollChange}
+                onPrefetchPages={prefetchPages}
                 onPullAddPage={() => {
                   void handlePullAddPage();
                 }}
@@ -804,6 +817,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 onZoomChange={setZoomPercent}
                 onCameraChange={handleCameraChange}
                 canvasBgColor={canvasBackdrop}
+                controlsBottom={hudBottom}
+                hintColor={palette.accent}
+                hintBackground={palette.accentSoft}
                 smartDarkMode={smartDarkMode}
               />
 
@@ -880,7 +896,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 />
               ) : null}
 
-              {/* CollaNote-style Global Draggable Favorite Pens Dock */}
+              {/* Floating favorite pens */}
               {showFavoriteDock && !focusMode ? (
                 <FavoritePensDock
                   presets={favoritePens}
@@ -931,7 +947,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                       accessibilityLabel="Copy selection"
                     >
                       <ClipboardCopy size={16} color={palette.textPrimary} />
-                      <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>Copy</Text>
+                      <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
+                        Copy
+                      </Text>
                     </Pressable>
 
                     <Pressable
@@ -1016,6 +1034,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                             recolorLassoSelection(hex);
                             setLassoRecolorOpen(false);
                           }}
+                          hitSlop={6}
                           style={[
                             styles.recolorDot,
                             { backgroundColor: hex, borderColor: palette.border },
@@ -1058,7 +1077,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     styles.exitFocusPill,
                     createSoftShadow(palette, 'sm'),
                     {
-                      bottom: !isToolbarTop ? spacing.xs : Math.max(insets.bottom, spacing.md),
+                      bottom: hudBottom,
                       backgroundColor: palette.bgSurface,
                       borderColor: palette.border,
                     },
@@ -1073,92 +1092,81 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   style={[
                     styles.hudRow,
                     {
-                      bottom: !isToolbarTop
-                        ? spacing.xs
-                        : Math.max(insets.bottom, spacing.md),
+                      bottom: hudBottom,
+                      left: insets.left + 12,
+                      right: insets.right + 12,
                     },
                   ]}
                 >
-                <View
-                  style={[
-                    styles.hudPill,
-                    createSoftShadow(palette, 'sm'),
-                    { backgroundColor: palette.bgSurface, borderColor: palette.border },
-                  ]}
-                >
+                  <View style={[styles.hudPill, { backgroundColor: palette.group }]}>
+                    <Pressable
+                      disabled={currentPageIndex === 0}
+                      onPress={() => {
+                        void hapticSelection();
+                        const prev = currentPageIndex - 1;
+                        void selectPage(prev).then(() => canvasRef.current?.scrollToPage(prev));
+                      }}
+                      accessibilityLabel="Previous page"
+                      style={[styles.hudBtn, { opacity: currentPageIndex === 0 ? 0.3 : 1 }]}
+                    >
+                      <ChevronLeft size={16} color={palette.textPrimary} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setThumbnailsOpen(true)}
+                      accessibilityLabel="Open page thumbnails"
+                      style={styles.pageCounterHit}
+                    >
+                      <Text style={[styles.hudText, { color: palette.textPrimary }]}>
+                        {currentPageIndex + 1} / {pages.length}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={currentPageIndex >= pages.length - 1}
+                      onPress={() => {
+                        void hapticSelection();
+                        const next = currentPageIndex + 1;
+                        void selectPage(next).then(() => canvasRef.current?.scrollToPage(next));
+                      }}
+                      accessibilityLabel="Next page"
+                      style={[
+                        styles.hudBtn,
+                        { opacity: currentPageIndex >= pages.length - 1 ? 0.3 : 1 },
+                      ]}
+                    >
+                      <ChevronRight size={16} color={palette.textPrimary} />
+                    </Pressable>
+                    <View style={[styles.hudDivider, { backgroundColor: palette.border }]} />
+                    <Pressable
+                      testID="editor-add-page-btn"
+                      onPress={() => {
+                        void hapticSelection();
+                        void addPageAfterCurrent().then((added) => {
+                          if (added) {
+                            const idx = useEditorStore.getState().currentPageIndex;
+                            setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
+                          }
+                        });
+                      }}
+                      accessibilityLabel="Add new page"
+                      style={styles.hudBtn}
+                    >
+                      <Plus size={16} color={palette.accent} />
+                    </Pressable>
+                  </View>
+
                   <Pressable
-                    disabled={currentPageIndex === 0}
                     onPress={() => {
                       void hapticSelection();
-                      const prev = currentPageIndex - 1;
-                      void selectPage(prev).then(() => canvasRef.current?.scrollToPage(prev));
+                      canvasRef.current?.resetZoom();
                     }}
-                    accessibilityLabel="Previous page"
-                    style={[styles.hudBtn, { opacity: currentPageIndex === 0 ? 0.3 : 1 }]}
+                    accessibilityLabel={`Zoom ${zoomPercent} percent, tap to reset`}
+                    style={[styles.hudPill, styles.zoomPill, { backgroundColor: palette.group }]}
                   >
-                    <ChevronLeft size={16} color={palette.textPrimary} />
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setThumbnailsOpen(true)}
-                    accessibilityLabel="Open page thumbnails"
-                    style={styles.pageCounterHit}
-                  >
+                    <ZoomIn size={14} color={palette.textSecondary} />
                     <Text style={[styles.hudText, { color: palette.textPrimary }]}>
-                      {currentPageIndex + 1} / {pages.length}
+                      {zoomPercent}%
                     </Text>
                   </Pressable>
-                  <Pressable
-                    disabled={currentPageIndex >= pages.length - 1}
-                    onPress={() => {
-                      void hapticSelection();
-                      const next = currentPageIndex + 1;
-                      void selectPage(next).then(() => canvasRef.current?.scrollToPage(next));
-                    }}
-                    accessibilityLabel="Next page"
-                    style={[
-                      styles.hudBtn,
-                      { opacity: currentPageIndex >= pages.length - 1 ? 0.3 : 1 },
-                    ]}
-                  >
-                    <ChevronRight size={16} color={palette.textPrimary} />
-                  </Pressable>
-                  <View style={[styles.hudDivider, { backgroundColor: palette.border }]} />
-                  <Pressable
-                    testID="editor-add-page-btn"
-                    onPress={() => {
-                      void hapticSelection();
-                      void addPageAfterCurrent().then((added) => {
-                        if (added) {
-                          const idx = useEditorStore.getState().currentPageIndex;
-                          setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
-                        }
-                      });
-                    }}
-                    accessibilityLabel="Add new page"
-                    style={styles.hudBtn}
-                  >
-                    <Plus size={16} color={palette.accent} />
-                  </Pressable>
-                </View>
-
-                <Pressable
-                  onPress={() => {
-                    void hapticSelection();
-                    canvasRef.current?.resetZoom();
-                  }}
-                  accessibilityLabel={`Zoom ${zoomPercent} percent, tap to reset`}
-                  style={[
-                    styles.hudPill,
-                    styles.zoomPill,
-                    createSoftShadow(palette, 'sm'),
-                    { backgroundColor: palette.bgSurface, borderColor: palette.border },
-                  ]}
-                >
-                  <ZoomIn size={14} color={palette.textSecondary} />
-                  <Text style={[styles.hudText, { color: palette.textPrimary }]}>
-                    {zoomPercent}%
-                  </Text>
-                </Pressable>
                 </View>
               )}
             </>
@@ -1305,7 +1313,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       {/* Top-Left Quick Options Popover (Smart Dark Mode, Focus Mode, Assists) */}
       <QuickOptionsMenu
         visible={quickMenuOpen}
-        topOffset={insets.top + 60}
+        topOffset={insets.top + (stackHeader ? 98 : 60)}
         smartDarkMode={smartDarkMode}
         focusMode={focusMode}
         stylusOnlyMode={stylusOnlyMode}
@@ -1365,16 +1373,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         onClose={() => setShapeStudioMode(null)}
         onConfirm={(payload, size) => {
           if (shapeStudioMode === 'edit' && activeDirectObject?.obj.type === 'shape') {
-            updateShapePayload(
-              activeDirectObject.pageId,
-              activeDirectObject.obj.id,
-              payload,
-              {
-                ...activeDirectObject.obj.transform,
-                width: size.width,
-                height: size.height,
-              },
-            );
+            updateShapePayload(activeDirectObject.pageId, activeDirectObject.obj.id, payload, {
+              ...activeDirectObject.obj.transform,
+              width: size.width,
+              height: size.height,
+            });
             showToast('Shape updated');
           } else {
             addShapeObject(payload, size);
@@ -1442,8 +1445,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingBottom: spacing.xxs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  stackedHeader: { flexDirection: 'column', alignItems: 'stretch', gap: 4 },
+  stackedLeft: { flex: 0, minHeight: 44 },
+  spread: { justifyContent: 'space-between' },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1484,21 +1489,17 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     marginRight: 5,
   },
-  statusText: {
-    fontSize: typography.size.caption,
-    lineHeight: 15,
-  },
+  statusText: { flexShrink: 1, fontSize: typography.size.caption, lineHeight: 15 },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
   viewModePill: {
-    minHeight: 36,
-    minWidth: 36,
+    minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: spacing.xs,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1511,8 +1512,7 @@ const styles = StyleSheet.create({
   undoGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
   },
   workspace: {
     flex: 1,
@@ -1541,16 +1541,15 @@ const styles = StyleSheet.create({
     gap: 2,
     paddingHorizontal: spacing.xs,
     paddingVertical: 4,
-    borderRadius: radii.pill,
-    borderWidth: 1,
+    borderRadius: radii.md,
   },
   lassoBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: spacing.xs,
-    borderRadius: radii.pill,
+    borderRadius: radii.md,
   },
   lassoBtnText: {
     fontSize: typography.size.caption,
@@ -1560,29 +1559,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    borderWidth: 1,
+    borderRadius: radii.md,
   },
   recolorStrip: {
     flexDirection: 'row',
     gap: spacing.xs,
     marginTop: spacing.xs,
     padding: spacing.xs,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
   },
   recolorDot: {
     width: 26,
     height: 26,
     borderRadius: radii.pill,
-    borderWidth: 1,
   },
   hudRow: {
     position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1590,36 +1584,34 @@ const styles = StyleSheet.create({
   exitFocusPill: {
     position: 'absolute',
     right: spacing.md,
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: spacing.sm,
-    borderRadius: radii.pill,
-    borderWidth: 1,
+    borderRadius: radii.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   hudPill: {
-    minHeight: 40,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 44,
+    borderRadius: radii.md,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.xxs,
   },
   zoomPill: {
     paddingHorizontal: spacing.sm,
     gap: spacing.xxs,
   },
   hudBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: radii.pill,
+    width: 44,
+    height: 44,
+    borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pageCounterHit: {
+    borderRadius: 12,
     paddingHorizontal: spacing.xs,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
   },
   hudText: {
@@ -1640,8 +1632,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-    borderWidth: 1,
+    borderRadius: radii.md,
     minHeight: touchTarget.minSize,
     zIndex: 25,
   },

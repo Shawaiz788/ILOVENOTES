@@ -369,3 +369,36 @@ describe('Portable Media Paths & iOS Container UUID Healing', () => {
     expect(mockRenderPdfPageToPng).toHaveBeenCalledTimes(1);
   });
 });
+
+test('scrolling warms nearby PDF bitmaps and ink without selecting a different page', async () => {
+  mockRenderPdfPageToPng.mockClear();
+  const pages: PageMetadata[] = Array.from({ length: 30 }, (_, i) => ({
+    id: 'prefetch_' + i, pageIndex: i, notebookId: 'book', templateId: 'blank',
+    paperSize: 'a4', width: 595, height: 842, background: 'white', rotation: 0,
+    lineSpacing: 28, strokeCount: 0, dataPath: i + '.ilnp', thumbnailPath: null,
+    pdfSourcePath: 'ilovenotes/pdfs/book.pdf', pdfPageIndex: i, pdfImagePath: null,
+    updatedAt: 1,
+  }));
+  mockExistingFiles.set(mockDocBaseUri + 'ilovenotes/pdfs/book.pdf', 500_000);
+  mockRenderPdfPageToPng.mockImplementation(async (_source, _index, uri) => {
+    mockExistingFiles.set(uri, 95_000);
+    return { uri, width: 595, height: 842 };
+  });
+  const previous = useEditorStore.getState();
+  try {
+    useEditorStore.setState({ pages, currentPageIndex: 0, loadedPageIds: {} });
+    previous.prefetchPages(12, 13);
+    previous.prefetchPages(12, 13);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const state = useEditorStore.getState();
+    expect(state.currentPageIndex).toBe(0);
+    expect(mockRenderPdfPageToPng).toHaveBeenCalledTimes(7);
+    for (let i = 10; i <= 16; i++) {
+      expect(state.loadedPageIds['prefetch_' + i]).toBe(true);
+      expect(state.pages[i]!.pdfImagePath).toContain('/prefetch_' + i + '.png');
+    }
+    expect(state.pages[17]!.pdfImagePath).toBeNull();
+  } finally {
+    useEditorStore.setState(previous, true);
+  }
+});

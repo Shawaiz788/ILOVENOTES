@@ -132,7 +132,7 @@ export const DEFAULT_SETTINGS_PAYLOAD: PersistedSettingsPayload = {
   defaultPaperBackground: 'cream',
   defaultViewMode: 'vertical',
   favoritePens: DEFAULT_FAVORITE_PENS,
-  favoriteDockPosition: 'mid-left',
+  favoriteDockPosition: 'mid-right',
   showFavoriteDock: true,
 };
 
@@ -206,7 +206,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     defaultPaperBackground: 'cream',
     defaultViewMode: 'vertical',
     favoritePens: DEFAULT_FAVORITE_PENS,
-    favoriteDockPosition: 'mid-left',
+    favoriteDockPosition: 'mid-right',
     showFavoriteDock: true,
     featureFlags: {
       isPro: false,

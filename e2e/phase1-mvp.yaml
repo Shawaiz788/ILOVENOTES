@@ -6,10 +6,10 @@ appId: com.ilovenotes.app
     clearState: true
 
 # 1. Verify Library screen loads with seeded Welcome Notebook
-- assertVisible: "All Notes"
+- assertVisible: "All notes"
 - assertVisible: "Welcome to I Love Notes"
 
-# 2. Create a new notebook from thumb-zone FAB (phone) or header CTA (tablet)
+# 2. Create a new notebook from the header on phone or tablet
 - tapOn:
     id: "fab-new-notebook"
     optional: true

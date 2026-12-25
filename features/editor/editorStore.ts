@@ -5,6 +5,8 @@
  */
 
 import { create } from 'zustand';
+import { prefetchOrder } from '../../engine/gestures/pageWindow';
+import { createPagePrefetcher } from './pagePrefetch';
 import { notesDb } from '../../data/db/database';
 import { createId } from '../../data/models/id';
 import type {
@@ -161,6 +163,7 @@ interface EditorState {
   openNotebook: (notebookId: string) => Promise<void>;
   closeEditor: () => Promise<void>;
   ensurePageLoaded: (pageId: string) => Promise<void>;
+  prefetchPages: (first: number, last: number) => void;
   selectPage: (index: number) => Promise<void>;
   setCurrentPageIndexPassive: (index: number) => void;
   setActiveTool: (tool: ToolType) => void;
@@ -267,6 +270,10 @@ interface EditorState {
 }
 
 export const useEditorStore = create<EditorState>((set, get) => {
+  const load = (id: string) => get().ensurePageLoaded(id);
+  let prefetch = createPagePrefetcher(load);
+  const reads = new Map<string, Promise<void>>();
+
   const scheduleAutosave = (pageId: string) => {
     dirtyPageIds.add(pageId);
     set({ saveStatus: 'dirty' });
@@ -316,6 +323,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     canRedo: false,
 
     openNotebook: async (notebookId) => {
+      prefetch([]);
+      prefetch = createPagePrefetcher(load);
       const sessionId = ++activeOpenSessionId;
       await get().flushSaveNow();
       if (sessionId !== activeOpenSessionId) return;
@@ -389,10 +398,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         });
         syncHistoryFlags(pages[0]!.id);
 
-        // Warm page 4 in the background so initial downward scroll never flashes blank
-        if (pages.length > 3) {
-          void get().ensurePageLoaded(pages[3]!.id);
-        }
+        get().prefetchPages(0, 0);
       } catch {
         if (sessionId === activeOpenSessionId) {
           set({ isLoadingNotebook: false });
@@ -401,14 +407,30 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
 
     closeEditor: async () => {
+      prefetch([]);
       activeOpenSessionId += 1;
       await get().flushSaveNow();
       historyByPage.clear();
     },
 
+    prefetchPages: (first, last) => {
+      const { pages, loadedPageIds } = get();
+      if (first < 0 || first >= pages.length) return;
+      const ids = prefetchOrder(first, last, pages.length)
+        .map(index => pages[index]!)
+        .filter(p => !loadedPageIds[p.id] || (isPdfBackedPage(p) && !p.pdfImagePath))
+        .map(p => p.id);
+      prefetch(ids);
+    },
+
     ensurePageLoaded: async (pageId) => {
       const sessionId = activeOpenSessionId;
       const pageMeta = get().pages.find((p) => p.id === pageId);
+      if (!pageMeta) return;
+      const key = sessionId + '/' + pageId;
+      const running = reads.get(key);
+      if (running) return running;
+      let bitmap: Promise<void> | undefined;
 
       if (isPdfBackedPage(pageMeta)) {
         const existingValidUri = resolveExistingPdfPageImageUri(pageMeta);
@@ -429,7 +451,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
               ),
             }));
           }
-          void renderAndCachePdfPage({ ...pageMeta, pdfImagePath: null }).then((renderedUri) => {
+          bitmap = renderAndCachePdfPage({ ...pageMeta, pdfImagePath: null }).then((renderedUri) => {
             if (!renderedUri || sessionId !== activeOpenSessionId) return;
             set((state) => ({
               pages: state.pages.map((p) =>
@@ -440,14 +462,26 @@ export const useEditorStore = create<EditorState>((set, get) => {
         }
       }
 
-      if (get().loadedPageIds[pageId]) return;
-      const content = await loadPageContent(pageId);
-      if (sessionId !== activeOpenSessionId) return;
-      set((state) => ({
-        strokesByPageId: { ...state.strokesByPageId, [pageId]: content.strokes },
-        objectsByPageId: { ...state.objectsByPageId, [pageId]: content.objects },
-        loadedPageIds: { ...state.loadedPageIds, [pageId]: true },
-      }));
+      const read = get().loadedPageIds[pageId] ? undefined : loadPageContent(pageId).then(content => {
+        if (sessionId !== activeOpenSessionId || get().loadedPageIds[pageId]) return;
+        if (!get().pages.some(page => page.id === pageId)) return;
+        // A pen can reach a page while the disk read is still in flight.
+        set(state => ({
+          strokesByPageId: {
+            ...state.strokesByPageId,
+            [pageId]: [...content.strokes, ...(state.strokesByPageId[pageId] ?? [])],
+          },
+          objectsByPageId: {
+            ...state.objectsByPageId,
+            [pageId]: [...content.objects, ...(state.objectsByPageId[pageId] ?? [])],
+          },
+          loadedPageIds: { ...state.loadedPageIds, [pageId]: true },
+        }));
+      });
+      if (!read && !bitmap) return;
+      const task = Promise.all([read, bitmap]).then(() => {}).finally(() => { reads.delete(key); });
+      reads.set(key, task);
+      return task;
     },
 
     selectPage: async (index) => {
@@ -456,14 +490,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       await get().flushSaveNow();
       const target = pages[index]!;
       set({ currentPageIndex: index, lassoSelection: null, selectedObject: null });
+      get().prefetchPages(index, index);
       await get().ensurePageLoaded(target.id);
-      // Preload neighbors (prev, next, next+1) for smooth vertical/horizontal scrolling
-      const prev = pages[index - 1];
-      const next = pages[index + 1];
-      const nextAfter = pages[index + 2];
-      if (prev) void get().ensurePageLoaded(prev.id);
-      if (next) void get().ensurePageLoaded(next.id);
-      if (nextAfter) void get().ensurePageLoaded(nextAfter.id);
       syncHistoryFlags(target.id);
     },
 
@@ -473,12 +501,6 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const target = pages[index]!;
       set({ currentPageIndex: index });
       void get().ensurePageLoaded(target.id);
-      const prev = pages[index - 1];
-      const next = pages[index + 1];
-      const nextAfter = pages[index + 2];
-      if (prev) void get().ensurePageLoaded(prev.id);
-      if (next) void get().ensurePageLoaded(next.id);
-      if (nextAfter) void get().ensurePageLoaded(nextAfter.id);
       syncHistoryFlags(target.id);
     },
 

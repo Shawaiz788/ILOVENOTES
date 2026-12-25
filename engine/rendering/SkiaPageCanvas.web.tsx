@@ -3,9 +3,11 @@
  * Native iOS and Android builds always use `SkiaPageCanvas.tsx` (GPU Skia).
  */
 
-import React, { useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Image as SvgImage, Line, Path, Rect } from 'react-native-svg';
+import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindow';
 import { createId } from '../../data/models/id';
 import type {
   ImageObjectPayload,
@@ -18,6 +20,7 @@ import type {
 import { buildShapeSvgPath } from '../ink/shapes';
 import {
   computeMultiPageLayout,
+  constrainPageX,
   shouldTriggerPullAddPage,
   findPageAtWorldPoint,
   type PageWorldRect,
@@ -67,6 +70,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       lassoSelection,
       onSelectLasso,
       onSelectObject,
+      onPrefetchPages,
       onPullAddPage,
       onCommitStroke,
       onLiveErasePreview,
@@ -77,6 +81,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onZoomChange,
       onCameraChange,
       canvasBgColor,
+      controlsBottom = 12,
+      hintColor = '#ff8098',
+      hintBackground = '#3b222a',
       smartDarkMode = false,
     } = props;
 
@@ -111,10 +118,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       );
     }, [viewport, activePage]);
 
-    const originX = useMemo(() => {
-      if (!activePage || viewport.width <= 0) return 0;
-      return (viewport.width - activePage.width * baseScale * zoom) * 0.5 + pan.x;
-    }, [activePage, viewport.width, baseScale, zoom, pan.x]);
+    const centerX = (viewport.width - (activePage?.width ?? 0) * baseScale * zoom) / 2;
+    const originX = constrainPageX(
+      centerX + pan.x, viewport.width, worldLayout.totalWidth,
+      activePage?.width ?? 0, baseScale * zoom, viewMode,
+    );
 
     const originY = useMemo(() => {
       if (!activePage || viewport.height <= 0) return 0;
@@ -126,7 +134,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       () => ({
         resetZoom: () => {
           setZoom(1);
-          setPan({ x: 0, y: 0 });
+          const rect = worldLayout.rects.find((r) => r.pageIndex === currentPageIndex);
+          setPan({ x: -(rect?.x ?? 0) * baseScale, y: -(rect?.y ?? 0) * baseScale });
           onZoomChange?.(100);
         },
         zoomBy: (factor: number) => {
@@ -144,7 +153,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           onZoomChange?.(100);
         },
       }),
-      [onZoomChange, worldLayout, baseScale],
+      [onZoomChange, worldLayout, baseScale, currentPageIndex],
     );
 
     const screenToWorld = useCallback(
@@ -188,7 +197,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
       if (action === 'pan') {
         activeModeRef.current = 'pan';
-        panOriginRef.current = { x: sx, y: sy, px: pan.x, py: pan.y };
+        panOriginRef.current = { x: sx, y: sy, px: originX - centerX, py: pan.y };
         return;
       }
       const worldPt = screenToWorld(sx, sy);
@@ -244,7 +253,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
       if (mode === 'pan' && panOriginRef.current) {
         setPan({
-          x: panOriginRef.current.px + (sx - panOriginRef.current.x),
+          x: constrainPageX(
+            centerX + panOriginRef.current.px + sx - panOriginRef.current.x,
+            viewport.width, worldLayout.totalWidth, activePage?.width ?? 0,
+            totalScale, viewMode,
+          ) - centerX,
           y: panOriginRef.current.py + (sy - panOriginRef.current.y),
         });
         return;
@@ -376,7 +389,22 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const previewPoints = stabilizeStroke(livePoints, level);
     const previewOutline = isPenTool(tool) && TOOL_DEFAULTS[tool].usesVariableWidth;
     const totalScale = baseScale * zoom;
+    const ends = useMemo(() => pageEnds(worldLayout.rects, viewMode), [worldLayout.rects, viewMode]);
+    const horizontal = viewMode === 'horizontal';
+    const { first, last } = viewMode === 'single'
+      ? { first: currentPageIndex, last: currentPageIndex }
+      : visiblePageRange(
+          ends, horizontal ? originX : originY,
+          horizontal ? viewport.width : viewport.height, totalScale,
+        );
+    useEffect(() => {
+      if (pages.length) onPrefetchPages(first, last);
+    }, [first, last, pages.length, onPrefetchPages]);
+    const visibleRects = viewMode === 'single'
+      ? worldLayout.rects
+      : bufferedPages(worldLayout.rects, first, last);
 
+    const hint = pageHintLayout(viewport.width, viewport.height, controlsBottom);
     return (
       <View
         style={[styles.container, { backgroundColor: canvasBgColor }]}
@@ -393,7 +421,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           {viewport.width > 0 && viewport.height > 0 ? (
             <Svg width={viewport.width} height={viewport.height}>
               <G transform={`translate(${originX}, ${originY}) scale(${totalScale})`}>
-                {worldLayout.rects.map((rect) => {
+                {visibleRects.map((rect) => {
                   const pageMeta = pages[rect.pageIndex];
                   if (!pageMeta) return null;
                   const paper = getEffectivePaperPalette(pageMeta.background, smartDarkMode);
@@ -577,9 +605,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           <Pressable
             accessibilityRole="button"
             onPress={onPullAddPage}
-            style={[styles.addPage, { top: originY + worldLayout.totalHeight * totalScale + 12 }]}
+            style={[styles.addPage, {
+              top: pageHintTop(originY + worldLayout.totalHeight * totalScale, viewport.height, hint.maxTop),
+              width: hint.width, backgroundColor: hintBackground,
+            }]}
           >
-            <Text style={{ color: '#E2556E' }}>+ Tap or swipe up to add Page {pages.length + 1}</Text>
+            <Text style={{ color: hintColor }}>+ Tap or swipe up to add Page {pages.length + 1}</Text>
           </Pressable>
         )}
       </View>
@@ -589,9 +620,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
 const styles = StyleSheet.create({
   addPage: {
-    position: 'absolute', alignSelf: 'center', width: '90%', maxWidth: 440,
-    height: 48, justifyContent: 'center', alignItems: 'center',
-    borderWidth: 1, borderStyle: 'dashed', borderColor: '#E2556E', borderRadius: 16,
+    position: 'absolute', alignSelf: 'center', height: 44, borderRadius: 12,
+    justifyContent: 'center', alignItems: 'center',
   },
   container: { flex: 1, overflow: 'hidden' },
 });

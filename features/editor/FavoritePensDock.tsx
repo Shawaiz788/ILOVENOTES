@@ -9,29 +9,14 @@
  */
 
 import React, { useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  type ViewStyle,
-} from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { Move, Plus } from 'lucide-react-native';
-import type {
-  FavoriteDockPosition,
-  FavoritePenPreset,
-  InkEffectId,
-} from '../../data/models/types';
+import type { FavoriteDockPosition, FavoritePenPreset, InkEffectId } from '../../data/models/types';
 import { PenToolSymbol } from '../../ui/components/ToolIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { editorPalette } from './editorAppearance';
 import { useTheme } from '../../ui/theme/ThemeProvider';
-import {
-  createSoftShadow,
-  radii,
-  spacing,
-  typography,
-} from '../../ui/theme/tokens';
+import { createSoftShadow, radii, spacing, typography } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 
 interface FavoritePensDockProps {
@@ -61,7 +46,9 @@ function renderEffectBadge(effect: InkEffectId | undefined, color: string) {
   if (!effect || effect === 'solid') return null;
   if (effect === 'rainbow') {
     return (
-      <View style={[styles.effectMiniBadge, { backgroundColor: '#FF3B5C', borderColor: '#FFD60A' }]} />
+      <View
+        style={[styles.effectMiniBadge, { backgroundColor: '#FF3B5C', borderColor: '#FFD60A' }]}
+      />
     );
   }
   if (effect === 'neon') {
@@ -71,7 +58,9 @@ function renderEffectBadge(effect: InkEffectId | undefined, color: string) {
   }
   if (effect === 'glitter') {
     return (
-      <View style={[styles.effectMiniBadge, { backgroundColor: '#FFE066', borderColor: '#FFFFFF' }]} />
+      <View
+        style={[styles.effectMiniBadge, { backgroundColor: '#FFE066', borderColor: '#FFFFFF' }]}
+      />
     );
   }
   if (effect === 'dotted' || effect === 'dashed') {
@@ -112,27 +101,38 @@ export function FavoritePensDock({
   onRemovePreset,
   onChangePosition,
 }: FavoritePensDockProps) {
-  const { palette } = useTheme();
+  const palette = editorPalette(useTheme().palette);
+  const insets = useSafeAreaInsets();
   const [posMenuOpen, setPosMenuOpen] = useState(false);
 
   const isVertical = position === 'mid-left' || position === 'mid-right';
 
   const containerPositionStyle: ViewStyle = (() => {
     const topOffset = spacing.sm;
-    const bottomOffset = toolbarAtBottom ? 60 : 68;
+    const bottomOffset = (toolbarAtBottom ? 0 : insets.bottom) + 64;
     switch (position) {
       case 'top-left':
-        return { top: topOffset, left: spacing.sm };
+        return { top: topOffset, left: spacing.sm + insets.left };
       case 'top-right':
-        return { top: topOffset, right: spacing.sm };
+        return { top: topOffset, right: spacing.sm + insets.right };
       case 'mid-left':
-        return { top: '30%', left: spacing.sm };
+        return {
+          top: 8,
+          bottom: bottomOffset,
+          justifyContent: 'center',
+          left: spacing.sm + insets.left,
+        };
       case 'mid-right':
-        return { top: '30%', right: spacing.sm };
+        return {
+          top: 8,
+          bottom: bottomOffset,
+          justifyContent: 'center',
+          right: spacing.sm + insets.right,
+        };
       case 'bottom-left':
-        return { bottom: bottomOffset, left: spacing.sm };
+        return { bottom: bottomOffset, left: spacing.sm + insets.left };
       case 'bottom-right':
-        return { bottom: bottomOffset, right: spacing.sm };
+        return { bottom: bottomOffset, right: spacing.sm + insets.right };
     }
   })();
 
@@ -150,26 +150,16 @@ export function FavoritePensDock({
 
   return (
     <>
-      {posMenuOpen ? (
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={() => setPosMenuOpen(false)}
-          accessibilityLabel="Close dock position picker"
-        />
-      ) : null}
-
       <View
         pointerEvents="box-none"
-        style={[styles.anchor, containerPositionStyle]}
+        style={[styles.anchor, containerPositionStyle, !isVertical && { maxWidth: '92%' }]}
       >
         <View
           style={[
             styles.dock,
             isVertical ? styles.dockVertical : styles.dockHorizontal,
-            createSoftShadow(palette, 'md'),
             {
-              backgroundColor: palette.bgSurface,
-              borderColor: palette.border,
+              backgroundColor: palette.group,
             },
           ]}
         >
@@ -199,14 +189,13 @@ export function FavoritePensDock({
                     styles.penBtn,
                     {
                       backgroundColor: isSelected ? palette.accentSoft : 'transparent',
-                      borderColor: isSelected ? palette.accent : 'transparent',
                     },
                   ]}
                 >
                   <PenToolSymbol
                     tool={preset.tool}
                     size={19}
-                    color={palette.textPrimary}
+                    color={isSelected ? palette.accent : palette.textPrimary}
                     inkColor={preset.color}
                   />
                   {renderEffectBadge(preset.inkEffect, preset.color)}
@@ -249,17 +238,20 @@ export function FavoritePensDock({
               setPosMenuOpen((v) => !v);
             }}
             accessibilityLabel="Move favorites dock corner"
-            style={[
-              styles.actionBtn,
-              posMenuOpen && { backgroundColor: palette.accentSoft },
-            ]}
+            style={[styles.actionBtn, posMenuOpen && { backgroundColor: palette.accentSoft }]}
           >
             <Move size={15} color={posMenuOpen ? palette.accent : palette.textSecondary} />
           </Pressable>
         </View>
-
-        {posMenuOpen ? (
-          <View
+      </View>
+      {posMenuOpen ? (
+        <View style={styles.positionOverlay} pointerEvents="box-none">
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setPosMenuOpen(false)}
+            accessibilityLabel="Close dock position picker"
+          />
+          <ScrollView
             style={[
               styles.posMenu,
               createSoftShadow(palette, 'lg'),
@@ -308,9 +300,9 @@ export function FavoritePensDock({
                 );
               })}
             </View>
-          </View>
-        ) : null}
-      </View>
+          </ScrollView>
+        </View>
+      ) : null}
     </>
   );
 }
@@ -321,22 +313,26 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   dock: {
-    borderRadius: radii.xl,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radii.md,
     padding: 4,
     alignItems: 'center',
   },
   dockVertical: {
     flexDirection: 'column',
+    flexShrink: 1,
   },
   dockHorizontal: {
     flexDirection: 'row',
   },
   scrollVertLimit: {
-    maxHeight: 232,
+    flexGrow: 0,
+    maxHeight: 228,
+    flexShrink: 1,
   },
   scrollHorizLimit: {
+    flexGrow: 0,
     maxWidth: 232,
+    flexShrink: 1,
   },
   listVertical: {
     flexDirection: 'column',
@@ -349,10 +345,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   penBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
-    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
@@ -383,14 +378,22 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
   },
   actionBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
+    flexShrink: 0,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  positionOverlay: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   posMenu: {
-    marginTop: spacing.xs,
+    flexGrow: 0,
+    maxHeight: '95%',
     width: 210,
     borderRadius: radii.lg,
     borderWidth: StyleSheet.hairlineWidth,
@@ -409,9 +412,8 @@ const styles = StyleSheet.create({
   },
   posChip: {
     width: '48%',
-    minHeight: 34,
-    borderRadius: radii.sm,
-    borderWidth: 1,
+    minHeight: 44,
+    borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,

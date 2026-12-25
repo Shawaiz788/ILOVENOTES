@@ -1,18 +1,10 @@
-/**
- * Adaptive Home Library Screen for "I Love Notes".
- *
- * Responsive behavior powered by `useLayout()`:
- * - Expanded (>840dp): persistent left sidebar + 4–6 column dynamic grid
- * - Medium (600–840dp): collapsible slide-over drawer + 3–4 column grid
- * - Compact (<600dp / Split View): collapsible drawer + 2 column grid + thumb-zone FAB
- */
-
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -22,14 +14,12 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ArrowDownUp,
+  ChevronUp,
   BookOpen,
   ChevronDown,
   ChevronRight,
   FileText,
-  FileUp,
   Folder as FolderIcon,
-  FolderPlus,
   Frame,
   Heart,
   LayoutGrid,
@@ -38,7 +28,6 @@ import {
   MoreHorizontal,
   Plus,
   Search,
-  Settings,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -50,23 +39,14 @@ import { IconButton } from '../../ui/components/IconButton';
 import { NotebookCover } from '../../ui/components/NotebookCover';
 import { useLayout } from '../../ui/responsive/useLayout';
 import { useTheme } from '../../ui/theme/ThemeProvider';
-import {
-  createSoftShadow,
-  radii,
-  spacing,
-  touchTarget,
-  typography,
-} from '../../ui/theme/tokens';
+import { spacing, typography } from '../../ui/theme/tokens';
 import { hapticImpact, hapticSelection } from '../../ui/utils/haptics';
 import { importIncomingPdf, pickAndImportPdfAsNotebook } from '../pdf/pdfImporter';
 import { drainIncomingPdfs, useIncomingPdfs } from '../pdf/incomingPdfs';
 import { CreateFolderModal } from './CreateFolderModal';
 import { CreateNotebookModal } from './CreateNotebookModal';
-import {
-  useLibraryStore,
-  type LibrarySection,
-  type NotebookCardStyle,
-} from './libraryStore';
+import { useLibraryStore, type LibrarySection, type NotebookCardStyle } from './libraryStore';
+import { libraryMetrics, libraryPalette } from './libraryAppearance';
 import { LibrarySidebar } from './LibrarySidebar';
 import { NotebookActionSheet } from './NotebookActionSheet';
 
@@ -83,7 +63,7 @@ function formatRelativeDate(epochMs: number): string {
 }
 
 const SORT_CYCLE: { field: SortField; label: string }[] = [
-  { field: 'updatedAt', label: 'Modified' },
+  { field: 'updatedAt', label: 'Last modified' },
   { field: 'createdAt', label: 'Created' },
   { field: 'title', label: 'Name' },
 ];
@@ -98,8 +78,10 @@ export function LibraryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const layout = useLayout();
-  const { palette } = useTheme();
+  const palette = libraryPalette(useTheme().palette);
+  const metrics = libraryMetrics(layout, insets.left + insets.right);
   const searchInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const createFolderAfterDismiss = useRef(false);
 
   const {
     isLoading,
@@ -147,7 +129,7 @@ export function LibraryScreen() {
   const [actionNotebook, setActionNotebook] = useState<Notebook | null>(null);
   const [importingPdf, setImportingPdf] = useState(false);
 
-  const pendingPdf = useIncomingPdfs(queue => queue[0]);
+  const pendingPdf = useIncomingPdfs((queue) => queue[0]);
   const hasIncoming = Boolean(pendingPdf);
 
   useFocusEffect(
@@ -159,10 +141,11 @@ export function LibraryScreen() {
           const notebook = await importIncomingPdf(uri, name);
           lastId = notebook.id;
         },
-        name => Alert.alert(
-          'Could not open PDF',
-          `Check that “${name}” is available, readable and not password protected.`,
-        ),
+        (name) =>
+          Alert.alert(
+            'Could not open PDF',
+            `Check that “${name}” is available, readable and not password protected.`,
+          ),
       ).then(() => {
         if (!lastId) return;
         void refresh();
@@ -226,7 +209,7 @@ export function LibraryScreen() {
 
   const activeFolder =
     activeSection === 'folder' && activeFolderId
-      ? folders.find((f) => f.id === activeFolderId) ?? null
+      ? (folders.find((f) => f.id === activeFolderId) ?? null)
       : null;
 
   // Visible child folders inside current view
@@ -262,9 +245,7 @@ export function LibraryScreen() {
 
     if (q) {
       base = base.filter(
-        (n) =>
-          n.title.toLowerCase().includes(q) ||
-          n.tags.some((t) => t.toLowerCase().includes(q)),
+        (n) => n.title.toLowerCase().includes(q) || n.tags.some((t) => t.toLowerCase().includes(q)),
       );
     }
 
@@ -295,7 +276,7 @@ export function LibraryScreen() {
     if (activeSection === 'favorites') return 'Favorites';
     if (activeSection === 'recents') return 'Recents';
     if (activeSection === 'trash') return 'Trash';
-    return 'All Notes';
+    return 'All notes';
   }, [activeSection, activeFolder]);
 
   const handleOpenNotebook = (notebook: Notebook) => {
@@ -359,16 +340,12 @@ export function LibraryScreen() {
     );
   };
 
-  const favoritesCount = useMemo(
-    () => notebooks.filter((n) => n.isFavorite).length,
-    [notebooks],
-  );
+  const favoritesCount = useMemo(() => notebooks.filter((n) => n.isFavorite).length, [notebooks]);
 
-  const activeSortLabel = SORT_CYCLE.find((s) => s.field === sortField)?.label ?? 'Modified';
-  const activeCardStyleLabel =
-    CARD_STYLE_CYCLE.find((s) => s.id === cardStyle)?.label ?? 'Framed';
+  const activeSortLabel = SORT_CYCLE.find((s) => s.field === sortField)?.label ?? 'Last modified';
+  const activeCardStyleLabel = CARD_STYLE_CYCLE.find((s) => s.id === cardStyle)?.label ?? 'Framed';
   const CardStyleIcon = cardStyle === 'framed' ? Frame : cardStyle === 'page' ? FileText : BookOpen;
-  const numColumns = viewMode === 'list' ? 1 : layout.libraryColumns;
+  const numColumns = viewMode === 'list' ? 1 : metrics.columns;
 
   const sidebarNode = (
     <LibrarySidebar
@@ -388,12 +365,10 @@ export function LibraryScreen() {
         handleOpenNotebook(nb);
       }}
       onCreateFolder={() => {
+        // On iOS wait until the drawer modal closes before presenting another modal.
+        createFolderAfterDismiss.current = drawerOpen && Platform.OS === 'ios';
         setDrawerOpen(false);
-        setCreateFolderOpen(true);
-      }}
-      onImportPdf={() => {
-        setDrawerOpen(false);
-        void handleImportPdf();
+        if (!createFolderAfterDismiss.current) setCreateFolderOpen(true);
       }}
       onOpenSettings={() => {
         setDrawerOpen(false);
@@ -405,7 +380,7 @@ export function LibraryScreen() {
   );
 
   const renderHeaderContent = () => (
-    <View style={styles.listHeader}>
+    <View>
       {/* Nested folder breadcrumbs */}
       {folderBreadcrumbs.length > 0 ? (
         <View style={styles.breadcrumbRow}>
@@ -414,7 +389,7 @@ export function LibraryScreen() {
             style={styles.breadcrumbHit}
             accessibilityRole="button"
           >
-            <Text style={[styles.breadcrumbText, { color: palette.textSecondary }]}>All Notes</Text>
+            <Text style={[styles.breadcrumbText, { color: palette.textSecondary }]}>All notes</Text>
           </Pressable>
           {folderBreadcrumbs.map((crumb, idx) => {
             const isLast = idx === folderBreadcrumbs.length - 1;
@@ -459,79 +434,55 @@ export function LibraryScreen() {
             <AppButton
               label="Empty Trash"
               variant="danger"
+              style={{ borderWidth: 0 }}
               onPress={handleConfirmEmptyTrash}
             />
           ) : null}
         </View>
       ) : null}
 
-      {/* Folders strip */}
-      {childFolders.length > 0 ? (
+      {childFolders.length > 0 && (
         <View style={styles.foldersBlock}>
-          <View style={styles.subSectionHeader}>
+          {foldersStripCollapsed ? (
             <Pressable
               onPress={() => {
                 void hapticSelection();
-                setFoldersStripCollapsed((v) => !v);
+                setFoldersStripCollapsed(false);
               }}
               accessibilityRole="button"
-              accessibilityLabel={foldersStripCollapsed ? 'Expand folders' : 'Collapse folders'}
-              style={styles.inlineLinkBtn}
+              accessibilityLabel="Expand folders"
+              style={styles.control}
             >
-              {foldersStripCollapsed ? (
-                <ChevronRight size={15} color={palette.textSecondary} />
-              ) : (
-                <ChevronDown size={15} color={palette.textSecondary} />
-              )}
-              <Text style={[styles.subSectionTitle, { color: palette.textSecondary }]}>
-                FOLDERS ({childFolders.length})
+              <ChevronRight size={16} color={palette.textSecondary} />
+              <Text style={[styles.controlText, { color: palette.textSecondary }]}>
+                Folders ({childFolders.length})
               </Text>
             </Pressable>
-            <Pressable
-              onPress={() => setCreateFolderOpen(true)}
-              style={styles.inlineLinkBtn}
-              accessibilityRole="button"
-            >
-              <FolderPlus size={15} color={palette.accent} />
-              <Text style={[styles.inlineLinkText, { color: palette.accent }]}>New Folder</Text>
-            </Pressable>
-          </View>
-          {!foldersStripCollapsed ? (
-            <View style={styles.folderChipsGrid}>
-              {childFolders.map((folder) => {
-                const count = notebooks.filter((n) => n.folderId === folder.id).length;
-                return (
-                  <Pressable
-                    key={folder.id}
-                    onPress={() => {
-                      void hapticSelection();
-                      setSection('folder', folder.id);
-                    }}
-                    onLongPress={() => handleDeleteFolderPrompt(folder)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open folder ${folder.name}`}
-                    style={(state) => {
-                      const hovered = 'hovered' in state && Boolean(state.hovered);
-                      return [
+          ) : (
+            <>
+              <View style={styles.folderChipsGrid}>
+                {childFolders.map((folder) => {
+                  const count = notebooks.filter((n) => n.folderId === folder.id).length;
+                  const countLabel = `${count} ${count === 1 ? 'notebook' : 'notebooks'}`;
+                  return (
+                    <Pressable
+                      key={folder.id}
+                      onPress={() => {
+                        void hapticSelection();
+                        setSection('folder', folder.id);
+                      }}
+                      onLongPress={() => handleDeleteFolderPrompt(folder)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open folder ${folder.name}, ${countLabel}`}
+                      style={({ pressed }) => [
                         styles.folderCard,
-                        createSoftShadow(palette, 'sm'),
                         {
-                          backgroundColor: hovered ? palette.bgElevated : palette.bgSurface,
-                          borderColor: hovered ? palette.accentBorder : palette.borderSubtle,
-                          transform: [{ scale: state.pressed ? 0.98 : 1 }],
+                          width: metrics.folderWidth,
+                          backgroundColor: pressed ? palette.bgSubtle : palette.folder,
                         },
-                      ];
-                    }}
-                  >
-                    <View
-                      style={[
-                        styles.folderIconBadge,
-                        { backgroundColor: `${folder.color}1F` },
                       ]}
                     >
-                      <FolderIcon size={20} color={folder.color} fill={`${folder.color}33`} />
-                    </View>
-                    <View style={styles.folderCardInfo}>
+                      <FolderIcon size={17} color={folder.color} />
                       <Text
                         numberOfLines={1}
                         style={[styles.folderCardName, { color: palette.textPrimary }]}
@@ -539,28 +490,36 @@ export function LibraryScreen() {
                         {folder.name}
                       </Text>
                       <Text style={[styles.folderCardMeta, { color: palette.textSecondary }]}>
-                        {count} {count === 1 ? 'notebook' : 'notebooks'}
+                        {countLabel}
                       </Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <IconButton
+                icon={<ChevronDown size={17} color={palette.textSecondary} />}
+                onPress={() => setFoldersStripCollapsed(true)}
+                accessibilityLabel="Collapse folders"
+              />
+            </>
+          )}
         </View>
-      ) : null}
-
-      {visibleNotebooks.length > 0 ? (
-        <Text style={[styles.subSectionTitle, { color: palette.textSecondary, marginBottom: spacing.sm }]}>
-          {activeSection === 'trash' ? 'DELETED NOTEBOOKS' : 'NOTEBOOKS'}
-        </Text>
-      ) : null}
+      )}
     </View>
   );
 
   const renderNotebookItem = ({ item }: { item: Notebook }) => {
     const firstPage = firstPageByNotebookId[item.id] ?? null;
-    const firstPageContent = firstPage ? firstPageContentByPageId[firstPage.id] ?? null : null;
+    const firstPageContent = firstPage ? (firstPageContentByPageId[firstPage.id] ?? null) : null;
+
+    const pageCount = item.pageCount ?? 1;
+    const metadata = [
+      firstPage?.pdfSourcePath ? 'PDF' : null,
+      `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}`,
+      formatRelativeDate(item.updatedAt),
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
     if (viewMode === 'list') {
       return (
@@ -570,17 +529,10 @@ export function LibraryScreen() {
           onLongPress={() => setActionNotebook(item)}
           accessibilityRole="button"
           accessibilityLabel={`Open notebook ${item.title}`}
-          style={(state) => {
-            const hovered = 'hovered' in state && Boolean(state.hovered);
-            return [
-              styles.listRow,
-              createSoftShadow(palette, 'sm'),
-              {
-                backgroundColor: hovered ? palette.bgElevated : palette.bgSurface,
-                borderColor: hovered ? palette.accentBorder : palette.borderSubtle,
-              },
-            ];
-          }}
+          style={({ pressed }) => [
+            styles.listRow,
+            { backgroundColor: pressed ? palette.bgSubtle : palette.bgSurface },
+          ]}
         >
           <View style={styles.listThumb}>
             <NotebookCover
@@ -596,13 +548,10 @@ export function LibraryScreen() {
             />
           </View>
           <View style={styles.listRowBody}>
-            <Text numberOfLines={1} style={[styles.nbTitle, { color: palette.textPrimary }]}>
+            <Text numberOfLines={2} style={[styles.nbTitle, { color: palette.textPrimary }]}>
               {item.title}
             </Text>
-            <Text style={[styles.nbMeta, { color: palette.textSecondary }]}>
-              {item.pageCount ?? 1} {(item.pageCount ?? 1) === 1 ? 'page' : 'pages'} ·{' '}
-              {formatRelativeDate(item.updatedAt)}
-            </Text>
+            <Text style={[styles.nbMeta, { color: palette.textSecondary }]}>{metadata}</Text>
           </View>
           <IconButton
             icon={<MoreHorizontal size={20} color={palette.textSecondary} />}
@@ -614,7 +563,7 @@ export function LibraryScreen() {
     }
 
     return (
-      <View style={[styles.gridItemWrap, { flex: 1 / numColumns, paddingHorizontal: layout.gridGap * 0.5 }]}>
+      <View style={[styles.gridItemWrap, { width: metrics.cardWidth }]}>
         <Pressable
           testID={`notebook-card-${item.id}`}
           onPress={() => handleOpenNotebook(item)}
@@ -635,22 +584,21 @@ export function LibraryScreen() {
             defaultBackground={item.defaultPaperBackground}
             defaultTemplateId={item.defaultTemplateId}
             isFavorite={item.isFavorite}
-            pageCount={item.pageCount ?? 1}
           />
         </Pressable>
         <View style={styles.gridFooter}>
-          <View style={styles.gridFooterText}>
-            <Text numberOfLines={1} style={[styles.nbTitle, { color: palette.textPrimary }]}>
-              {item.title}
-            </Text>
-            <Text style={[styles.nbMeta, { color: palette.textSecondary }]}>
-              {formatRelativeDate(item.updatedAt)}
-            </Text>
-          </View>
+          <Text
+            numberOfLines={2}
+            style={[styles.nbTitle, styles.gridTitle, { color: palette.textPrimary }]}
+          >
+            {item.title}
+          </Text>
+          <Text style={[styles.nbMeta, { color: palette.textSecondary }]}>{metadata}</Text>
           <IconButton
             icon={<MoreHorizontal size={18} color={palette.textSecondary} />}
             onPress={() => setActionNotebook(item)}
             accessibilityLabel={`Options for ${item.title}`}
+            style={styles.cardMenu}
           />
         </View>
       </View>
@@ -676,7 +624,15 @@ export function LibraryScreen() {
       )}
       {/* Persistent Sidebar on Expanded Tablets / Desktop (>840dp) */}
       {layout.showPersistentSidebar ? (
-        <View style={{ width: layout.sidebarWidth }}>{sidebarNode}</View>
+        <View
+          style={{
+            width: metrics.sidebarWidth + insets.left,
+            paddingLeft: insets.left,
+            backgroundColor: palette.bgSidebar,
+          }}
+        >
+          {sidebarNode}
+        </View>
       ) : null}
 
       {/* Main Content Area */}
@@ -690,141 +646,171 @@ export function LibraryScreen() {
           },
         ]}
       >
-        {/* Top Bar */}
         <View
           style={[
-            styles.topBar,
-            {
-              paddingHorizontal: layout.screenPadding,
-              borderBottomColor: palette.borderSubtle,
-            },
+            styles.header,
+            { paddingHorizontal: metrics.padding },
+            layout.isCompactHeight && styles.shortHeader,
           ]}
         >
-          <View style={styles.topLeft}>
-            {!layout.showPersistentSidebar ? (
-              <IconButton
-                icon={<Menu size={22} color={palette.textPrimary} />}
-                onPress={() => setDrawerOpen(true)}
-                accessibilityLabel="Open navigation menu"
-                style={{ marginRight: spacing.xs }}
-              />
-            ) : null}
-            <Text numberOfLines={1} style={[styles.screenTitle, { color: palette.textPrimary }]}>
-              {sectionTitle}
-            </Text>
-          </View>
-
-          <View style={styles.topActions}>
-            <Pressable
-              testID="library-card-style-btn"
-              onPress={() => {
-                void hapticSelection();
-                handleCycleCardStyle();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Display style: ${activeCardStyleLabel} (tap to switch)`}
-              style={[
-                styles.sortPill,
-                { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder },
-              ]}
-            >
-              <CardStyleIcon size={14} color={palette.accent} />
-              <Text style={[styles.sortPillText, { color: palette.accent }]}>
-                {activeCardStyleLabel}
-              </Text>
-            </Pressable>
-            <IconButton
-              icon={
-                viewMode === 'grid' ? (
-                  <ListIcon size={20} color={palette.textSecondary} />
-                ) : (
-                  <LayoutGrid size={20} color={palette.textSecondary} />
-                )
-              }
-              onPress={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
-              accessibilityLabel={`Switch to ${viewMode === 'grid' ? 'list' : 'grid'} view`}
-            />
-            <Pressable
-              onPress={() => {
-                void hapticSelection();
-                handleCycleSort();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Sort by ${activeSortLabel}`}
-              style={[
-                styles.sortPill,
-                { backgroundColor: palette.bgSurface, borderColor: palette.border },
-              ]}
-            >
-              <ArrowDownUp size={14} color={palette.textSecondary} />
-              {!layout.isCompact ? (
-                <Text style={[styles.sortPillText, { color: palette.textPrimary }]}>
-                  {activeSortLabel}
-                </Text>
-              ) : null}
-            </Pressable>
-
-            {!layout.isCompact ? (
-              <>
+          <View style={[styles.topBar, metrics.stackActions && styles.stacked]}>
+            <View style={styles.topLeft}>
+              {!layout.showPersistentSidebar && (
                 <IconButton
-                  icon={<FolderPlus size={20} color={palette.textSecondary} />}
-                  onPress={() => setCreateFolderOpen(true)}
-                  accessibilityLabel="New folder"
+                  icon={<Menu size={22} color={palette.textPrimary} />}
+                  onPress={() => setDrawerOpen(true)}
+                  accessibilityLabel="Open navigation menu"
+                  style={styles.menuButton}
                 />
-                <AppButton
-                  testID="header-import-pdf-btn"
-                  label={importingPdf ? 'Importing…' : 'Import PDF'}
-                  variant="secondary"
-                  loading={importingPdf}
-                  onPress={() => {
-                    void handleImportPdf();
-                  }}
-                  icon={<FileUp size={16} color={palette.accent} />}
-                />
-                <AppButton
-                  testID="header-new-notebook-btn"
-                  label="New Notebook"
-                  onPress={() => setCreateNbOpen(true)}
-                  icon={<Plus size={16} color={palette.textOnAccent} />}
-                />
-              </>
-            ) : (
-              <IconButton
-                icon={<Settings size={20} color={palette.textSecondary} />}
-                onPress={() => router.push('/settings')}
-                accessibilityLabel="Settings"
-              />
-            )}
-          </View>
-        </View>
-
-        {/* Exposed Search Bar (zero extra tap cost per mobile-app-ui-design skill) */}
-        <View style={[styles.searchRow, { paddingHorizontal: layout.screenPadding }]}>
-          <View
-            style={[
-              styles.searchInputBox,
-              { backgroundColor: palette.bgSurface, borderColor: palette.border },
-            ]}
-          >
-            <Search size={18} color={palette.textMuted} />
-            <TextInput
-              ref={searchInputRef}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Search notebooks..."
-              placeholderTextColor={palette.textMuted}
-              returnKeyType="search"
-              style={[styles.searchInput, { color: palette.textPrimary }]}
-            />
-            {searchQuery.length > 0 ? (
-              <Pressable
-                onPress={() => setSearchQuery('')}
-                accessibilityLabel="Clear search"
-                style={styles.clearBtn}
+              )}
+              <Text
+                numberOfLines={1}
+                accessibilityRole="header"
+                style={[styles.screenTitle, { color: palette.textPrimary }]}
               >
-                <X size={16} color={palette.textSecondary} />
+                {sectionTitle}
+              </Text>
+            </View>
+            <View style={styles.topActions}>
+              <AppButton
+                testID={layout.isCompact ? 'fab-import-pdf' : 'header-import-pdf-btn'}
+                label={importingPdf ? 'Importing…' : 'Import PDF'}
+                variant="ghost"
+                loading={importingPdf}
+                onPress={() => {
+                  void handleImportPdf();
+                }}
+                style={[
+                  styles.action,
+                  { backgroundColor: palette.control },
+                  metrics.stackActions && styles.grow,
+                ]}
+              />
+              <Pressable
+                testID={layout.isCompact ? 'fab-new-notebook' : 'header-new-notebook-btn'}
+                onPress={() => {
+                  void hapticImpact('medium');
+                  setCreateNbOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Create new notebook"
+                style={({ pressed }) => [
+                  styles.action,
+                  styles.newNotebook,
+                  metrics.stackActions && styles.grow,
+                  { backgroundColor: palette.accent, opacity: pressed ? 0.82 : 1 },
+                ]}
+              >
+                <Plus size={16} color={palette.textOnAccent} />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={[styles.actionLabel, { color: palette.textOnAccent }]}
+                >
+                  New notebook
+                </Text>
               </Pressable>
-            ) : null}
+            </View>
+          </View>
+
+          <View style={[styles.tools, metrics.stackSearch && styles.stacked]}>
+            <View
+              style={[
+                styles.searchInputBox,
+                !metrics.stackSearch && styles.grow,
+                { backgroundColor: palette.control },
+              ]}
+            >
+              <Search size={17} color={palette.textMuted} />
+              <TextInput
+                ref={searchInputRef}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search notebooks"
+                accessibilityLabel="Search notebooks"
+                placeholderTextColor={palette.textMuted}
+                returnKeyType="search"
+                underlineColorAndroid="transparent"
+                style={[styles.searchInput, { color: palette.textPrimary }]}
+              />
+              {searchQuery.length > 0 && (
+                <IconButton
+                  icon={<X size={16} color={palette.textSecondary} />}
+                  onPress={() => setSearchQuery('')}
+                  accessibilityLabel="Clear search"
+                />
+              )}
+            </View>
+            <View style={[styles.controls, metrics.stackSearch && styles.spread]}>
+              <Pressable
+                onPress={() => {
+                  void hapticSelection();
+                  handleCycleSort();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Sort by ${activeSortLabel}`}
+                style={({ pressed }) => [
+                  styles.control,
+                  styles.sort,
+                  pressed && { backgroundColor: palette.control },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[styles.controlText, { color: palette.textPrimary }]}
+                >
+                  {metrics.narrow && sortField === 'updatedAt' ? 'Modified' : activeSortLabel}
+                </Text>
+                {sortDirection === 'asc' ? (
+                  <ChevronUp size={14} color={palette.textSecondary} />
+                ) : (
+                  <ChevronDown size={14} color={palette.textSecondary} />
+                )}
+              </Pressable>
+              <Pressable
+                testID="library-card-style-btn"
+                onPress={() => {
+                  void hapticSelection();
+                  handleCycleCardStyle();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Display style: ${activeCardStyleLabel} (tap to switch)`}
+                style={({ pressed }) => [
+                  styles.control,
+                  styles.preview,
+                  { backgroundColor: palette.accentSoft, opacity: pressed ? 0.8 : 1 },
+                ]}
+              >
+                <CardStyleIcon size={16} color={palette.accent} />
+                <Text numberOfLines={1} style={[styles.controlText, { color: palette.accent }]}>
+                  {activeCardStyleLabel}
+                </Text>
+              </Pressable>
+              <View style={[styles.segments, { backgroundColor: palette.control }]}>
+                {(['grid', 'list'] as const).map((mode) => {
+                  const selected = mode === viewMode;
+                  const Icon = mode === 'grid' ? LayoutGrid : ListIcon;
+                  return (
+                    <IconButton
+                      key={mode}
+                      active={selected}
+                      accessibilityLabel={`Switch to ${mode} view`}
+                      icon={
+                        <Icon
+                          size={17}
+                          color={selected ? palette.textPrimary : palette.textSecondary}
+                        />
+                      }
+                      onPress={() => setViewMode(mode)}
+                      style={{
+                        borderWidth: 0,
+                        backgroundColor: selected ? palette.selected : 'transparent',
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            </View>
           </View>
         </View>
 
@@ -870,111 +856,48 @@ export function LibraryScreen() {
                         ? 'Tap the menu on any notebook to heart your favorites for quick access.'
                         : 'Choose a custom stationery cover and paper template, then write with zero lag.'
                 }
-                actionLabel={
-                  activeSection !== 'trash' && !searchQuery.trim()
-                    ? 'Create Notebook'
-                    : undefined
-                }
-                actionIcon={<Plus size={16} color={palette.textOnAccent} />}
-                onAction={
-                  activeSection !== 'trash' && !searchQuery.trim()
-                    ? () => setCreateNbOpen(true)
-                    : undefined
-                }
               />
             }
             contentContainerStyle={[
               styles.listContent,
               {
-                paddingHorizontal:
-                  viewMode === 'grid'
-                    ? layout.screenPadding - layout.gridGap * 0.5
-                    : layout.screenPadding,
-                paddingBottom: insets.bottom + (layout.isCompact ? 96 : spacing.xxl),
+                paddingHorizontal: metrics.padding,
+                paddingBottom: insets.bottom + spacing.xxl,
               },
             ]}
             columnWrapperStyle={
-              viewMode === 'grid' && numColumns > 1 ? { marginBottom: spacing.lg } : undefined
+              viewMode === 'grid' && numColumns > 1 ? { columnGap: metrics.gap } : undefined
             }
             showsVerticalScrollIndicator={false}
           />
         )}
-
-        {/* Thumb-Zone Floating Action Buttons on Compact Screens (Phones & Split View) */}
-        {layout.isCompact && activeSection !== 'trash' ? (
-          <View
-            pointerEvents="box-none"
-            style={[
-              styles.fabCluster,
-              {
-                bottom: Math.max(insets.bottom, spacing.md) + spacing.md,
-                right: spacing.lg,
-              },
-            ]}
-          >
-            <Pressable
-              testID="fab-import-pdf"
-              disabled={importingPdf}
-              onPress={() => {
-                void hapticSelection();
-                void handleImportPdf();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Import PDF to annotate"
-              style={({ pressed }) => [
-                styles.fabSecondary,
-                createSoftShadow(palette, 'md'),
-                {
-                  backgroundColor: palette.bgSurface,
-                  borderColor: palette.accentBorder,
-                  transform: [{ scale: pressed ? 0.94 : 1 }],
-                },
-              ]}
-            >
-              {importingPdf ? (
-                <ActivityIndicator size="small" color={palette.accent} />
-              ) : (
-                <FileUp size={18} color={palette.accent} />
-              )}
-              <Text style={[styles.fabSecondaryText, { color: palette.accent }]}>
-                {importingPdf ? 'Importing…' : 'PDF'}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              testID="fab-new-notebook"
-              onPress={() => {
-                void hapticImpact('medium');
-                setCreateNbOpen(true);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Create new notebook"
-              style={({ pressed }) => [
-                styles.fabInline,
-                createSoftShadow(palette, 'accent'),
-                {
-                  backgroundColor: pressed ? palette.accentPressed : palette.accent,
-                  transform: [{ scale: pressed ? 0.94 : 1 }],
-                },
-              ]}
-            >
-              <Plus size={22} color={palette.textOnAccent} strokeWidth={2.4} />
-              <Text style={[styles.fabText, { color: palette.textOnAccent }]}>New Note</Text>
-            </Pressable>
-          </View>
-        ) : null}
       </View>
 
       {/* Slide-over Sidebar Drawer for Compact & Medium Screens */}
       {!layout.showPersistentSidebar ? (
         <Modal
           visible={drawerOpen}
+          onDismiss={() => {
+            if (createFolderAfterDismiss.current) {
+              createFolderAfterDismiss.current = false;
+              setCreateFolderOpen(true);
+            }
+          }}
           transparent
           animationType="fade"
           onRequestClose={() => setDrawerOpen(false)}
         >
           <View style={styles.drawerBackdrop}>
-            <View style={{ width: layout.sidebarWidth, height: '100%' }}>{sidebarNode}</View>
+            <View
+              style={{
+                width: metrics.sidebarWidth,
+                paddingLeft: insets.left,
+                backgroundColor: palette.bgSidebar,
+                height: '100%',
+              }}
+            >
+              {sidebarNode}
+            </View>
             <Pressable
               style={[styles.drawerDismiss, { backgroundColor: palette.bgOverlay }]}
               onPress={() => setDrawerOpen(false)}
@@ -1047,250 +970,154 @@ const styles = StyleSheet.create({
   main: {
     flex: 1,
   },
+  header: {
+    paddingTop: 22,
+    paddingBottom: 20,
+    gap: 18,
+  },
+  shortHeader: {
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 6,
+  },
   topBar: {
-    minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
   },
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
-    marginRight: spacing.sm,
+    flexShrink: 1,
+    minHeight: 44,
   },
+  menuButton: { marginLeft: -10, marginRight: 4 },
   screenTitle: {
-    fontSize: typography.size.display,
-    lineHeight: typography.lineHeight.display,
-    fontWeight: typography.weight.semibold,
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: '700',
+    letterSpacing: -0.6,
     flexShrink: 1,
   },
   topActions: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
+    alignItems: 'stretch',
+    gap: 10,
   },
-  sortPill: {
-    minHeight: touchTarget.minSize,
-    minWidth: touchTarget.minSize,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+  action: {
+    minHeight: 44,
+    borderRadius: 12,
+    paddingHorizontal: 14,
     justifyContent: 'center',
-    gap: spacing.xs,
+    alignItems: 'center',
   },
-  sortPillText: {
-    fontSize: typography.size.caption,
-    fontWeight: typography.weight.semibold,
+  newNotebook: {
+    flexDirection: 'row',
+    gap: 5,
   },
-  searchRow: {
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
+  actionLabel: {
+    fontWeight: '600',
+    fontSize: 14,
+    flexShrink: 1,
   },
-  searchInputBox: {
-    minHeight: touchTarget.minSize,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    paddingHorizontal: spacing.sm,
+  tools: {
     flexDirection: 'row',
     alignItems: 'center',
-    maxWidth: 520,
+    gap: 12,
+  },
+  stacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 8,
+  },
+  grow: { flex: 1 },
+  spread: { justifyContent: 'space-between' },
+  searchInputBox: {
+    minHeight: 44,
+    borderRadius: 12,
+    paddingLeft: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
   },
   searchInput: {
+    minHeight: 44,
     flex: 1,
-    fontSize: typography.size.body,
-    marginLeft: spacing.xs,
-    paddingVertical: spacing.xs,
+    fontSize: 14,
+    paddingVertical: 0,
+    paddingRight: 8,
+    borderRadius: 12,
   },
-  clearBtn: {
-    width: 32,
-    height: 32,
+  controls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  control: {
+    minHeight: 44,
+    borderRadius: 12,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
   },
-  loadingWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  listContent: {
-    paddingTop: spacing.sm,
-    flexGrow: 1,
-  },
-  listHeader: {
-    paddingHorizontal: spacing.xs,
-  },
+  sort: { paddingHorizontal: 5, flexShrink: 1, minWidth: 44 },
+  preview: { minWidth: 94, paddingHorizontal: 10 },
+  controlText: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
+  segments: { flexDirection: 'row', borderRadius: 12 },
+  loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  listContent: { flexGrow: 1, paddingTop: 2 },
   breadcrumbRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    marginBottom: spacing.md,
-    gap: spacing.xxs,
+    marginBottom: 8,
+    gap: 4,
   },
-  breadcrumbHit: {
-    paddingVertical: spacing.xxs,
-    paddingHorizontal: spacing.xxs,
-  },
-  breadcrumbText: {
-    fontSize: typography.size.caption,
-  },
+  breadcrumbHit: { minHeight: 44, borderRadius: 12, justifyContent: 'center', maxWidth: '100%' },
+  breadcrumbText: { fontSize: 14 },
   trashBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radii.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginBottom: spacing.lg,
+    gap: 12,
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 20,
   },
-  trashBannerText: {
-    flex: 1,
-    fontSize: typography.size.body,
-    minWidth: 200,
-  },
+  trashBannerText: { flex: 1, fontSize: 14, minWidth: 180 },
   foldersBlock: {
-    marginBottom: spacing.lg,
-  },
-  subSectionHeader: {
+    marginBottom: 24,
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm,
+    alignItems: 'flex-start',
+    gap: 8,
   },
-  subSectionTitle: {
-    fontSize: typography.size.caption,
-    fontWeight: typography.weight.semibold,
-    letterSpacing: 0.8,
-  },
-  inlineLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xxs,
-    minHeight: 36,
-    paddingHorizontal: spacing.xs,
-  },
-  inlineLinkText: {
-    fontSize: typography.size.caption,
-    fontWeight: typography.weight.semibold,
-  },
-  folderChipsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
+  folderChipsGrid: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   folderCard: {
-    minWidth: 164,
-    flexGrow: 1,
-    maxWidth: 260,
-    minHeight: 60,
-    borderRadius: radii.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
+    minHeight: 48,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
-  folderIconBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: spacing.sm,
-  },
-  folderCardInfo: {
-    flex: 1,
-  },
-  folderCardName: {
-    fontSize: typography.size.body,
-    fontWeight: typography.weight.semibold,
-  },
-  folderCardMeta: {
-    fontSize: typography.size.caption,
-    fontVariant: ['tabular-nums'],
-  },
-  gridItemWrap: {
-    marginBottom: spacing.sm,
-  },
-  gridCardPressable: {
-    width: '100%',
-  },
-  gridFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: spacing.xs,
-  },
-  gridFooterText: {
-    flex: 1,
-    marginRight: spacing.xxs,
-  },
-  nbTitle: {
-    fontSize: typography.size.body,
-    lineHeight: typography.lineHeight.body,
-    fontWeight: typography.weight.semibold,
-  },
-  nbMeta: {
-    fontSize: typography.size.caption,
-    lineHeight: typography.lineHeight.caption,
-    fontVariant: ['tabular-nums'],
-  },
+  folderCardName: { flex: 1, fontSize: 13, fontWeight: '500' },
+  folderCardMeta: { fontSize: 11, fontVariant: ['tabular-nums'] },
+  gridItemWrap: { marginBottom: 24 },
+  gridCardPressable: { width: '100%', borderRadius: 12, overflow: 'hidden' },
+  gridFooter: { marginTop: 9, minHeight: 44 },
+  gridTitle: { paddingRight: 30 },
+  cardMenu: { position: 'absolute', top: -9, right: -8 },
+  nbTitle: { fontSize: 14, lineHeight: 19, fontWeight: '600' },
+  nbMeta: { marginTop: 3, fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
   listRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: spacing.sm,
-    borderRadius: radii.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginBottom: spacing.sm,
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 10,
   },
-  listThumb: {
-    width: 48,
-    marginRight: spacing.md,
-  },
-  listRowBody: {
-    flex: 1,
-    marginRight: spacing.xs,
-  },
-  fabCluster: {
-    position: 'absolute',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  fabSecondary: {
-    height: 50,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderWidth: 1,
-  },
-  fabSecondaryText: {
-    fontSize: typography.size.body,
-    fontWeight: typography.weight.semibold,
-  },
-  fabInline: {
-    height: 54,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radii.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
-  },
-  fabText: {
-    fontSize: typography.size.body,
-    fontWeight: typography.weight.semibold,
-  },
+  listThumb: { width: 48, marginRight: 14, overflow: 'hidden', borderRadius: 6 },
+  listRowBody: { flex: 1, marginRight: 4 },
   drawerBackdrop: {
     flex: 1,
     flexDirection: 'row',

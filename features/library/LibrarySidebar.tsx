@@ -5,13 +5,7 @@
  */
 
 import React from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   BookOpen,
   ChevronDown,
@@ -19,9 +13,8 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Clock,
-  FileUp,
   Folder as FolderIcon,
-  FolderPlus,
+  Plus,
   Heart,
   Settings,
   Trash2,
@@ -31,6 +24,7 @@ import { HeartLogo } from '../../ui/components/HeartLogo';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import { NOTEBOOK_COVERS, radii, spacing, touchTarget, typography } from '../../ui/theme/tokens';
 import { hapticSelection } from '../../ui/utils/haptics';
+import { libraryPalette } from './libraryAppearance';
 import type { LibrarySection } from './libraryStore';
 
 interface LibrarySidebarProps {
@@ -47,7 +41,6 @@ interface LibrarySidebarProps {
   onSetAllFoldersCollapsed: (collapsed: boolean) => void;
   onOpenNotebook: (notebook: Notebook) => void;
   onCreateFolder: () => void;
-  onImportPdf: () => void;
   onOpenSettings: () => void;
   topInset?: number;
   bottomInset?: number;
@@ -67,12 +60,11 @@ export function LibrarySidebar({
   onSetAllFoldersCollapsed,
   onOpenNotebook,
   onCreateFolder,
-  onImportPdf,
   onOpenSettings,
   topInset = 0,
   bottomInset = 0,
 }: LibrarySidebarProps) {
-  const { palette } = useTheme();
+  const palette = libraryPalette(useTheme().palette);
 
   const rootFolders = folders.filter((f) => f.parentId === null);
   const childrenByParent = new Map<string, Folder[]>();
@@ -94,7 +86,11 @@ export function LibrarySidebar({
   }
 
   const collapsibleFolderIds = folders
-    .filter((f) => (childrenByParent.get(f.id)?.length ?? 0) > 0 || (notebooksByFolder.get(f.id)?.length ?? 0) > 0)
+    .filter(
+      (f) =>
+        (childrenByParent.get(f.id)?.length ?? 0) > 0 ||
+        (notebooksByFolder.get(f.id)?.length ?? 0) > 0,
+    )
     .map((f) => f.id);
   const hasCollapsibleFolders = collapsibleFolderIds.length > 0;
   const allCollapsibleCollapsed =
@@ -119,10 +115,8 @@ export function LibrarySidebar({
           style={[
             styles.folderTreeRow,
             {
-              paddingLeft: spacing.xs + depth * spacing.md,
-              backgroundColor: isSelected ? palette.accentSoft : 'transparent',
-              borderColor: isSelected ? palette.accentBorder : 'transparent',
-              borderWidth: isSelected ? 1 : 0,
+              paddingLeft: Math.min(depth, 3) * 12,
+              backgroundColor: isSelected ? palette.bgSubtle : 'transparent',
             },
           ]}
         >
@@ -132,7 +126,6 @@ export function LibrarySidebar({
                 void hapticSelection();
                 onToggleFolderCollapse(folder.id);
               }}
-              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel={`${isCollapsed ? 'Expand' : 'Collapse'} folder ${folder.name}`}
               style={({ pressed }) => [
@@ -154,12 +147,9 @@ export function LibrarySidebar({
             onPress={() => handleSelect('folder', folder.id)}
             accessibilityRole="button"
             accessibilityState={{ selected: isSelected }}
-            style={({ pressed }) => [
-              styles.folderMainHit,
-              { opacity: pressed ? 0.8 : 1 },
-            ]}
+            style={({ pressed }) => [styles.folderMainHit, { opacity: pressed ? 0.8 : 1 }]}
           >
-            <FolderIcon size={18} color={folder.color} fill={`${folder.color}28`} />
+            <FolderIcon size={17} color={isSelected ? palette.accent : palette.textSecondary} />
             <Text
               numberOfLines={1}
               style={[
@@ -180,6 +170,7 @@ export function LibrarySidebar({
                 ]}
               >
                 {itemCount}
+                {children.length > 0 ? (itemCount === 1 ? ' item' : ' items') : ''}
               </Text>
             ) : null}
           </Pressable>
@@ -202,14 +193,14 @@ export function LibrarySidebar({
                   style={({ pressed }) => [
                     styles.folderNotebookRow,
                     {
-                      paddingLeft: spacing.xs + (depth + 1) * spacing.md + 22,
+                      paddingLeft: 38 + Math.min(depth, 3) * 12,
                       backgroundColor: pressed ? palette.bgSubtle : 'transparent',
                     },
                   ]}
                 >
                   <View style={[styles.miniCoverDot, { backgroundColor: coverColor }]} />
                   <Text
-                    numberOfLines={1}
+                    numberOfLines={2}
                     style={[styles.folderNotebookTitle, { color: palette.textSecondary }]}
                   >
                     {nb.title}
@@ -232,7 +223,6 @@ export function LibrarySidebar({
         styles.container,
         {
           backgroundColor: palette.bgSidebar,
-          borderRightColor: palette.borderSubtle,
           paddingTop: topInset + spacing.md,
           paddingBottom: Math.max(bottomInset, spacing.md),
         },
@@ -240,7 +230,7 @@ export function LibrarySidebar({
     >
       {/* Brand header */}
       <View style={styles.brandRow}>
-        <HeartLogo size={32} />
+        <HeartLogo size={33} accentColor={palette.accent} />
         <View style={styles.brandText}>
           <Text style={[styles.brandTitle, { color: palette.textPrimary }]}>I Love Notes</Text>
           <Text style={[styles.brandSubtitle, { color: palette.textSecondary }]}>
@@ -254,9 +244,8 @@ export function LibrarySidebar({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>LIBRARY</Text>
         <SidebarRow
-          label="All Notes"
+          label="All notes"
           active={activeSection === 'all'}
           count={totalNotesCount}
           icon={
@@ -306,7 +295,7 @@ export function LibrarySidebar({
 
         {/* Folders section */}
         <View style={styles.foldersHeader}>
-          <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>FOLDERS</Text>
+          <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>Folders</Text>
           <View style={styles.foldersHeaderActions}>
             {hasCollapsibleFolders ? (
               <Pressable
@@ -342,7 +331,7 @@ export function LibrarySidebar({
                 { backgroundColor: pressed ? palette.bgSubtle : 'transparent' },
               ]}
             >
-              <FolderPlus size={18} color={palette.accent} />
+              <Plus size={18} color={palette.textSecondary} />
             </Pressable>
           </View>
         </View>
@@ -357,16 +346,7 @@ export function LibrarySidebar({
       </ScrollView>
 
       {/* Bottom quick actions */}
-      <View style={[styles.footer, { borderTopColor: palette.borderSubtle }]}>
-        <SidebarRow
-          label="Import PDF"
-          active={false}
-          icon={<FileUp size={18} color={palette.accent} />}
-          onPress={() => {
-            void hapticSelection();
-            onImportPdf();
-          }}
-        />
+      <View style={styles.footer}>
         <SidebarRow
           label="Settings"
           active={false}
@@ -391,7 +371,7 @@ interface SidebarRowProps {
 }
 
 function SidebarRow({ label, icon, active, count, indent = 0, onPress }: SidebarRowProps) {
-  const { palette } = useTheme();
+  const palette = libraryPalette(useTheme().palette);
   return (
     <Pressable
       onPress={onPress}
@@ -404,12 +384,10 @@ function SidebarRow({ label, icon, active, count, indent = 0, onPress }: Sidebar
           {
             paddingLeft: spacing.sm + indent,
             backgroundColor: active
-              ? palette.accentSoft
+              ? palette.bgSubtle
               : state.pressed || hovered
                 ? palette.bgSubtle
                 : 'transparent',
-            borderColor: active ? palette.accentBorder : 'transparent',
-            borderWidth: active ? 1 : 0,
           },
         ];
       }}
@@ -421,7 +399,7 @@ function SidebarRow({ label, icon, active, count, indent = 0, onPress }: Sidebar
           style={[
             styles.rowLabel,
             {
-              color: active ? palette.accent : palette.textPrimary,
+              color: palette.textPrimary,
               fontWeight: active ? typography.weight.semibold : typography.weight.regular,
             },
           ]}
@@ -430,14 +408,7 @@ function SidebarRow({ label, icon, active, count, indent = 0, onPress }: Sidebar
         </Text>
       </View>
       {typeof count === 'number' ? (
-        <Text
-          style={[
-            styles.countText,
-            { color: active ? palette.accent : palette.textSecondary },
-          ]}
-        >
-          {count}
-        </Text>
+        <Text style={[styles.countText, { color: palette.textSecondary }]}>{count}</Text>
       ) : null}
     </Pressable>
   );
@@ -446,40 +417,40 @@ function SidebarRow({ label, icon, active, count, indent = 0, onPress }: Sidebar
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    borderRightWidth: StyleSheet.hairlineWidth,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
-    marginBottom: spacing.lg,
+    marginBottom: 18,
+    minHeight: 46,
   },
   brandText: {
-    marginLeft: spacing.sm,
+    marginLeft: 8,
     flex: 1,
   },
   brandTitle: {
-    fontSize: typography.size.heading,
-    lineHeight: typography.lineHeight.heading,
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: typography.weight.semibold,
   },
   brandSubtitle: {
-    fontSize: typography.size.caption,
+    fontSize: 11,
     lineHeight: typography.lineHeight.caption,
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: 10,
     paddingBottom: spacing.lg,
   },
   sectionLabel: {
     fontSize: typography.size.caption,
     lineHeight: typography.lineHeight.caption,
     fontWeight: typography.weight.semibold,
-    letterSpacing: 0.8,
-    paddingHorizontal: spacing.sm,
+    letterSpacing: 0.2,
+    paddingHorizontal: 10,
     marginBottom: spacing.xs,
     marginTop: spacing.xs,
   },
@@ -488,7 +459,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: spacing.lg,
-    marginBottom: spacing.xxs,
+    marginBottom: 2,
     paddingRight: spacing.xxs,
   },
   foldersHeaderActions: {
@@ -497,8 +468,8 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   collapseAllBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -516,19 +487,20 @@ const styles = StyleSheet.create({
     paddingRight: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: spacing.xxs,
+    marginBottom: 2,
   },
   chevronBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: radii.sm,
+    width: 32,
+    height: 44,
+    borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chevronSpacer: {
-    width: 18,
+    width: 12,
   },
   folderMainHit: {
+    borderRadius: 12,
     flex: 1,
     minHeight: touchTarget.minSize,
     flexDirection: 'row',
@@ -536,8 +508,8 @@ const styles = StyleSheet.create({
     paddingLeft: 2,
   },
   folderNotebookRow: {
-    minHeight: 36,
-    borderRadius: radii.sm,
+    minHeight: 44,
+    borderRadius: radii.md,
     paddingRight: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
@@ -555,7 +527,7 @@ const styles = StyleSheet.create({
   },
   emptyFoldersText: {
     fontSize: typography.size.caption,
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: 10,
     paddingVertical: spacing.xs,
   },
   row: {
@@ -565,7 +537,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: spacing.xxs,
+    marginBottom: 2,
   },
   rowLeft: {
     flexDirection: 'row',
@@ -574,18 +546,18 @@ const styles = StyleSheet.create({
     marginRight: spacing.xs,
   },
   rowLabel: {
-    fontSize: typography.size.body,
+    fontSize: 14,
     lineHeight: typography.lineHeight.body,
-    marginLeft: spacing.sm,
+    marginLeft: 9,
     flex: 1,
   },
   countText: {
     fontSize: typography.size.caption,
+    marginLeft: 4,
     fontVariant: ['tabular-nums'],
   },
   footer: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: 10,
     paddingTop: spacing.sm,
   },
 });

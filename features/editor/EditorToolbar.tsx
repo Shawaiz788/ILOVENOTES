@@ -10,15 +10,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import Svg, {
   Circle as SvgCircle,
   Defs,
@@ -62,6 +54,8 @@ import {
   StylusOnlyIcon,
   TouchWriteIcon,
 } from '../../ui/components/ToolIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { editorPalette } from './editorAppearance';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
@@ -125,7 +119,6 @@ function InkEffectPreviewCard({
   accentColor,
   accentSoft,
   cardBg,
-  borderColor,
   textColor,
   onPress,
 }: {
@@ -136,12 +129,10 @@ function InkEffectPreviewCard({
   accentColor: string;
   accentSoft: string;
   cardBg: string;
-  borderColor: string;
   textColor: string;
   onPress: () => void;
 }) {
-  const isLightInk =
-    color.toUpperCase() === '#FFFFFF' || color.toUpperCase() === '#F5F4F0';
+  const isLightInk = color.toUpperCase() === '#FFFFFF' || color.toUpperCase() === '#F5F4F0';
   const isDarkTile = effect === 'neon' || isLightInk;
   const gradStops = getInkGradientStops(color);
   const gradId = `cardGrad_${effect}`;
@@ -156,16 +147,11 @@ function InkEffectPreviewCard({
         styles.effectCard,
         {
           backgroundColor: selected ? accentSoft : cardBg,
-          borderColor: selected ? accentColor : borderColor,
-          borderWidth: selected ? 1.8 : 1,
         },
       ]}
     >
       <View
-        style={[
-          styles.effectPreviewWell,
-          { backgroundColor: isDarkTile ? '#141626' : '#FCF9F2' },
-        ]}
+        style={[styles.effectPreviewWell, { backgroundColor: isDarkTile ? '#141626' : '#FCF9F2' }]}
       >
         <Svg width={78} height={34} viewBox="0 0 78 34">
           <Defs>
@@ -332,11 +318,7 @@ function NibCharacterLine({ tool, color }: { tool: PenToolType; color: string })
   return (
     <Svg width={44} height={10} viewBox="0 0 44 10">
       {tool === 'fountain' ? (
-        <SvgPath
-          d="M 4 6 C 12 2, 24 8, 40 4 C 24 5.5, 14 4.2, 4 6 Z"
-          fill={color}
-          opacity={0.92}
-        />
+        <SvgPath d="M 4 6 C 12 2, 24 8, 40 4 C 24 5.5, 14 4.2, 4 6 Z" fill={color} opacity={0.92} />
       ) : tool === 'ballpoint' ? (
         <SvgPath
           d="M 4 5 Q 22 3 40 5"
@@ -421,7 +403,10 @@ export function EditorToolbar({
   onToggleStylusOnly,
   onFavoritePinResult,
 }: EditorToolbarProps) {
-  const { palette } = useTheme();
+  const palette = editorPalette(useTheme().palette);
+  const insets = useSafeAreaInsets();
+  const selectedTool = { borderWidth: 0, backgroundColor: palette.accentSoft };
+  const group = [styles.group, { backgroundColor: palette.group }];
   const [popover, setPopover] = useState<'pen' | 'highlighter' | 'eraser' | 'laser' | null>(null);
   const [showColorWheel, setShowColorWheel] = useState(false);
   const [isSliding, setIsSliding] = useState(false);
@@ -554,31 +539,25 @@ export function EditorToolbar({
         pointerEvents="box-none"
         style={[
           styles.wrapper,
-          mode === 'bottom'
-            ? { paddingBottom: Math.max(bottomInset, spacing.xs) }
-            : styles.wrapperDockedTop,
+          {
+            backgroundColor: palette.bgSurface,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: mode === 'bottom' ? Math.max(bottomInset, 8) : 8,
+          },
         ]}
       >
-        <View
-          style={[
-            mode === 'docked-top' ? styles.barDockedTop : styles.bar,
-            mode === 'bottom' ? [styles.barBottom, createSoftShadow(palette, 'md')] : null,
-            {
-              backgroundColor: palette.bgSurface,
-              borderColor: palette.border,
-              borderBottomColor: palette.borderSubtle,
-            },
-          ]}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.barScroll}
         >
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.barScroll}
-          >
+          <View style={group}>
             {/* Primary writing & editing tools */}
             <IconButton
               testID="tool-pen"
               active={isPenActive}
+              style={isPenActive ? selectedTool : undefined}
               onPress={handleTapPen}
               accessibilityLabel="Pen tool (tap again for nib & color options)"
               icon={
@@ -601,6 +580,7 @@ export function EditorToolbar({
             <IconButton
               testID="tool-highlighter"
               active={isHighlighterActive}
+              style={isHighlighterActive ? selectedTool : undefined}
               onPress={handleTapHighlighter}
               accessibilityLabel="Highlighter tool (tap again for options)"
               icon={
@@ -622,18 +602,17 @@ export function EditorToolbar({
             <IconButton
               testID="tool-eraser"
               active={isEraserActive}
+              style={isEraserActive ? selectedTool : undefined}
               onPress={handleTapEraser}
               accessibilityLabel="Eraser tool (tap again for options)"
               icon={
-                <Eraser
-                  size={20}
-                  color={isEraserActive ? palette.accent : palette.textPrimary}
-                />
+                <Eraser size={20} color={isEraserActive ? palette.accent : palette.textPrimary} />
               }
             />
             <IconButton
               testID="tool-lasso"
               active={isLassoActive}
+              style={isLassoActive ? selectedTool : undefined}
               onPress={() => {
                 setActiveTool('lasso');
                 setPopover(null);
@@ -649,6 +628,7 @@ export function EditorToolbar({
             <IconButton
               testID="tool-laser"
               active={isLaserActive}
+              style={isLaserActive ? selectedTool : undefined}
               onPress={handleTapLaser}
               accessibilityLabel="Laser pointer tool (tap again for color & fade options)"
               icon={
@@ -659,10 +639,9 @@ export function EditorToolbar({
                 />
               }
             />
-
-            <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
-
-            {/* Insert objects & studio tools: Shapes, Ruler, Image, Table, Touch/Pen Toggle, Pan */}
+          </View>
+          <View style={group}>
+            {/* Insert objects & studio tools: Shapes, Sticker, Ruler, Image, Table */}
             <IconButton
               testID="tool-shapes"
               onPress={() => {
@@ -684,6 +663,7 @@ export function EditorToolbar({
             <IconButton
               testID="tool-ruler"
               active={rulerVisible}
+              style={rulerVisible ? selectedTool : undefined}
               onPress={() => {
                 void hapticSelection();
                 setPopover(null);
@@ -710,6 +690,8 @@ export function EditorToolbar({
               accessibilityLabel="Insert table"
               icon={<TableIcon size={19} color={palette.textPrimary} />}
             />
+          </View>
+          <View style={group}>
             <Pressable
               testID="tool-stylus-toggle"
               onPress={() => {
@@ -736,8 +718,7 @@ export function EditorToolbar({
                     ? palette.accentSoft
                     : pressed
                       ? palette.bgSubtle
-                      : palette.bgCanvas,
-                  borderColor: stylusOnlyMode ? palette.accentBorder : palette.borderSubtle,
+                      : 'transparent',
                 },
               ]}
             >
@@ -752,12 +733,13 @@ export function EditorToolbar({
                   { color: stylusOnlyMode ? palette.accent : palette.textSecondary },
                 ]}
               >
-                {stylusOnlyMode ? 'Pen' : 'Touch'}
+                {stylusOnlyMode ? 'Pen only' : 'Touch'}
               </Text>
             </Pressable>
             <IconButton
               testID="tool-pan"
               active={isPanActive}
+              style={isPanActive ? selectedTool : undefined}
               onPress={() => {
                 setActiveTool('pan');
                 setPopover(null);
@@ -765,12 +747,13 @@ export function EditorToolbar({
               accessibilityLabel="Hand pan tool"
               icon={<Hand size={19} color={isPanActive ? palette.accent : palette.textPrimary} />}
             />
-
-            <View style={[styles.vertDivider, { backgroundColor: palette.border }]} />
-
+          </View>
+          <View style={group}>
             {/* Quick color dots + full color selector shortcut */}
             {quickSwatches.map((hex) => {
-              const selected = (isPenActive || isHighlighterActive) && activeColor === hex;
+              const selected =
+                (isPenActive || isHighlighterActive) &&
+                activeColor.toLowerCase() === hex.toLowerCase();
               return (
                 <Pressable
                   key={hex}
@@ -782,6 +765,8 @@ export function EditorToolbar({
                     setActiveColor(hex);
                   }}
                   accessibilityLabel={`Quick color ${hex}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
                   style={styles.quickSwatchHit}
                 >
                   <View
@@ -789,8 +774,8 @@ export function EditorToolbar({
                       styles.quickSwatchDot,
                       {
                         backgroundColor: hex,
-                        borderColor: selected ? palette.accent : palette.border,
-                        borderWidth: selected ? 2.5 : 1,
+                        borderColor: selected ? '#ffffff' : 'transparent',
+                        borderWidth: selected ? 2 : 0,
                         transform: [{ scale: selected ? 1.15 : 1 }],
                       },
                     ]}
@@ -809,10 +794,10 @@ export function EditorToolbar({
                 setShowColorWheel(true);
               }}
               accessibilityLabel="Open full color picker"
-              icon={<Palette size={19} color={palette.accent} />}
+              icon={<Palette size={19} color={palette.textPrimary} />}
             />
-          </ScrollView>
-        </View>
+          </View>
+        </ScrollView>
       </View>
 
       {/* Transparent backdrop modal so tapping ANY outside space collapses the popover cleanly! */}
@@ -1021,7 +1006,6 @@ export function EditorToolbar({
                             styles.nibCard,
                             {
                               backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                              borderColor: selected ? palette.accent : palette.border,
                             },
                           ]}
                         >
@@ -1054,7 +1038,12 @@ export function EditorToolbar({
                   </View>
 
                   {/* Visual Ink Style & Effects Gallery (select by live stroke preview!) */}
-                  <Text style={[styles.popLabel, { color: palette.textSecondary, marginTop: spacing.md }]}>
+                  <Text
+                    style={[
+                      styles.popLabel,
+                      { color: palette.textSecondary, marginTop: spacing.md },
+                    ]}
+                  >
                     INK STYLE &amp; EFFECTS
                   </Text>
                   <ScrollView
@@ -1072,7 +1061,7 @@ export function EditorToolbar({
                         accentColor={palette.accent}
                         accentSoft={palette.accentSoft}
                         cardBg={palette.bgCanvas}
-                        borderColor={palette.border}
+
                         textColor={palette.textPrimary}
                         onPress={() => {
                           void hapticSelection();
@@ -1111,12 +1100,13 @@ export function EditorToolbar({
                             void hapticSelection();
                             setActiveColor(hex);
                           }}
+                          hitSlop={7}
                           style={[
                             styles.colorCircle,
                             {
                               backgroundColor: hex,
-                              borderColor: selected ? palette.accent : palette.border,
-                              borderWidth: selected ? 3 : 1,
+                              borderColor: selected ? '#ffffff' : 'transparent',
+                              borderWidth: selected ? 2 : 0,
                             },
                           ]}
                         />
@@ -1158,7 +1148,6 @@ export function EditorToolbar({
                             styles.widthDotBtn,
                             {
                               backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                              borderColor: selected ? palette.accent : palette.border,
                             },
                           ]}
                         >
@@ -1205,7 +1194,8 @@ export function EditorToolbar({
                           ? 'Off'
                           : `${
                               STABILIZER_PRESETS.reduce((best, p) =>
-                                Math.abs(p.value - stabilizerLevel) < Math.abs(best.value - stabilizerLevel)
+                                Math.abs(p.value - stabilizerLevel) <
+                                Math.abs(best.value - stabilizerLevel)
                                   ? p
                                   : best,
                               ).label
@@ -1233,7 +1223,6 @@ export function EditorToolbar({
                               styles.miniPresetPill,
                               {
                                 backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                                borderColor: selected ? palette.accent : palette.border,
                               },
                             ]}
                           >
@@ -1289,7 +1278,6 @@ export function EditorToolbar({
                               styles.miniPresetPill,
                               {
                                 backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                                borderColor: selected ? palette.accent : palette.border,
                               },
                             ]}
                           >
@@ -1379,12 +1367,13 @@ export function EditorToolbar({
                             void hapticSelection();
                             setActiveColor(hex);
                           }}
+                          hitSlop={7}
                           style={[
                             styles.colorCircle,
                             {
                               backgroundColor: hex,
-                              borderColor: selected ? palette.accent : palette.border,
-                              borderWidth: selected ? 3 : 1,
+                              borderColor: selected ? '#ffffff' : 'transparent',
+                              borderWidth: selected ? 2 : 0,
                             },
                           ]}
                         />
@@ -1417,7 +1406,6 @@ export function EditorToolbar({
                             {
                               flex: 1,
                               backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                              borderColor: selected ? palette.accent : palette.border,
                             },
                           ]}
                         >
@@ -1506,9 +1494,7 @@ export function EditorToolbar({
                           styles.pillText,
                           {
                             color:
-                              activeTool === 'eraser_stroke'
-                                ? palette.accent
-                                : palette.textPrimary,
+                              activeTool === 'eraser_stroke' ? palette.accent : palette.textPrimary,
                           },
                         ]}
                       >
@@ -1570,7 +1556,6 @@ export function EditorToolbar({
                               flexDirection: 'row',
                               gap: 6,
                               backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                              borderColor: selected ? palette.accent : palette.border,
                             },
                           ]}
                         >
@@ -1632,7 +1617,9 @@ export function EditorToolbar({
                     ]}
                   >
                     <Trash2 size={16} color={palette.danger} />
-                    <Text style={[styles.clearPageText, { color: palette.danger }]}>Clear Page</Text>
+                    <Text style={[styles.clearPageText, { color: palette.danger }]}>
+                      Clear Page
+                    </Text>
                   </Pressable>
                 </View>
               ) : null}
@@ -1687,12 +1674,13 @@ export function EditorToolbar({
                             void hapticSelection();
                             setLaserColor(hex);
                           }}
+                          hitSlop={7}
                           style={[
                             styles.colorCircle,
                             {
                               backgroundColor: hex,
-                              borderColor: selected ? palette.textPrimary : palette.border,
-                              borderWidth: selected ? 3 : 1,
+                              borderColor: selected ? '#ffffff' : 'transparent',
+                              borderWidth: selected ? 2 : 0,
                             },
                           ]}
                         />
@@ -1723,7 +1711,6 @@ export function EditorToolbar({
                             {
                               flex: 1,
                               backgroundColor: selected ? palette.accentSoft : palette.bgCanvas,
-                              borderColor: selected ? palette.accent : palette.border,
                             },
                           ]}
                         >
@@ -1744,8 +1731,14 @@ export function EditorToolbar({
                       );
                     })}
                   </View>
-                  <Text style={[styles.switchSub, { color: palette.textSecondary, marginTop: spacing.sm }]}>
-                    Laser trails glow on-screen and automatically vanish — nothing is saved to your page.
+                  <Text
+                    style={[
+                      styles.switchSub,
+                      { color: palette.textSecondary, marginTop: spacing.sm },
+                    ]}
+                  >
+                    Laser trails glow on-screen and automatically vanish — nothing is saved to your
+                    page.
                   </Text>
                 </View>
               ) : null}
@@ -1758,37 +1751,21 @@ export function EditorToolbar({
 }
 
 const styles = StyleSheet.create({
-  wrapper: {
-    alignItems: 'center',
-    zIndex: 20,
-  },
-  wrapperDockedTop: {
-    width: '100%',
-    alignItems: 'stretch',
-  },
-  barDockedTop: {
-    width: '100%',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.xs,
-    paddingVertical: 4,
-    alignItems: 'center',
-  },
-  bar: {
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.xs,
-    paddingVertical: spacing.xxs,
-    maxWidth: '96%',
-  },
-  barBottom: {
-    width: '96%',
-    maxWidth: 580,
-    borderRadius: radii.xl,
-    marginTop: spacing.xs,
-  },
+  wrapper: { width: '100%', zIndex: 20, paddingTop: 4 },
   barScroll: {
+    flexGrow: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 6,
+  },
+  group: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    padding: 2,
+    borderRadius: 12,
+    flexShrink: 0,
   },
   iconWithDot: {
     position: 'relative',
@@ -1812,20 +1789,16 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
   },
-  vertDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 24,
-    marginHorizontal: spacing.xxs,
-  },
   quickSwatchHit: {
-    width: 32,
+    width: 34,
+    borderRadius: 12,
     height: touchTarget.minSize,
     alignItems: 'center',
     justifyContent: 'center',
   },
   quickSwatchDot: {
-    width: 19,
-    height: 19,
+    width: 24,
+    height: 24,
     borderRadius: radii.pill,
   },
   popoverBackdrop: {
@@ -1862,7 +1835,6 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 70,
     borderRadius: radii.md,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: spacing.xs,
@@ -1907,17 +1879,16 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
   },
   inputModePill: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 9,
     borderRadius: radii.md,
-    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     marginHorizontal: 2,
   },
   inputModeLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: typography.weight.semibold,
   },
   laserPreviewBanner: {
@@ -1952,6 +1923,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   inlineAction: {
+    minHeight: 44,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -1964,7 +1937,7 @@ const styles = StyleSheet.create({
   swatchGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.sm,
+    gap: 14,
   },
   colorCircle: {
     width: 30,
@@ -1985,7 +1958,6 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: radii.md,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1999,10 +1971,9 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   pill: {
-    minHeight: 38,
+    minHeight: 44,
     paddingHorizontal: spacing.sm,
     borderRadius: radii.md,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2011,10 +1982,9 @@ const styles = StyleSheet.create({
   },
   miniPresetPill: {
     flex: 1,
-    minHeight: 32,
+    minHeight: 44,
     paddingHorizontal: 6,
-    borderRadius: radii.sm,
-    borderWidth: 1,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2037,7 +2007,6 @@ const styles = StyleSheet.create({
   saveFavWideBtn: {
     minHeight: touchTarget.minSize,
     borderRadius: radii.md,
-    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2051,7 +2020,6 @@ const styles = StyleSheet.create({
   clearPageBtn: {
     minHeight: touchTarget.minSize,
     borderRadius: radii.md,
-    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

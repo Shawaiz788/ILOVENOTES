@@ -172,6 +172,7 @@ export function findPageAtWorldPoint(
 }
 
 export interface CameraBoundsInput {
+  pageWidth?: number;
   totalWidth: number;
   totalHeight: number;
   viewportWidth: number;
@@ -186,6 +187,36 @@ export interface CameraBounds {
   maxPanX: number;
   minPanY: number;
   maxPanY: number;
+}
+
+// Vertical layouts center each page inside the widest sheet in the notebook.
+// Lock to that common center until the active sheet itself is wider than the screen.
+export function pageHorizontalBounds(
+  viewportWidth: number,
+  layoutWidth: number,
+  pageWidth: number,
+  scale: number,
+) {
+  'worklet';
+  const center = (viewportWidth - layoutWidth * scale) / 2;
+  const travel = Math.max(0, (pageWidth * scale - viewportWidth) / 2);
+  return { minPanX: center - travel, maxPanX: center + travel };
+}
+
+export function constrainPageX(
+  x: number,
+  viewportWidth: number,
+  layoutWidth: number,
+  pageWidth: number,
+  scale: number,
+  mode: ViewMode,
+): number {
+  'worklet';
+  if (mode === 'horizontal') return x;
+  // Keep the single-page mode's corner-centering space when magnified.
+  if (mode === 'single' && pageWidth * scale > viewportWidth) return x;
+  const { minPanX, maxPanX } = pageHorizontalBounds(viewportWidth, layoutWidth, pageWidth, scale);
+  return Math.max(minPanX, Math.min(maxPanX, x));
 }
 
 /**
@@ -207,10 +238,12 @@ export function computeCameraBounds(input: CameraBoundsInput): CameraBounds {
 
   let minPanX: number;
   let maxPanX: number;
-  if (!isZoomedIn && contentW <= input.viewportWidth - 24 && input.viewMode === 'vertical') {
-    const centeredX = (input.viewportWidth - contentW) * 0.5;
-    minPanX = centeredX - Math.max(64, input.viewportWidth * 0.2);
-    maxPanX = centeredX + Math.max(64, input.viewportWidth * 0.2);
+  const pageWidth = input.pageWidth ?? input.totalWidth;
+  if (input.viewMode === 'vertical' ||
+      (input.viewMode === 'single' && pageWidth * totalScale <= input.viewportWidth)) {
+    ({ minPanX, maxPanX } = pageHorizontalBounds(
+      input.viewportWidth, input.totalWidth, pageWidth, totalScale,
+    ));
   } else {
     minPanX = Math.min(padX, input.viewportWidth - contentW - padX);
     maxPanX = Math.max(padX, input.viewportWidth - contentW - padX);
