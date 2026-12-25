@@ -11,7 +11,7 @@
  * - Direct tap-to-select Images & Tables (even while using the Pen tool!) + cropped/rotated Skia images.
  */
 
-import { pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
+import { PAGE_HINT_HEIGHT, pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
 import React, {
   useCallback,
   useEffect,
@@ -471,6 +471,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     } = props;
 
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
+    const { width: hintWidth, maxTop, endPadding } = pageHintLayout(
+      viewport.width, viewport.height, controlsBottom,
+    );
     const [hasDetectedStylus, setHasDetectedStylus] = useState(false);
     const [pullAddReady, setPullAddReady] = useState(false);
     const [cameraSnapshot, setCameraSnapshot] = useState({ zoom: 1, panX: 0, panY: 0 });
@@ -1590,6 +1593,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
           if (!didAdd && viewport.width > 0) {
             const bounds = computeCameraBounds({
+              verticalEndPadding: endPadding,
               pageWidth: pageWidthSV.value,
               totalWidth: worldLayoutRef.current.totalWidth,
               totalHeight: worldLayoutRef.current.totalHeight,
@@ -1798,6 +1802,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         liveLassoSvg,
         onSelectObject,
         evaluatePullAddPage,
+        endPadding,
         pageWidthSV,
         panX,
         panY,
@@ -1834,6 +1839,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           setPullAddReady(false);
           if (viewport.width > 0) {
             const bounds = computeCameraBounds({
+              verticalEndPadding: endPadding,
               pageWidth: pageWidthSV.value,
               totalWidth: worldLayoutRef.current.totalWidth,
               totalHeight: worldLayoutRef.current.totalHeight,
@@ -1857,6 +1863,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const didAdd = evaluatePullAddPage(panX.value, panY.value, userZoom.value, tx, ty, false, true);
         if (!didAdd && viewport.width > 0) {
           const bounds = computeCameraBounds({
+            verticalEndPadding: endPadding,
             pageWidth: pageWidthSV.value,
             totalWidth: worldLayoutRef.current.totalWidth,
             totalHeight: worldLayoutRef.current.totalHeight,
@@ -1884,7 +1891,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           syncCameraSnapshotJS(userZoom.value, panX.value, panY.value);
         }
       },
-      [evaluatePullAddPage, pageWidthSV, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
+      [evaluatePullAddPage, endPadding, pageWidthSV, panX, panY, userZoom, viewport.width, viewport.height, baseFit.scale, viewMode, syncCameraSnapshotJS],
     );
 
     // Keep all JS gesture callbacks behind a ref so `composedGesture` NEVER tears down
@@ -2334,7 +2341,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const lastRect = worldLayout.rects[worldLayout.rects.length - 1];
     const bottom = lastRect ? lastRect.y + lastRect.height : 0;
-    const { width: hintWidth, maxTop } = pageHintLayout(viewport.width, viewport.height, controlsBottom);
     const addPageStyle = useAnimatedStyle(() => {
       const pageEnd = panY.value + bottom * fitScaleSV.value * userZoom.value;
       return { transform: [{ translateY: pageHintTop(pageEnd, viewport.height, maxTop) }] };
@@ -2586,7 +2592,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             >
               <Plus size={16} color={hintColor} />
               <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.addPageGhostText, { color: hintColor }]}>
-                Tap or swipe up to add Page {pages.length + 1}
+                {pullAddReady ? 'Release' : 'Tap or swipe up'} to add Page {pages.length + 1}
               </Text>
             </Pressable>
           </Animated.View>
@@ -2627,7 +2633,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         ))}
 
         {/* Pull-to-add-page visual confirmation */}
-        {pullAddReady ? (
+        {pullAddReady && viewMode === 'horizontal' ? (
           <View pointerEvents="none" style={styles.pullBadgeWrap}>
             <View style={styles.pullBadge}>
               <Plus size={16} color="#FFFFFF" />
@@ -2671,7 +2677,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   addPageGhostBtn: {
-    height: 44,
+    height: PAGE_HINT_HEIGHT,
     borderRadius: 12,
     paddingHorizontal: 8,
     flexDirection: 'row',

@@ -3,7 +3,7 @@
  * Native iOS and Android builds always use `SkiaPageCanvas.tsx` (GPU Skia).
  */
 
-import { pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
+import { PAGE_HINT_HEIGHT, pageHintLayout, pageHintTop } from '../../ui/responsive/pageHint';
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Image as SvgImage, Line, Path, Rect } from 'react-native-svg';
@@ -620,7 +620,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
 const styles = StyleSheet.create({
   addPage: {
-    position: 'absolute', alignSelf: 'center', height: 44, borderRadius: 12,
+    position: 'absolute', alignSelf: 'center', height: PAGE_HINT_HEIGHT, borderRadius: 12,
     justifyContent: 'center', alignItems: 'center',
   },
   container: { flex: 1, overflow: 'hidden' },
