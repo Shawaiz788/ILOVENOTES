@@ -85,6 +85,7 @@ import { useSettingsStore } from '../settings/settingsStore';
 import { CanvasObjectOverlay } from './CanvasObjectOverlay';
 import { useEditorStore } from './editorStore';
 import { EditorToolbar } from './EditorToolbar';
+import { Meet } from '../meet/Meet';
 import { FavoritePensDock } from './FavoritePensDock';
 import { ImageCropModal } from './ImageCropModal';
 import { PageOptionsSheet } from './PageOptionsSheet';
@@ -530,7 +531,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const isToolbarTop = toolbarPlacement === 'top';
 
   const safeWidth = layout.width - insets.left - insets.right;
-  const stackHeader = safeWidth < 510;
+  const stackHeader = safeWidth < 650;
   const hudBottom = (isToolbarTop ? insets.bottom : 0) + 12;
   const workspaceWidth = canvasMeta?.viewport.width || layout.width;
   const footer = pageHintLayout(workspaceWidth - insets.left - insets.right, hudBottom);
@@ -632,6 +633,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
               </Text>
             </View>
           </View>
+          <Meet notebookId={notebookId} />
         </View>
 
         <View style={[styles.headerRight, stackHeader && styles.spread]}>

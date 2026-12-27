@@ -6,7 +6,8 @@
  * previewed in a desktop browser without SharedArrayBuffer COOP/COEP errors.
  */
 
-import * as SQLite from 'expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
+import {openLocalDatabase} from './openLocalDatabase';
 import { Platform } from 'react-native';
 import { createId } from '../models/id';
 import {
@@ -263,7 +264,7 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
-      const db = await SQLite.openDatabaseAsync('ilovenotes.db');
+      const db = await openLocalDatabase('ilovenotes.db');
       this.db = db;
 
       await db.execAsync(`

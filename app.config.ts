@@ -15,6 +15,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: 'com.ilovenotes.app',
     infoPlist: {
       UIApplicationSupportsMultipleScenes: true,
+      NSMicrophoneUsageDescription: 'Use your microphone when you unmute in a live class.',
       CFBundleDocumentTypes: [
         {
           CFBundleTypeName: 'PDF Document',
@@ -31,7 +32,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   android: {
-    permissions: ['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED'],
+    permissions: [
+      'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+      'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS',
+      'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET',
+    ],
     package: 'com.ilovenotes.app',
     adaptiveIcon: {
       foregroundImage: './assets/android-icon-foreground.png',

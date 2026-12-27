@@ -8,6 +8,8 @@ on:
 
 jobs:
   build-unsigned-ipa:
+    env:
+      EXPO_PUBLIC_MEET_URL: ${{ vars.EXPO_PUBLIC_MEET_URL }}
     name: Build Unsigned IPA (macOS)
     runs-on: macos-26
     timeout-minutes: 45

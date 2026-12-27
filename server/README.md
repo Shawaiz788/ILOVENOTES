@@ -1,0 +1,26 @@
+# I Love Notes Meet
+
+The Node service keeps active room membership in memory and forwards WebRTC offers, answers and ICE candidates. It has no database, media forwarding, account system or notebook storage. Keep it on **one instance**. Restarting or deploying the service ends existing sessions.
+
+## Deploy on Render
+
+1. Push the project with the root `render.yaml` and the `server/` directory. In Render, create a Blueprint from the repository. Alternatively create a Node web service with root directory `server`, build command `npm ci --omit=dev`, start command `npm start`, and health check `/health`. Use Node 22 or later.
+2. Visit `https://YOUR-SERVICE.onrender.com/health`. It should return `ok`. The service uses Render's PORT and accepts secure WebSockets at `/meet`.
+3. In GitHub, open Settings → Secrets and variables → Actions → Variables. Set the **repository variable** `EXPO_PUBLIC_MEET_URL` to `https://YOUR-SERVICE.onrender.com`. The Android and iOS workflows embed this public address. Rebuild both apps. With no configured address, Meet prompts once per device and saves the server choice locally.
+4. For local or web builds set the same variable in the app root's `.env.local`. Run `npm install --legacy-peer-deps` at the app root to install native WebRTC and the Expo web packages and refresh the app lockfile. Use a fresh native development or release build, not Expo Go. Use `npm run web` to preview in a browser or `npx expo export --platform web` to build the web client. Serve the web client over HTTPS for microphone access. The Render service serves signaling only.
+
+## Verify
+
+- From this folder run `npm ci`, `npm test` and `npm start`. Local development uses `http://localhost:10000` on the same computer. A phone's localhost refers to the phone itself.
+- Set `NETWORK_TEST=1` when running the server tests to exercise real loopback connections instead of in-memory sockets. The **Meet checks** GitHub Actions workflow does this and exports the web build. Run it using workflow_dispatch after pushing.
+- Use separate devices or separate browser profiles to avoid sharing browser storage. Start class, share the code, join muted, unmute both ways, then deny microphone access and check listening still works. Check leaving and ending. Test a late join after handwriting, erasing, adding a page and changing notebooks. Check the library and manual pause both clear the guest page.
+- Start Share notes on a disposable notebook. Draw concurrently, undo each guest's own stroke and reopen the host's notebook to check persistence. Test phone portrait/landscape, iPad split view and desktop resize, including the keyboard over the join form.
+
+## Operating limits
+
+- Use with trusted participants. A random 10-character code grants access. There is no account check, waiting room or individual removal. End the room to revoke access. WebRTC peers can learn one another's network addresses. The server sees connection metadata. No connection is made for regular private note-taking.
+- In a class, up to 6 people including the teacher have direct audio connections to each other. In shared notes, up to 12 people including the host connect to the host for data only. These are initial limits, not measured capacity. Google public STUN is configured. No TURN service is included, so restrictive networks can block connections. No video is requested.
+- Keep the app in the foreground. The signaling connection stays open for membership and session lifetime. A free service can wake slowly. Rejoin after a lost connection. No automatic host handoff or offline merging.
+- Only the host's current page is sent. Every notebook opened while presenting is shared until paused or ended. Returning to the library clears the guest canvas but leaves class audio connected. Previously viewed material cannot be recalled from participants.
+- Strokes sync when completed. Guests in Share notes add ink or highlights and undo their own recent strokes on the active page. Changes use the host's existing autosave and history. Guests do not get a persistent notebook. Edits that arrive after a page switch are ignored.
+- PDF backdrops use the rendered current page. Cropped images are skipped to avoid revealing the source. Uncropped images transmit the image file including any embedded metadata. Media has an 8 MiB encoded budget per page, and each framed message has a 12 MiB character limit. Very large pages or slow peers can disconnect. Web rendering uses the existing preview canvas and may differ from native.

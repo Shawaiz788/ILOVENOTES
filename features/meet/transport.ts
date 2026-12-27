@@ -1,0 +1,255 @@
+import { rtc } from './rtc';
+import { frameReader, writeQueue } from './frames';
+
+export type Mode = 'class' | 'notes';
+export type Start = { mode: Mode } | { code: string };
+export type Ready = { id: string; host: string; code: string; mode: Mode; others: string[] };
+type Events = {
+  ready: (info: Ready) => void;
+  open: (peer: string) => void;
+  count: (count: number) => void;
+  message: (peer: string, value: unknown) => void;
+  notice: (text: string) => void;
+  blocked: () => void;
+  end: (text: string) => void;
+};
+
+export function connect(url: string, start: Start, events: Events) {
+  const api = rtc();
+  const ws = new WebSocket(url);
+  let room: Ready | undefined;
+  let closed = false;
+  let mic: MediaStreamTrack | undefined;
+  const peers = new Map<string, ReturnType<typeof createPeer>>();
+  const heartbeat = setInterval(() => {
+    if (ws.readyState === 1 && room) ws.send('{"type":"ping"}');
+  }, 30000);
+  const timeout = setTimeout(() => end('Server did not respond. Try again in a minute.'), 95000);
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    clearTimeout(timeout);
+    mic?.stop();
+    for (const peer of peers.values()) peer.stop();
+    peers.clear();
+    ws.close();
+  }
+  function end(text: string) {
+    if (closed) return;
+    close();
+    events.end(text);
+  }
+  function count() {
+    events.count([...peers.values()].filter((p) => p.connected()).length);
+  }
+  function remove(id: string) {
+    const peer = peers.get(id);
+    peers.delete(id);
+    peer?.stop();
+    count();
+  }
+  function createPeer(id: string, initiator: boolean) {
+    const info = room!;
+    const hostLink = info.host === info.id || id === info.host;
+    const pc = api.create({
+      iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+    });
+    let channel: RTCDataChannel | undefined, writer: ReturnType<typeof writeQueue> | undefined;
+    let audio: ReturnType<typeof api.listen> | undefined;
+    let stopped = false,
+      opened = false;
+    let chain = Promise.resolve();
+    const deadline = setTimeout(() => failed(), 35000);
+    const early: RTCIceCandidateInit[] = [];
+    const signal = (kind: string, value: unknown) => {
+      if (!stopped && ws.readyState === 1)
+        ws.send(JSON.stringify({ type: 'signal', to: id, kind, value }));
+    };
+    function failed() {
+      if (stopped || closed) return;
+      if (id === info.host)
+        end('Could not reach the host directly. Try joining again on a different network.');
+      else {
+        remove(id);
+        events.notice('A participant disconnected. Ask them to rejoin.');
+      }
+    }
+    function enqueue(run: () => Promise<void>) {
+      chain = chain.then(() => (stopped ? undefined : run())).catch(failed);
+    }
+    function bind(dc: RTCDataChannel) {
+      if (channel || !hostLink || dc.label !== 'page') {
+        dc.close();
+        return;
+      }
+      channel = dc;
+      const read = frameReader(
+        (value) => events.message(id, value),
+        info.host === info.id ? 1024 * 1024 : undefined,
+      );
+      dc.onmessage = (e) => {
+        if (!stopped)
+          try {
+            read(e.data);
+          } catch {
+            failed();
+          }
+      };
+      dc.onclose = failed;
+      dc.onerror = failed;
+      const open = () => {
+        if (stopped || opened) return;
+        clearTimeout(deadline);
+        writer = writeQueue(dc, failed);
+        opened = true;
+        count();
+        events.open(id);
+      };
+      dc.onopen = open;
+      if (dc.readyState === 'open') open();
+    }
+    pc.onicecandidate = (e) => {
+      if (e.candidate) signal('ice', e.candidate.toJSON());
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') failed();
+      if (pc.connectionState === 'connected' && !hostLink) {
+        clearTimeout(deadline);
+        opened = true;
+        count();
+      }
+    };
+    pc.ondatachannel = (e) => bind(e.channel);
+    pc.ontrack = (e) => {
+      if (info.mode === 'class' && e.track.kind === 'audio') {
+        audio?.stop();
+        audio = api.listen(e.track, events.blocked);
+      }
+    };
+    const setMic = async (track: MediaStreamTrack) => {
+      const sender = pc.getTransceivers().find((t) => t.receiver.track?.kind === 'audio')?.sender;
+      if (sender) await sender.replaceTrack(track);
+    };
+    if (initiator)
+      enqueue(async () => {
+        if (hostLink) bind(pc.createDataChannel('page', { ordered: true }));
+        if (info.mode === 'class') {
+          const t = pc.addTransceiver('audio', { direction: 'sendrecv' });
+          if (mic) await t.sender.replaceTrack(mic);
+        }
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        signal('offer', { type: 'offer', sdp: offer.sdp });
+      });
+    return {
+      connected: () => opened,
+      send: (value: string) => writer?.send(value),
+      setMic,
+      play: () => audio?.play(),
+      stop() {
+        stopped = true;
+        clearTimeout(deadline);
+        writer?.stop();
+        audio?.stop();
+        channel?.close();
+        pc.close();
+      },
+      receive(kind: string, value: RTCIceCandidateInit & RTCSessionDescriptionInit) {
+        enqueue(async () => {
+          if (kind === 'ice') {
+            if (pc.remoteDescription) await pc.addIceCandidate(api.candidate(value));
+            else early.push(value);
+            return;
+          }
+          if (
+            kind !== (initiator ? 'answer' : 'offer') ||
+            value.type !== kind ||
+            pc.remoteDescription
+          )
+            throw Error('Unexpected offer');
+          await pc.setRemoteDescription(api.description(value));
+          for (const c of early) await pc.addIceCandidate(api.candidate(c));
+          early.length = 0;
+          if (kind === 'offer') {
+            if (info.mode === 'class') {
+              const t = pc.getTransceivers().find((t) => t.receiver.track?.kind === 'audio');
+              if (t) {
+                t.direction = 'sendrecv';
+                if (mic) await t.sender.replaceTrack(mic);
+              }
+            }
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            signal('answer', { type: 'answer', sdp: answer.sdp });
+          }
+        });
+      },
+    };
+  }
+  ws.onopen = () => {
+    if (closed) {
+      ws.close();
+      return;
+    }
+    ws.send(
+      JSON.stringify('code' in start ? { type: 'join', ...start } : { type: 'create', ...start }),
+    );
+  };
+  ws.onmessage = (e) => {
+    if (closed) return;
+    try {
+      const m = JSON.parse(e.data);
+      if (m.type === 'error') return end(m.message);
+      if (m.type === 'ended') return end('The host ended this session.');
+      if (m.type === 'ready' && !room) {
+        clearTimeout(timeout);
+        const info: Ready = m;
+        room = info;
+        events.ready(info);
+        for (const id of info.others) peers.set(id, createPeer(id, false));
+      } else if (room) {
+        if (m.type === 'peer') peers.set(m.id, createPeer(m.id, true));
+        if (m.type === 'signal') peers.get(m.from)?.receive(m.kind, m.value);
+        if (m.type === 'left') remove(m.id);
+      }
+    } catch {
+      end('Unable to set up this connection. Please rejoin.');
+    }
+  };
+  ws.onclose = () => end('Room connection lost. Check your network and try again.');
+  ws.onerror = () => end('Could not connect. The server may be waking up. Try again shortly.');
+  return {
+    close,
+    send(value: unknown, to?: string) {
+      const data = JSON.stringify(value);
+      for (const [id, p] of peers) if (!to || id === to) p.send(data);
+    },
+    play: () => Promise.all([...peers.values()].map((p) => p.play())),
+    async microphone(enabled: boolean) {
+      if (closed || room?.mode !== 'class') return false;
+      if (!enabled) {
+        if (mic) mic.enabled = false;
+        return false;
+      }
+      if (!mic) {
+        const track = (await api.microphone()).getAudioTracks()[0];
+        if (!track) throw Error('Microphone unavailable');
+        if (closed) {
+          track.stop();
+          return false;
+        }
+        mic = track;
+        try {
+          await Promise.all([...peers.values()].map((p) => p.setMic(track)));
+        } catch (e) {
+          track.stop();
+          mic = undefined;
+          throw e;
+        }
+      }
+      mic.enabled = true;
+      return true;
+    },
+  };
+}

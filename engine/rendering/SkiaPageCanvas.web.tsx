@@ -398,7 +398,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const dragDeltaX = pan.x - start.px;
         const dragDeltaY = pan.y - start.py;
         if (
-          shouldTriggerPullAddPage({
+          !props.hideAddPage && shouldTriggerPullAddPage({
             viewMode,
             pageCount: pages.length,
             wasPinch: false,
@@ -492,6 +492,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       [worldLayout.rects, viewMode],
     );
     const horizontal = viewMode === 'horizontal';
+    const { onActivePageChange } = props;
+    useEffect(() => {
+      if (viewMode === 'single' || !viewport.width || !viewport.height || !panOriginRef.current) return;
+      const center = screenToWorld(viewport.width / 2, viewport.height / 2);
+      const match = findPageAtWorldPoint(center.x, center.y, worldLayout.rects, 24);
+      if (match && match.rect.pageIndex !== currentPageIndex) onActivePageChange(match.rect.pageIndex);
+    }, [viewport, viewMode, screenToWorld, worldLayout, currentPageIndex, onActivePageChange]);
     const { first, last } =
       viewMode === 'single'
         ? { first: currentPageIndex, last: currentPageIndex }
@@ -559,6 +566,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                         stroke={paper.borderColor}
                         strokeWidth={0.9}
                       />
+                      {pageMeta.pdfImagePath ? (
+                        <SvgImage href={{uri:pageMeta.pdfImagePath}} x={0} y={0} width={rect.width} height={rect.height} />
+                      ) : null}
                       {objects.map((obj) => {
                         if (obj.type === 'image') {
                           const p = obj.payload as unknown as ImageObjectPayload;
@@ -768,7 +778,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             </Svg>
           ) : null}
         </div>
-        {finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
+        {!props.hideAddPage && finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
           <View pointerEvents="box-none" style={[styles.hintAnchor, { top: offset }]}>
             <AddPageFooter
               width={viewport.width}

@@ -48,6 +48,7 @@ import { CreateNotebookModal } from './CreateNotebookModal';
 import { useLibraryStore, type LibrarySection, type NotebookCardStyle } from './libraryStore';
 import { libraryMetrics, libraryPalette } from './libraryAppearance';
 import { LibrarySidebar } from './LibrarySidebar';
+import { Meet } from '../meet/Meet';
 import { NotebookActionSheet } from './NotebookActionSheet';
 
 function formatRelativeDate(epochMs: number): string {
@@ -745,6 +746,7 @@ export function LibraryScreen() {
               >
                 {sectionTitle}
               </Text>
+              <Meet />
             </View>
             <View style={styles.topActions}>
               <AppButton

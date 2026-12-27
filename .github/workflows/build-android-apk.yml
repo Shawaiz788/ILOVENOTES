@@ -8,6 +8,8 @@ on:
 
 jobs:
   build-android-apk:
+    env:
+      EXPO_PUBLIC_MEET_URL: ${{ vars.EXPO_PUBLIC_MEET_URL }}
     name: Build Release APK (Android)
     runs-on: ubuntu-latest
     timeout-minutes: 45

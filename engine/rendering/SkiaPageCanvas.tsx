@@ -147,6 +147,7 @@ export interface SkiaPageCanvasHandle {
 }
 
 export interface SkiaPageCanvasProps {
+  hideAddPage?: boolean;
   pages: PageMetadata[];
   currentPageIndex: number;
   viewMode: ViewMode;
@@ -230,6 +231,17 @@ const SMART_DARK_INVERT_MATRIX = [
   0, 0, 0, 1, 0,
 ];
 
+function usePageImage(uri:string|null) {
+  const embedded=uri?.startsWith('data:image/');
+  const file=useImage(embedded?null:uri);
+  return useMemo(()=>{
+    if(!embedded || !uri)return file;
+    try {
+      return Skia.Image.MakeImageFromEncoded(Skia.Data.fromBase64(uri.slice(uri.indexOf(',')+1)));
+    } catch {return null}
+  },[embedded,uri,file]);
+}
+
 function SkiaPdfBackdropImage({
   uri,
   rect,
@@ -239,7 +251,7 @@ function SkiaPdfBackdropImage({
   rect: PageWorldRect;
   smartDarkMode: boolean;
 }) {
-  const img = useImage(uri);
+  const img = usePageImage(uri);
   if (!img) return null;
   return (
     <SkiaImage
@@ -257,7 +269,7 @@ function SkiaPdfBackdropImage({
 
 function SkiaPageImageItem({ obj, rect }: { obj: CanvasObject; rect: PageWorldRect }) {
   const payload = obj.payload as unknown as ImageObjectPayload;
-  const img = useImage(payload?.uri ?? null);
+  const img = usePageImage(payload?.uri ?? null);
   if (!img) return null;
 
   const destX = rect.x + obj.transform.x;
@@ -874,7 +886,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         wasPinch: boolean,
         triggerIfReady: boolean,
       ): boolean => {
-        const ready = shouldTriggerPullAddPage({
+        const ready = !props.hideAddPage && shouldTriggerPullAddPage({
           viewMode,
           pageCount: pagesCountRef.current,
           wasPinch,
@@ -895,7 +907,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
         return false;
       },
-      [baseFit.scale, viewport, viewMode, onPullAddPage],
+      [baseFit.scale, viewport, viewMode, onPullAddPage, props.hideAddPage],
     );
 
     const scrollToPageInternal = useCallback(
@@ -2542,7 +2554,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           </View>
         ))}
 
-        {finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
+        {!props.hideAddPage && finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
           <Animated.View pointerEvents="box-none" style={[styles.hintAnchor, hintStyle]}>
             <AddPageFooter
               width={viewport.width}

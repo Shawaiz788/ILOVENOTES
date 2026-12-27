@@ -1,0 +1,8 @@
+{
+  "name": "ilovenotes-signaling",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "start": "node index.cjs", "test": "node --test rooms.test.cjs" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "ws": "^8.18.3" }
+}
