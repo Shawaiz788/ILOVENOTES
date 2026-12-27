@@ -181,6 +181,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     stabilizerLevel,
     holdToSmoothEnabled,
     holdToSnapDelayMs,
+    scribbleMode,
+    scribbleRadius,
+    lassoMode,
+    laserWidth,
+    laserFadeAfterLift,
     laserColor,
     laserDurationMs,
     scribbleToEraseEnabled,
@@ -756,6 +761,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 stabilizerLevel={stabilizerLevel}
                 holdToSmoothEnabled={holdToSmoothEnabled}
                 holdToSnapDelayMs={holdToSnapDelayMs}
+                scribbleMode={scribbleMode}
+                scribbleRadius={scribbleRadius}
+                lassoMode={lassoMode}
+                laserWidth={laserWidth}
+                laserFadeAfterLift={laserFadeAfterLift}
                 laserColor={laserColor}
                 laserDurationMs={laserDurationMs}
                 rulerState={rulerState}

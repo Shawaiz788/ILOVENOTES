@@ -8,12 +8,53 @@
  * - An intentional scribble oscillates aggressively back-and-forth OVER THE SAME AREA:
  *   >= 4 sharp reversals (>= 122 degrees), high path density (>= 3.1x bbox span),
  *   strong bidirectional symmetry (>= 0.48 along the stroke's dominant axis), AND
- *   multiple crossings over existing ink strokes.
+ *   contact with existing ink, subject to the selected coverage rule.
  */
 
 import type { Stroke, StrokePoint } from '../../data/models/types';
 import { doesEraserSegmentHitStroke } from './eraser';
-import { computeStrokeBBox, distanceBetween, type Point2D } from './smoothing';
+import {
+  computeStrokeBBox,
+  distanceBetween,
+  perpendicularDistance,
+  type Point2D,
+} from './smoothing';
+
+export type ScribbleMode = 'majority' | 'touch' | 'radius';
+
+interface ScribbleOptions {
+  mode?: ScribbleMode;
+  scale?: number;
+  width?: number;
+  radius?: number;
+}
+
+// Weight coverage by actual ink length, independent of the input sample rate.
+// Use the original polyline for hit testing so resampling cannot cut corners.
+function mostlyCovered(stroke: Stroke, scratch: StrokePoint[], tolerance: number): boolean {
+  const near = (pt: Point2D) => {
+    for (let i = 1; i < scratch.length; i++) {
+      if (perpendicularDistance(pt, scratch[i - 1]!, scratch[i]!) <= tolerance) return true;
+    }
+    return false;
+  };
+  let total = 0;
+  let covered = 0;
+  for (let i = 1; i < stroke.points.length; i++) {
+    const a = stroke.points[i - 1]!;
+    const b = stroke.points[i]!;
+    const length = distanceBetween(a, b);
+    total += length;
+    const steps = Math.max(1, Math.ceil(length / Math.max(tolerance * 0.6, 0.5)));
+    for (let j = 0; j < steps; j++) {
+      const t = (j + 0.5) / steps;
+      if (near({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) })) {
+        covered += length / steps;
+      }
+    }
+  }
+  return total === 0 ? near(stroke.points[0]!) : covered >= total * 0.6;
+}
 
 export interface ScribbleDetectionResult {
   isScribble: boolean;
@@ -79,8 +120,9 @@ function principalAxis(points: Point2D[]): Point2D {
 export function detectScribbleToErase(
   candidatePoints: StrokePoint[],
   existingStrokes: Stroke[],
+  { mode = 'majority', scale = 1, width = 2, radius = 5 }: ScribbleOptions = {},
 ): ScribbleDetectionResult {
-  if (candidatePoints.length < 12 || existingStrokes.length === 0) {
+  if (candidatePoints.length < 6 || existingStrokes.length === 0) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
@@ -89,12 +131,14 @@ export function detectScribbleToErase(
     totalLength += distanceBetween(candidatePoints[i - 1]!, candidatePoints[i]!);
   }
 
+  // Recognize the same physical gesture even on a magnified page.
+  const unit = 1 / Math.max(1, scale);
   const bbox = computeStrokeBBox(candidatePoints, 0);
   const bw = Math.max(bbox.maxX - bbox.minX, 1);
   const bh = Math.max(bbox.maxY - bbox.minY, 1);
   const maxDim = Math.max(bw, bh);
 
-  if (totalLength < 95 || maxDim < 18) {
+  if (totalLength < 95 * unit || maxDim < 18 * unit) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
@@ -103,7 +147,7 @@ export function detectScribbleToErase(
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
-  const resampled = resamplePoints(candidatePoints, 8);
+  const resampled = resamplePoints(candidatePoints, 4 * unit);
   if (resampled.length < 10) {
     return { isScribble: false, erasedStrokeIds: [] };
   }
@@ -130,7 +174,7 @@ export function detectScribbleToErase(
     } else if (sign === lastSign) {
       runDistance += Math.abs(proj);
     } else {
-      if (runDistance >= 10) {
+      if (runDistance >= 8 * unit) {
         axisFlips += 1;
         lastSign = sign;
         runDistance = Math.abs(proj);
@@ -158,7 +202,7 @@ export function detectScribbleToErase(
     const dx = resampled[i]!.x - resampled[i - 1]!.x;
     const dy = resampled[i]!.y - resampled[i - 1]!.y;
     const len = Math.hypot(dx, dy);
-    if (len < 4) continue;
+    if (len < 2 * unit) continue;
     const ux = dx / len;
     const uy = dy / len;
 
@@ -184,30 +228,25 @@ export function detectScribbleToErase(
     return { isScribble: false, erasedStrokeIds: [] };
   }
 
-  // 3. Collect existing strokes actually crossed at least twice by the scribble
   const hitIds = new Set<string>();
-  const padRadius = 7;
-
-  for (let s = 0; s < existingStrokes.length; s++) {
-    const existing = existingStrokes[s]!;
+  const reach = width / 2 + (mode === 'radius' ? radius / Math.max(scale, 0.01) : 0);
+  for (const stroke of existingStrokes) {
+    const pad = reach + stroke.width / 2;
     if (
-      existing.bbox.maxX < bbox.minX - padRadius ||
-      existing.bbox.minX > bbox.maxX + padRadius ||
-      existing.bbox.maxY < bbox.minY - padRadius ||
-      existing.bbox.minY > bbox.maxY + padRadius
-    ) {
+      stroke.bbox.maxX < bbox.minX - pad ||
+      stroke.bbox.minX > bbox.maxX + pad ||
+      stroke.bbox.maxY < bbox.minY - pad ||
+      stroke.bbox.minY > bbox.maxY + pad
+    )
       continue;
-    }
-
-    let hitSegments = 0;
-    for (let i = 1; i < resampled.length; i++) {
-      if (doesEraserSegmentHitStroke(existing, resampled[i - 1]!, resampled[i]!, padRadius)) {
-        hitSegments += 1;
-        if (hitSegments >= 2) {
-          hitIds.add(existing.id);
-          break;
-        }
+    for (let i = 1; i < candidatePoints.length; i++) {
+      if (!doesEraserSegmentHitStroke(stroke, candidatePoints[i - 1]!, candidatePoints[i]!, reach))
+        continue;
+      // Require contact first, then allow a small gap between neighboring passes.
+      if (mode !== 'majority' || mostlyCovered(stroke, candidatePoints, pad + 1.5 * unit)) {
+        hitIds.add(stroke.id);
       }
+      break;
     }
   }
 

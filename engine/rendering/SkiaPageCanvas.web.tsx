@@ -6,7 +6,14 @@
 import { pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddPageFooter } from '../../ui/components/AddPageFooter';
-import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Image as SvgImage, Line, Path, Rect } from 'react-native-svg';
 import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindow';
@@ -15,7 +22,6 @@ import type {
   ImageObjectPayload,
   PenToolType,
   ShapeObjectPayload,
-  Stroke,
   StrokePoint,
   TableObjectPayload,
 } from '../../data/models/types';
@@ -28,8 +34,10 @@ import {
   type PageWorldRect,
 } from '../gestures/cameraMath';
 import { decidePointerAction, isPenTool, type PointerKind } from '../gestures/palmRejection';
-import { applyPrecisionEraser, applyStrokeEraser } from '../ink/eraser';
+import { createEraserSweep } from '../ink/eraserSweep';
 import { computeSelectionBBox, findLassoSelection } from '../ink/lasso';
+import { useLaserTrails } from './useLaserTrails';
+import { boxLasso, resizeHeldShape, type HeldShape } from '../ink/toolOptions';
 import { detectScribbleToErase } from '../ink/scribbleDetector';
 import {
   buildCenterlineSvgPath,
@@ -39,15 +47,13 @@ import {
   outlineToSvgPath,
   simulatePressureFromVelocity,
   stabilizeStroke,
+  smoothOrSnapHeldStroke,
   snapToStraightLine,
   TOOL_DEFAULTS,
   type Point2D,
 } from '../ink/smoothing';
 import type { SkiaPageCanvasHandle, SkiaPageCanvasProps } from './SkiaPageCanvas';
-import {
-  adaptStrokeColorForSmartDark,
-  getEffectivePaperPalette,
-} from './smartDarkMode';
+import { adaptStrokeColorForSmartDark, getEffectivePaperPalette } from './smartDarkMode';
 
 export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCanvasProps>(
   function SkiaPageCanvasWeb(props, ref) {
@@ -65,6 +71,16 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       eraserHighlighterOnly,
       strokeSmoothingEnabled,
       stabilizerLevel,
+      scribbleMode,
+      scribbleRadius,
+      lassoMode,
+      laserColor,
+      laserDurationMs,
+      holdToSmoothEnabled,
+      holdToSnapDelayMs,
+      onHoldSnapFeedback,
+      laserWidth,
+      laserFadeAfterLift,
       scribbleToEraseEnabled,
       highlighterStraightAssist,
       stylusOnlyMode,
@@ -93,6 +109,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const level = strokeSmoothingEnabled ? stabilizerLevel : 0;
     const [zoom, setZoom] = useState(1);
     const [pan, setPan] = useState({ x: 0, y: 0 });
+    const {
+      controls: laser,
+      trails: laserTrails,
+      now: laserFrameNow,
+    } = useLaserTrails(laserDurationMs);
     const [livePoints, setLivePoints] = useState<StrokePoint[]>([]);
     const [liveLasso, setLiveLasso] = useState<Point2D[]>([]);
     const [eraserPos, setEraserPos] = useState<Point2D | null>(null);
@@ -104,13 +125,24 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     );
     const activePage = pages[currentPageIndex] ?? pages[0];
     const activeRectRef = useRef<PageWorldRect | null>(null);
-    const activeModeRef = useRef<'draw' | 'erase' | 'lasso' | 'pan' | 'ignore'>('ignore');
+    const activeModeRef = useRef<'draw' | 'laser' | 'erase' | 'lasso' | 'pan' | 'ignore'>('ignore');
     const panOriginRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
     const strokeStartRef = useRef(0);
+    const held = useRef<HeldShape | null>(null);
+    const rawRef = useRef<StrokePoint[]>([]);
+    const holdAnchor = useRef<Point2D | null>(null);
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const clearTimer = () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+    };
+    useEffect(() => clearTimer, []);
     const firstSampleTime = useRef(0);
-    const eraseBeforeRef = useRef<Stroke[] | null>(null);
-    const eraseCurrRef = useRef<Stroke[]>([]);
-    const lastEraseRef = useRef<Point2D | null>(null);
+    const eraser = useMemo(
+      () => createEraserSweep(onLiveErasePreview, onCommitEraseBatch, () => createId('stk')),
+      [onLiveErasePreview, onCommitEraseBatch],
+    );
+    useEffect(() => () => eraser.finish(true), [eraser]);
 
     const baseScale = useMemo(() => {
       if (viewport.width <= 0 || viewport.height <= 0 || !activePage) return 1;
@@ -122,8 +154,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const centerX = (viewport.width - (activePage?.width ?? 0) * baseScale * zoom) / 2;
     const originX = constrainPageX(
-      centerX + pan.x, viewport.width, worldLayout.totalWidth,
-      activePage?.width ?? 0, baseScale * zoom, viewMode,
+      centerX + pan.x,
+      viewport.width,
+      worldLayout.totalWidth,
+      activePage?.width ?? 0,
+      baseScale * zoom,
+      viewMode,
     );
 
     const originY = useMemo(() => {
@@ -169,11 +205,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const onLayout = (e: LayoutChangeEvent) => {
       const { width, height } = e.nativeEvent.layout;
       setViewport({ width, height });
-      onCameraChange?.(
-        { zoom, panX: originX, panY: originY, fitScale: baseScale },
-        worldLayout,
-        { width, height },
-      );
+      onCameraChange?.({ zoom, panX: originX, panY: originY, fitScale: baseScale }, worldLayout, {
+        width,
+        height,
+      });
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -226,6 +261,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         return;
       }
 
+      if (action === 'laser') {
+        activeModeRef.current = 'laser';
+        laser.begin(worldPt.x, worldPt.y, laserColor, laserWidth, laserFadeAfterLift);
+        return;
+      }
       if (action === 'lasso') {
         activeModeRef.current = 'lasso';
         setLiveLasso([local]);
@@ -234,16 +274,24 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       if (action === 'erase') {
         activeModeRef.current = 'erase';
         const curr = strokesByPageId[hit.rect.pageId] ?? [];
-        eraseBeforeRef.current = curr;
-        eraseCurrRef.current = curr;
-        lastEraseRef.current = local;
+        eraser.begin(
+          hit.rect.pageId,
+          curr,
+          local,
+          { radius: eraserRadius, highlighterOnly: eraserHighlighterOnly },
+          tool === 'eraser_pixel',
+        );
         setEraserPos({ x: hit.rect.x + local.x, y: hit.rect.y + local.y });
         return;
       }
       activeModeRef.current = 'draw';
       strokeStartRef.current = Date.now();
       firstSampleTime.current = e.timeStamp;
-      setLivePoints([{ x: local.x, y: local.y, pressure: 0.55, tilt: 0, t: 0 }]);
+      clearTimer();
+      held.current = null;
+      holdAnchor.current = local;
+      rawRef.current = [{ x: local.x, y: local.y, pressure: 0.55, tilt: 0, t: 0 }];
+      setLivePoints(rawRef.current);
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -255,11 +303,15 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
       if (mode === 'pan' && panOriginRef.current) {
         setPan({
-          x: constrainPageX(
-            centerX + panOriginRef.current.px + sx - panOriginRef.current.x,
-            viewport.width, worldLayout.totalWidth, activePage?.width ?? 0,
-            totalScale, viewMode,
-          ) - centerX,
+          x:
+            constrainPageX(
+              centerX + panOriginRef.current.px + sx - panOriginRef.current.x,
+              viewport.width,
+              worldLayout.totalWidth,
+              activePage?.width ?? 0,
+              totalScale,
+              viewMode,
+            ) - centerX,
           y: panOriginRef.current.py + (sy - panOriginRef.current.y),
         });
         return;
@@ -273,58 +325,93 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       };
 
       if (mode === 'lasso') {
-        setLiveLasso((prev) => [...prev, local]);
+        setLiveLasso((prev) =>
+          lassoMode !== 'freehand' && prev[0]
+            ? boxLasso(prev[0], local, lassoMode === 'square')
+            : [...prev, local],
+        );
         return;
       }
       if (mode === 'erase') {
         setEraserPos({ x: r.x + local.x, y: r.y + local.y });
-        const prev = lastEraseRef.current ?? local;
-        lastEraseRef.current = local;
-        if (tool === 'eraser_stroke') {
-          const res = applyStrokeEraser(eraseCurrRef.current, prev, local, {
-            radius: eraserRadius,
-            highlighterOnly: eraserHighlighterOnly,
-          });
-          if (res.changed) {
-            eraseCurrRef.current = res.remaining;
-            onLiveErasePreview(r.pageId, res.remaining);
-          }
-        } else {
-          const res = applyPrecisionEraser(
-            eraseCurrRef.current,
-            prev,
-            local,
-            { radius: eraserRadius, highlighterOnly: eraserHighlighterOnly },
-            () => createId('stk'),
-          );
-          if (res.changed) {
-            eraseCurrRef.current = res.nextStrokes;
-            onLiveErasePreview(r.pageId, res.nextStrokes);
-          }
-        }
+        eraser.move(local);
+        return;
+      }
+      if (mode === 'laser') {
+        laser.move(worldPt.x, worldPt.y);
+        return;
+      }
+      if (held.current) {
+        rawRef.current = resizeHeldShape(held.current, local, r);
+        setLivePoints(rawRef.current);
         return;
       }
       const dt = e.timeStamp - firstSampleTime.current;
-      setLivePoints((prev) => {
-        const last = prev[prev.length - 1] ?? null;
-        if (last && local.x === last.x && local.y === last.y) return prev;
-        const p = simulatePressureFromVelocity(last, { x: local.x, y: local.y, t: dt }, last?.pressure, totalScale);
-        return [...prev, { x: local.x, y: local.y, pressure: p, tilt: 0, t: dt }];
-      });
+      const prev = rawRef.current;
+      const last = prev[prev.length - 1] ?? null;
+      if (last && local.x === last.x && local.y === last.y) return;
+      const pressure = simulatePressureFromVelocity(
+        last,
+        { ...local, t: dt },
+        last?.pressure,
+        totalScale,
+      );
+      rawRef.current = [...prev, { ...local, t: dt, tilt: 0, pressure }];
+      setLivePoints(rawRef.current);
+      if (
+        holdToSmoothEnabled &&
+        holdToSnapDelayMs > 0 &&
+        !(tool === 'highlighter' && highlighterStraightAssist)
+      ) {
+        const anchor = holdAnchor.current;
+        if (
+          anchor &&
+          timer.current !== null &&
+          Math.hypot(local.x - anchor.x, local.y - anchor.y) < 4
+        )
+          return;
+        clearTimer();
+        holdAnchor.current = local;
+        timer.current = setTimeout(() => {
+          if (activeModeRef.current !== 'draw') return;
+          const snap = smoothOrSnapHeldStroke(rawRef.current);
+          if (!snap) return;
+          held.current = { ...snap, pointer: rawRef.current[rawRef.current.length - 1]! };
+          rawRef.current = snap.points;
+          setLivePoints(snap.points);
+          onHoldSnapFeedback?.(snap.kind);
+        }, holdToSnapDelayMs);
+      }
     };
 
     const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
       const mode = activeModeRef.current;
       activeModeRef.current = 'ignore';
+      clearTimer();
+      if (mode === 'laser') {
+        laser.end(event.type === 'pointercancel');
+        return;
+      }
       const start = panOriginRef.current;
       panOriginRef.current = null;
       if (mode === 'pan' && start && event.type === 'pointerup') {
         const dragDeltaX = pan.x - start.px;
         const dragDeltaY = pan.y - start.py;
-        if (shouldTriggerPullAddPage({
-          viewMode, pageCount: pages.length, wasPinch: false, dragDeltaX, dragDeltaY,
-          viewport, layout: worldLayout, scale: totalScale, panX: originX, panY: originY,
-        })) onPullAddPage();
+        if (
+          shouldTriggerPullAddPage({
+            viewMode,
+            pageCount: pages.length,
+            wasPinch: false,
+            dragDeltaX,
+            dragDeltaY,
+            viewport,
+            layout: worldLayout,
+            scale: totalScale,
+            panX: originX,
+            panY: originY,
+          })
+        )
+          onPullAddPage();
         return;
       }
       const r = activeRectRef.current;
@@ -346,18 +433,23 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
       if (mode === 'erase' && r) {
         setEraserPos(null);
-        if (eraseBeforeRef.current && eraseBeforeRef.current !== eraseCurrRef.current) {
-          onCommitEraseBatch(r.pageId, eraseBeforeRef.current, eraseCurrRef.current);
-        }
-        eraseBeforeRef.current = null;
+        eraser.finish(event.type === 'pointercancel');
         return;
       }
       if (mode === 'draw' && r) {
-        const raw = livePoints;
+        const raw = rawRef.current;
+        const snapped = held.current;
+        held.current = null;
+        rawRef.current = [];
         setLivePoints([]);
         if (raw.length === 0 || !isPenTool(tool)) return;
-        if (scribbleToEraseEnabled && tool !== 'highlighter') {
-          const sc = detectScribbleToErase(raw, strokesByPageId[r.pageId] ?? []);
+        if (!snapped && scribbleToEraseEnabled && tool !== 'highlighter') {
+          const sc = detectScribbleToErase(raw, strokesByPageId[r.pageId] ?? [], {
+            mode: scribbleMode,
+            radius: scribbleRadius,
+            width: strokeWidth,
+            scale: totalScale,
+          });
           if (sc.isScribble && sc.erasedStrokeIds.length > 0) {
             onScribbleErase(r.pageId, sc.erasedStrokeIds);
             return;
@@ -365,10 +457,14 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
         const penTool: PenToolType = tool;
         const prof = TOOL_DEFAULTS[penTool];
-        const isStraight = penTool === 'highlighter' && highlighterStraightAssist && raw.length >= 2;
-        const pts = isStraight
-          ? snapToStraightLine(raw)
-          : stabilizeStroke(raw, level);
+        const isStraight =
+          snapped?.kind === 'line' ||
+          (penTool === 'highlighter' && highlighterStraightAssist && raw.length >= 2);
+        const pts = snapped
+          ? raw
+          : isStraight
+            ? snapToStraightLine(raw)
+            : stabilizeStroke(raw, level);
 
         onCommitStroke(r.pageId, {
           id: createId('stk'),
@@ -382,32 +478,40 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           createdAt: strokeStartRef.current || Date.now(),
           isStraight,
           nibVersion: penTool === 'highlighter' ? undefined : 2,
-          raw: !isStraight && level <= 0 ? true : undefined,
+          raw: !snapped && !isStraight && level <= 0 ? true : undefined,
           inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
         });
       }
     };
 
-    const previewPoints = stabilizeStroke(livePoints, level);
+    const previewPoints = held.current ? livePoints : stabilizeStroke(livePoints, level);
     const previewOutline = isPenTool(tool) && TOOL_DEFAULTS[tool].usesVariableWidth;
     const totalScale = baseScale * zoom;
-    const ends = useMemo(() => pageEnds(worldLayout.rects, viewMode), [worldLayout.rects, viewMode]);
+    const ends = useMemo(
+      () => pageEnds(worldLayout.rects, viewMode),
+      [worldLayout.rects, viewMode],
+    );
     const horizontal = viewMode === 'horizontal';
-    const { first, last } = viewMode === 'single'
-      ? { first: currentPageIndex, last: currentPageIndex }
-      : visiblePageRange(
-          ends, horizontal ? originX : originY,
-          horizontal ? viewport.width : viewport.height, totalScale,
-        );
+    const { first, last } =
+      viewMode === 'single'
+        ? { first: currentPageIndex, last: currentPageIndex }
+        : visiblePageRange(
+            ends,
+            horizontal ? originX : originY,
+            horizontal ? viewport.width : viewport.height,
+            totalScale,
+          );
     useEffect(() => {
       if (pages.length) onPrefetchPages(first, last);
     }, [first, last, pages.length, onPrefetchPages]);
-    const visibleRects = viewMode === 'single'
-      ? worldLayout.rects
-      : bufferedPages(worldLayout.rects, first, last);
+    const visibleRects =
+      viewMode === 'single' ? worldLayout.rects : bufferedPages(worldLayout.rects, first, last);
 
     const insets = useSafeAreaInsets();
-    const required = pageHintLayout(viewport.width - insets.left - insets.right, controlsBottom).height;
+    const required = pageHintLayout(
+      viewport.width - insets.left - insets.right,
+      controlsBottom,
+    ).height;
     const finalRect = worldLayout.rects[worldLayout.rects.length - 1];
     const lastBottom = finalRect ? finalRect.y + finalRect.height : 0;
     const offset = pageHintOffset(originY + lastBottom * totalScale, viewport.height, required);
@@ -548,7 +652,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                         );
                         if (usesPenOutline(st)) {
                           const outline = buildVariableWidthOutline(
-                            st.points, st.width, st.tool, st.raw, st.nibVersion === 2,
+                            st.points,
+                            st.width,
+                            st.tool,
+                            st.raw,
+                            st.nibVersion === 2,
                           );
                           const d = outlineToSvgPath(outline, !st.raw);
                           return <Path key={st.id} d={d} fill={strokeCol} opacity={st.opacity} />;
@@ -576,20 +684,66 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                           fill="rgba(226, 85, 110, 0.06)"
                           stroke="#E2556E"
                           strokeDasharray="6 4"
-                          strokeWidth={1.6}
+                          strokeWidth={1 / totalScale}
                         />
                       ) : null}
                     </G>
                   );
                 })}
 
+                {liveLasso.length > 1 && activeRectRef.current && (
+                  <Path
+                    x={activeRectRef.current.x}
+                    y={activeRectRef.current.y}
+                    d={'M ' + liveLasso.map((p) => p.x + ' ' + p.y).join(' L ')}
+                    stroke="#E2556E"
+                    fill="none"
+                    strokeDasharray="6 4"
+                    strokeWidth={1 / totalScale}
+                  />
+                )}
+                {laserTrails.map((trail) => {
+                  const head = trail.points[trail.points.length - 1]!;
+                  const d = 'M ' + trail.points.map((p) => p.x + ' ' + p.y).join(' L ');
+                  const opacity =
+                    trail.liftedAt === null
+                      ? 1
+                      : Math.max(0, 1 - (laserFrameNow - trail.liftedAt) / laserDurationMs);
+                  return (
+                    <G key={trail.id} opacity={opacity}>
+                      <Path
+                        d={d}
+                        stroke={trail.color}
+                        strokeWidth={trail.width * 3.2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        fill="none"
+                      />
+                      <Path
+                        d={d}
+                        stroke="#FFF"
+                        strokeWidth={trail.width}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        fill="none"
+                      />
+                      <Circle cx={head.x} cy={head.y} r={trail.width * 1.6} fill={trail.color} />
+                      <Circle cx={head.x} cy={head.y} r={trail.width} fill="#FFF" />
+                    </G>
+                  );
+                })}
                 {livePoints.length > 0 && activeRectRef.current && isPenTool(tool) ? (
                   <Path
                     x={activeRectRef.current.x}
                     y={activeRectRef.current.y}
-                    d={previewOutline
-                      ? outlineToSvgPath(buildVariableWidthOutline(previewPoints, strokeWidth, tool, level <= 0), level > 0)
-                      : buildCenterlineSvgPath(previewPoints, level <= 0)}
+                    d={
+                      previewOutline
+                        ? outlineToSvgPath(
+                            buildVariableWidthOutline(previewPoints, strokeWidth, tool, level <= 0),
+                            level > 0,
+                          )
+                        : buildCenterlineSvgPath(previewPoints, level <= 0)
+                    }
                     fill={previewOutline ? color : 'none'}
                     fillOpacity={TOOL_DEFAULTS[tool].opacity}
                     stroke={previewOutline ? 'none' : color}
@@ -601,14 +755,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 ) : null}
 
                 {eraserPos ? (
-                  <Circle cx={eraserPos.x} cy={eraserPos.y} r={eraserRadius} fill="none" stroke="#E2556E" strokeWidth={1.5} />
+                  <Circle
+                    cx={eraserPos.x}
+                    cy={eraserPos.y}
+                    r={eraserRadius}
+                    fill="none"
+                    stroke="#E2556E"
+                    strokeWidth={1.5}
+                  />
                 ) : null}
               </G>
             </Svg>
           ) : null}
         </div>
         {finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
-          <View pointerEvents="box-none" style={[styles.hintAnchor, {top: offset}]}>
+          <View pointerEvents="box-none" style={[styles.hintAnchor, { top: offset }]}>
             <AddPageFooter
               width={viewport.width}
               controlsBottom={controlsBottom}

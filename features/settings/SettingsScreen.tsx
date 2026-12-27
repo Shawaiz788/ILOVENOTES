@@ -41,6 +41,7 @@ import {
 import { HeartLogo } from '../../ui/components/HeartLogo';
 import { IconButton } from '../../ui/components/IconButton';
 import { PaperPreviewCard } from '../../ui/components/PaperPreviewCard';
+import { ScribbleOptions, LaserOptions } from '../editor/ToolOptions';
 import { StudioSlider } from '../../ui/components/StudioSlider';
 import { useLayout } from '../../ui/responsive/useLayout';
 import { useTheme } from '../../ui/theme/ThemeProvider';
@@ -885,6 +886,7 @@ export function SettingsScreen() {
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
+            <LaserOptions setIsSliding={setIsSliding} />
             <StudioSlider
               label="Laser Pointer Fade Time"
               valueLabel={`${(laserDurationMs / 1000).toFixed(1)}s`}
@@ -904,6 +906,7 @@ export function SettingsScreen() {
               value={scribbleToEraseEnabled}
               onChange={setScribbleToEraseEnabled}
             />
+            <ScribbleOptions setIsSliding={setIsSliding} />
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
             <ToggleRow
               title="Straight-Line Highlighter"

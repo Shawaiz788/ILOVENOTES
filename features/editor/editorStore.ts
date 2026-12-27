@@ -547,7 +547,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         };
       }),
 
-    setEraserRadius: (eraserRadius) => set({ eraserRadius }),
+    setEraserRadius: (eraserRadius) => set({ eraserRadius: Math.max(1, Math.min(200, eraserRadius)) }),
     setEraserHighlighterOnly: (eraserHighlighterOnly) => set({ eraserHighlighterOnly }),
 
     applyFavoritePen: (preset) =>

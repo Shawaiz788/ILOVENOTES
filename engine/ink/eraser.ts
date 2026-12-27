@@ -7,7 +7,12 @@
  */
 
 import type { Stroke, StrokePoint } from '../../data/models/types';
-import { computeStrokeBBox, distanceBetween, perpendicularDistance, type Point2D } from './smoothing';
+import {
+  computeStrokeBBox,
+  distanceBetween,
+  perpendicularDistance,
+  type Point2D,
+} from './smoothing';
 
 export interface EraserOptions {
   radius: number;
@@ -27,12 +32,7 @@ export interface PrecisionEraseResult {
   changed: boolean;
 }
 
-function bboxIntersectsSegment(
-  stroke: Stroke,
-  a: Point2D,
-  b: Point2D,
-  radius: number,
-): boolean {
+function bboxIntersectsSegment(stroke: Stroke, a: Point2D, b: Point2D, radius: number): boolean {
   const segMinX = Math.min(a.x, b.x) - radius;
   const segMaxX = Math.max(a.x, b.x) + radius;
   const segMinY = Math.min(a.y, b.y) - radius;
@@ -83,7 +83,16 @@ export function doesEraserSegmentHitStroke(
   }
 
   for (let i = 0; i < pts.length - 1; i++) {
-    const dist = segmentToSegmentDistance(a, b, pts[i]!, pts[i + 1]!);
+    const c = pts[i]!;
+    const d = pts[i + 1]!;
+    if (
+      Math.max(c.x, d.x) < Math.min(a.x, b.x) - hitThreshold ||
+      Math.min(c.x, d.x) > Math.max(a.x, b.x) + hitThreshold ||
+      Math.max(c.y, d.y) < Math.min(a.y, b.y) - hitThreshold ||
+      Math.min(c.y, d.y) > Math.max(a.y, b.y) + hitThreshold
+    )
+      continue;
+    const dist = segmentToSegmentDistance(a, b, c, d);
     if (dist <= hitThreshold) {
       return true;
     }
@@ -101,7 +110,7 @@ export function applyStrokeEraser(
   b: Point2D,
   options: EraserOptions,
 ): StrokeEraseResult {
-  const remaining: Stroke[] = [];
+  let remaining: Stroke[] | undefined;
   const removedIds: string[] = [];
 
   for (let i = 0; i < strokes.length; i++) {
@@ -109,14 +118,15 @@ export function applyStrokeEraser(
     const eligible = !options.highlighterOnly || stroke.tool === 'highlighter';
 
     if (eligible && doesEraserSegmentHitStroke(stroke, a, b, options.radius)) {
+      remaining ??= strokes.slice(0, i);
       removedIds.push(stroke.id);
     } else {
-      remaining.push(stroke);
+      remaining?.push(stroke);
     }
   }
 
   return {
-    remaining,
+    remaining: remaining ?? strokes,
     removedIds,
     changed: removedIds.length > 0,
   };
@@ -133,7 +143,7 @@ export function applyPrecisionEraser(
   options: EraserOptions,
   idGenerator: () => string,
 ): PrecisionEraseResult {
-  const nextStrokes: Stroke[] = [];
+  let nextStrokes: Stroke[] | undefined;
   const removedIds: string[] = [];
   const addedStrokes: Stroke[] = [];
 
@@ -142,14 +152,15 @@ export function applyPrecisionEraser(
     const eligible = !options.highlighterOnly || stroke.tool === 'highlighter';
 
     if (!eligible || !doesEraserSegmentHitStroke(stroke, a, b, options.radius)) {
-      nextStrokes.push(stroke);
+      nextStrokes?.push(stroke);
       continue;
     }
 
     // Subdivide long segments slightly so precision erasing works cleanly even on straight/simplified strokes
-    const densified = densifyStrokePoints(stroke.points, Math.max(options.radius * 0.6, 4));
+    const densified = densifyStrokePoints(stroke.points, Math.max(options.radius * 0.6, 0.75));
     const eraseThreshold = options.radius + stroke.width * 0.35;
 
+    let removedPoint = false;
     const fragments: StrokePoint[][] = [];
     let currentFragment: StrokePoint[] = [];
 
@@ -157,6 +168,7 @@ export function applyPrecisionEraser(
       const pt = densified[j]!;
       const hit = perpendicularDistance(pt, a, b) <= eraseThreshold;
       if (hit) {
+        removedPoint = true;
         if (currentFragment.length >= 2) {
           fragments.push(currentFragment);
         }
@@ -169,6 +181,11 @@ export function applyPrecisionEraser(
       fragments.push(currentFragment);
     }
 
+    if (!removedPoint) {
+      nextStrokes?.push(stroke);
+      continue;
+    }
+    nextStrokes ??= strokes.slice(0, i);
     removedIds.push(stroke.id);
     for (const fragment of fragments) {
       const subStroke: Stroke = {
@@ -184,7 +201,7 @@ export function applyPrecisionEraser(
   }
 
   return {
-    nextStrokes,
+    nextStrokes: nextStrokes ?? strokes,
     removedIds,
     addedStrokes,
     changed: removedIds.length > 0,

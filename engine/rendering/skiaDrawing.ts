@@ -346,6 +346,11 @@ function deterministicHash(seed: string, idx: number): number {
   return ((h >>> 0) % 10000) / 10000;
 }
 
+// Erasing replaces only the affected strokes. Reuse geometry for unchanged
+// immutable strokes without retaining pages after their contents are evicted.
+type CachedPath = ReturnType<typeof Skia.Path.MakeFromSVGString>;
+const strokePaths = new WeakMap<Stroke, { center?: CachedPath; outline?: CachedPath }>();
+
 function drawCommittedStroke(
   canvas: SkCanvas,
   stroke: Stroke,
@@ -364,8 +369,17 @@ function drawCommittedStroke(
   const paper = getEffectivePaperPalette(page.background, smartDarkActive);
 
   const isRawStroke = stroke.raw === true;
-  const centerSvg = buildCenterlineSvgPath(stroke.points, isRawStroke);
-  const centerPath = centerSvg ? Skia.Path.MakeFromSVGString(centerSvg) : null;
+  let paths = strokePaths.get(stroke);
+  if (!paths) {
+    paths = {};
+    strokePaths.set(stroke, paths);
+  }
+  const outlined = usesPenOutline(stroke);
+  if (paths.center === undefined && (!outlined || ['dotted','dashed','neon','outline','shadow'].includes(effect))) {
+    const svg = buildCenterlineSvgPath(stroke.points, isRawStroke);
+    paths.center = svg ? Skia.Path.MakeFromSVGString(svg) : null;
+  }
+  const centerPath = paths.center;
 
   const b = stroke.bbox;
   const spanW = Math.max(b.maxX - b.minX, 36);
@@ -508,13 +522,15 @@ function drawCommittedStroke(
     paint.setBlendMode(stroke.blendMode === 'multiply' ? BlendMode.Multiply : BlendMode.SrcOver);
   }
 
-  if (usesPenOutline(stroke)) {
-    const outline = buildVariableWidthOutline(
-      stroke.points, stroke.width, stroke.tool, isRawStroke, stroke.nibVersion === 2,
-    );
-    const svg = outlineToSvgPath(outline, !isRawStroke);
-    if (!svg) return;
-    const skPath = Skia.Path.MakeFromSVGString(svg);
+  if (outlined) {
+    if (paths.outline === undefined) {
+      const outline = buildVariableWidthOutline(
+        stroke.points, stroke.width, stroke.tool, isRawStroke, stroke.nibVersion === 2,
+      );
+      const svg = outlineToSvgPath(outline, !isRawStroke);
+      paths.outline = svg ? Skia.Path.MakeFromSVGString(svg) : null;
+    }
+    const skPath = paths.outline;
     if (!skPath) return;
 
     paint.setStyle(PaintStyle.Fill);

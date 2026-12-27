@@ -45,6 +45,7 @@ import {
 } from '../../engine/ink/smoothing';
 import { ColorPickerPanel } from '../../ui/components/ColorPickerPanel';
 import { IconButton } from '../../ui/components/IconButton';
+import { ScribbleOptions, LaserOptions, LassoOptions } from './ToolOptions';
 import { StudioSlider } from '../../ui/components/StudioSlider';
 import {
   HighlighterNibIcon,
@@ -407,7 +408,9 @@ export function EditorToolbar({
   const insets = useSafeAreaInsets();
   const selectedTool = { borderWidth: 0, backgroundColor: palette.accentSoft };
   const group = [styles.group, { backgroundColor: palette.group }];
-  const [popover, setPopover] = useState<'pen' | 'highlighter' | 'eraser' | 'laser' | null>(null);
+  const [popover, setPopover] = useState<
+    'pen' | 'highlighter' | 'eraser' | 'laser' | 'lasso' | null
+  >(null);
   const [showColorWheel, setShowColorWheel] = useState(false);
   const [isSliding, setIsSliding] = useState(false);
 
@@ -430,6 +433,7 @@ export function EditorToolbar({
   const {
     stabilizerLevel,
     holdToSnapDelayMs,
+    laserWidth,
     laserColor,
     laserDurationMs,
     stylusOnlyMode,
@@ -614,10 +618,13 @@ export function EditorToolbar({
               active={isLassoActive}
               style={isLassoActive ? selectedTool : undefined}
               onPress={() => {
-                setActiveTool('lasso');
-                setPopover(null);
+                if (isLassoActive) setPopover('lasso');
+                else {
+                  setActiveTool('lasso');
+                  setPopover(null);
+                }
               }}
-              accessibilityLabel="Lasso selection tool"
+              accessibilityLabel="Lasso selection tool (tap again to choose shape)"
               icon={
                 <LassoLoopIcon
                   size={20}
@@ -833,6 +840,7 @@ export function EditorToolbar({
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
+              {popover === 'lasso' && <LassoOptions />}
               {popover === 'pen' ? (
                 <View>
                   {/* Live Calligraphic & Fancy Ink Preview Banner */}
@@ -1316,6 +1324,7 @@ export function EditorToolbar({
                     />
                   </View>
 
+                  <ScribbleOptions setIsSliding={setIsSliding} />
                   {/* Save to Global Favorite Pens Dock */}
                   <Pressable
                     onPress={() => {
@@ -1584,8 +1593,8 @@ export function EditorToolbar({
                   <View style={{ marginTop: spacing.xs }}>
                     <StudioSlider
                       label=""
-                      min={6}
-                      max={44}
+                      min={1}
+                      max={200}
                       step={1}
                       value={eraserRadius}
                       onChange={(v) => setEraserRadius(Math.round(v))}
@@ -1632,7 +1641,7 @@ export function EditorToolbar({
                         d="M 22 28 C 72 8, 128 40, 184 22 C 224 10, 256 26, 282 18"
                         fill="none"
                         stroke={laserColor}
-                        strokeWidth={14}
+                        strokeWidth={laserWidth * 4}
                         strokeOpacity={0.22}
                         strokeLinecap="round"
                       />
@@ -1640,7 +1649,7 @@ export function EditorToolbar({
                         d="M 22 28 C 72 8, 128 40, 184 22 C 224 10, 256 26, 282 18"
                         fill="none"
                         stroke={laserColor}
-                        strokeWidth={6}
+                        strokeWidth={laserWidth * 1.8}
                         strokeOpacity={0.62}
                         strokeLinecap="round"
                       />
@@ -1648,11 +1657,17 @@ export function EditorToolbar({
                         d="M 22 28 C 72 8, 128 40, 184 22 C 224 10, 256 26, 282 18"
                         fill="none"
                         stroke="#FFFFFF"
-                        strokeWidth={2.2}
+                        strokeWidth={laserWidth * 0.65}
                         strokeLinecap="round"
                       />
-                      <SvgCircle cx={282} cy={18} r={5.5} fill={laserColor} opacity={0.5} />
-                      <SvgCircle cx={282} cy={18} r={2.6} fill="#FFFFFF" />
+                      <SvgCircle
+                        cx={282}
+                        cy={18}
+                        r={laserWidth * 1.6}
+                        fill={laserColor}
+                        opacity={0.5}
+                      />
+                      <SvgCircle cx={282} cy={18} r={laserWidth * 0.76} fill="#FFFFFF" />
                     </Svg>
                     <View style={styles.laserBadge}>
                       <Text style={styles.laserBadgeText}>
@@ -1661,6 +1676,7 @@ export function EditorToolbar({
                     </View>
                   </View>
 
+                  <LaserOptions setIsSliding={setIsSliding} />
                   <Text style={[styles.popLabel, { color: palette.textSecondary }]}>
                     LASER POINTER COLOR
                   </Text>

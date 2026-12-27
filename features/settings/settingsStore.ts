@@ -1,3 +1,5 @@
+import type { ScribbleMode } from '../../engine/ink/scribbleDetector';
+import type { LassoMode } from '../../engine/ink/toolOptions';
 /**
  * Global application settings, favorite pens, dock position, and feature-flag
  * store for "I Love Notes". Persisted automatically to SQLite `app_meta` so
@@ -17,12 +19,7 @@ import type {
   PenToolType,
   ViewMode,
 } from '../../data/models/types';
-import type {
-  AccentColorId,
-  DeskToneId,
-  ThemeMode,
-  ToolbarPlacement,
-} from '../../ui/theme/tokens';
+import type { AccentColorId, DeskToneId, ThemeMode, ToolbarPlacement } from '../../ui/theme/tokens';
 
 const SETTINGS_KEY = 'user_settings_v2';
 
@@ -56,6 +53,11 @@ interface PersistedSettingsPayload {
   stabilizerLevel: number;
   holdToSmoothEnabled: boolean;
   holdToSnapDelayMs: number;
+  scribbleMode: ScribbleMode;
+  scribbleRadius: number;
+  lassoMode: LassoMode;
+  laserWidth: number;
+  laserFadeAfterLift: boolean;
   laserColor: string;
   laserDurationMs: number;
   scribbleToEraseEnabled: boolean;
@@ -87,6 +89,11 @@ export interface SettingsState extends PersistedSettingsPayload {
   setStabilizerLevel: (level: number) => void;
   setHoldToSmoothEnabled: (enabled: boolean) => void;
   setHoldToSnapDelayMs: (ms: number) => void;
+  setScribbleMode: (value: ScribbleMode) => void;
+  setScribbleRadius: (value: number) => void;
+  setLassoMode: (value: LassoMode) => void;
+  setLaserWidth: (value: number) => void;
+  setLaserFadeAfterLift: (value: boolean) => void;
   setLaserColor: (color: string) => void;
   setLaserDurationMs: (ms: number) => void;
   setScribbleToEraseEnabled: (enabled: boolean) => void;
@@ -123,6 +130,11 @@ export const DEFAULT_SETTINGS_PAYLOAD: PersistedSettingsPayload = {
   stabilizerLevel: 35,
   holdToSmoothEnabled: true,
   holdToSnapDelayMs: 460,
+  scribbleMode: 'majority',
+  scribbleRadius: 5,
+  lassoMode: 'freehand',
+  laserWidth: 3.4,
+  laserFadeAfterLift: false,
   laserColor: '#FF2E54',
   laserDurationMs: 900,
   scribbleToEraseEnabled: true,
@@ -151,6 +163,11 @@ function extractPersisted(state: SettingsState): PersistedSettingsPayload {
     stabilizerLevel: state.stabilizerLevel,
     holdToSmoothEnabled: state.holdToSmoothEnabled,
     holdToSnapDelayMs: state.holdToSnapDelayMs,
+    scribbleMode: state.scribbleMode,
+    scribbleRadius: state.scribbleRadius,
+    lassoMode: state.lassoMode,
+    laserWidth: state.laserWidth,
+    laserFadeAfterLift: state.laserFadeAfterLift,
     laserColor: state.laserColor,
     laserDurationMs: state.laserDurationMs,
     scribbleToEraseEnabled: state.scribbleToEraseEnabled,
@@ -197,6 +214,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     stabilizerLevel: 35,
     holdToSmoothEnabled: true,
     holdToSnapDelayMs: 460,
+    scribbleMode: 'majority',
+    scribbleRadius: 5,
+    lassoMode: 'freehand',
+    laserWidth: 3.4,
+    laserFadeAfterLift: false,
     laserColor: '#FF2E54',
     laserDurationMs: 900,
     scribbleToEraseEnabled: true,
@@ -277,6 +299,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
       const clamped = ms <= 0 ? 0 : Math.max(180, Math.min(1000, Math.round(ms)));
       update({ holdToSnapDelayMs: clamped, holdToSmoothEnabled: clamped > 0 });
     },
+    setScribbleMode: (scribbleMode) => update({ scribbleMode }),
+    setScribbleRadius: (scribbleRadius) =>
+      update({ scribbleRadius: Math.max(1, Math.min(20, scribbleRadius)) }),
+    setLassoMode: (lassoMode) => update({ lassoMode }),
+    setLaserWidth: (laserWidth) => update({ laserWidth: Math.max(1, Math.min(16, laserWidth)) }),
+    setLaserFadeAfterLift: (laserFadeAfterLift) => update({ laserFadeAfterLift }),
     setLaserColor: (laserColor) => update({ laserColor }),
     setLaserDurationMs: (ms) =>
       update({ laserDurationMs: Math.max(400, Math.min(2000, Math.round(ms))) }),
@@ -305,7 +333,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
         return false;
       }
 
-      const fxTag = normEffect !== 'solid' ? ` ${normEffect[0]!.toUpperCase()}${normEffect.slice(1)}` : '';
+      const fxTag =
+        normEffect !== 'solid' ? ` ${normEffect[0]!.toUpperCase()}${normEffect.slice(1)}` : '';
       const preset: FavoritePenPreset = {
         id: createId('fav'),
         label: label ?? `${tool[0]!.toUpperCase()}${tool.slice(1)}${fxTag} ${normWidth.toFixed(1)}`,
