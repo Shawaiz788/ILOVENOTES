@@ -78,7 +78,7 @@ interface EditorToolbarProps {
   onToggleRuler: () => void;
   onInsertShape: () => void;
   onInsertSticker: () => void;
-  onInsertImage: () => void;
+  onInsertImage: (anchor: {x:number;top:number;bottom:number}) => void;
   onInsertTable: () => void;
   onToggleStylusOnly?: (nextValue: boolean) => void;
   onFavoritePinResult?: (added: boolean) => void;
@@ -404,6 +404,7 @@ export function EditorToolbar({
   onToggleStylusOnly,
   onFavoritePinResult,
 }: EditorToolbarProps) {
+  const imageAnchor = React.useRef<React.ComponentRef<typeof View>>(null);
   const palette = editorPalette(useTheme().palette);
   const insets = useSafeAreaInsets();
   const selectedTool = { borderWidth: 0, backgroundColor: palette.accentSoft };
@@ -679,15 +680,19 @@ export function EditorToolbar({
               accessibilityLabel={rulerVisible ? 'Hide ruler' : 'Show magnetic ruler'}
               icon={<Ruler size={19} color={rulerVisible ? palette.accent : palette.textPrimary} />}
             />
-            <IconButton
-              testID="tool-image"
-              onPress={() => {
-                setPopover(null);
-                onInsertImage();
-              }}
-              accessibilityLabel="Insert image"
-              icon={<ImagePlus size={19} color={palette.textPrimary} />}
-            />
+            <View ref={imageAnchor} collapsable={false}>
+              <IconButton
+                testID="tool-image"
+                onPress={() => {
+                  setPopover(null);
+                  imageAnchor.current?.measureInWindow((x, y, w, h) =>
+                    onInsertImage({ x: x + w / 2, top: y, bottom: y + h }),
+                  );
+                }}
+                accessibilityLabel="Insert image"
+                icon={<ImagePlus size={19} color={palette.textPrimary} />}
+              />
+            </View>
             <IconButton
               testID="tool-table"
               onPress={() => {

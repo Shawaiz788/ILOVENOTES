@@ -6,24 +6,9 @@
  */
 
 import React from 'react';
-import {
-  FlatList,
-  Image,
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { FlatList, Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Rect } from 'react-native-svg';
-import {
-  ArrowDown,
-  ArrowUp,
-  Copy,
-  Plus,
-  Trash2,
-  X,
-} from 'lucide-react-native';
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2, X } from 'lucide-react-native';
 import type { PageMetadata } from '../../data/models/types';
 import { AppButton } from '../../ui/components/AppButton';
 import { IconButton } from '../../ui/components/IconButton';
@@ -54,7 +39,7 @@ interface PageThumbnailsPanelProps {
 export function PageThumbnailsPanel({
   visible,
   mode,
-  width = 212,
+  width = 168,
   pages,
   currentPageIndex,
   onSelectPage,
@@ -78,8 +63,8 @@ export function PageThumbnailsPanel({
           styles.thumbCard,
           mode === 'sheet' && styles.thumbCardGrid,
           {
-            backgroundColor: active ? palette.accentSoft : palette.bgSurface,
-            borderColor: active ? palette.accent : palette.borderSubtle,
+            backgroundColor: active ? palette.accentSoft : 'transparent',
+            borderColor: 'transparent',
           },
         ]}
       >
@@ -113,35 +98,83 @@ export function PageThumbnailsPanel({
               </View>
             </>
           ) : (
-            <Svg
-              width="100%"
-              height="100%"
-              viewBox="0 0 100 130"
-              style={StyleSheet.absoluteFill}
-            >
+            <Svg width="100%" height="100%" viewBox="0 0 100 130" style={StyleSheet.absoluteFill}>
               {item.templateId === 'lined' ? (
                 <>
-                  <Line x1={16} y1={8} x2={16} y2={122} stroke={paper.marginColor} strokeWidth={0.9} />
+                  <Line
+                    x1={16}
+                    y1={8}
+                    x2={16}
+                    y2={122}
+                    stroke={paper.marginColor}
+                    strokeWidth={0.9}
+                  />
                   {[22, 36, 50, 64, 78, 92, 106, 120].map((y) => (
-                    <Line key={y} x1={6} y1={y} x2={94} y2={y} stroke={paper.lineColor} strokeWidth={0.8} />
+                    <Line
+                      key={y}
+                      x1={6}
+                      y1={y}
+                      x2={94}
+                      y2={y}
+                      stroke={paper.lineColor}
+                      strokeWidth={0.8}
+                    />
                   ))}
                 </>
               ) : item.templateId === 'cornell' ? (
                 <>
                   <Line x1={6} y1={22} x2={94} y2={22} stroke={paper.marginColor} strokeWidth={1} />
-                  <Line x1={30} y1={22} x2={30} y2={106} stroke={paper.marginColor} strokeWidth={1} />
-                  <Line x1={6} y1={106} x2={94} y2={106} stroke={paper.marginColor} strokeWidth={1} />
+                  <Line
+                    x1={30}
+                    y1={22}
+                    x2={30}
+                    y2={106}
+                    stroke={paper.marginColor}
+                    strokeWidth={1}
+                  />
+                  <Line
+                    x1={6}
+                    y1={106}
+                    x2={94}
+                    y2={106}
+                    stroke={paper.marginColor}
+                    strokeWidth={1}
+                  />
                   {[36, 50, 64, 78, 92].map((y) => (
-                    <Line key={y} x1={34} y1={y} x2={94} y2={y} stroke={paper.lineColor} strokeWidth={0.8} />
+                    <Line
+                      key={y}
+                      x1={34}
+                      y1={y}
+                      x2={94}
+                      y2={y}
+                      stroke={paper.lineColor}
+                      strokeWidth={0.8}
+                    />
                   ))}
                 </>
               ) : item.templateId === 'grid' ? (
                 <>
                   {[16, 32, 48, 64, 80].map((x) => (
-                    <Line key={`gx_${x}`} x1={x} y1={6} x2={x} y2={124} stroke={paper.lineColor} strokeWidth={0.7} />
+                    <Line
+                      key={`gx_${x}`}
+                      x1={x}
+                      y1={6}
+                      x2={x}
+                      y2={124}
+                      stroke={paper.lineColor}
+                      strokeWidth={0.7}
+                    />
                   ))}
                   {[18, 34, 50, 66, 82, 98, 114].map((y) => (
-                    <Line key={`gy_${y}`} x1={6} y1={y} x2={94} y2={y} stroke={paper.lineColor} strokeWidth={0.7} />
+                    <Line
+                      key={`gy_${y}`}
+                      x1={6}
+                      y1={y}
+                      x2={94}
+                      y2={y}
+                      stroke={paper.lineColor}
+                      strokeWidth={0.7}
+                    />
                   ))}
                 </>
               ) : item.templateId === 'dotted' ? (
@@ -163,18 +196,35 @@ export function PageThumbnailsPanel({
                       stroke={paper.marginColor}
                       strokeWidth={0.9}
                     />
-                    <Line x1={25} y1={y} x2={90} y2={y} stroke={paper.lineColor} strokeWidth={0.85} />
+                    <Line
+                      x1={25}
+                      y1={y}
+                      x2={90}
+                      y2={y}
+                      stroke={paper.lineColor}
+                      strokeWidth={0.85}
+                    />
                   </React.Fragment>
                 ))
               ) : null}
             </Svg>
           )}
 
-          <View style={[styles.pageNumPill, { backgroundColor: active ? palette.accent : 'rgba(26,27,32,0.7)' }]}>
+          <View
+            style={[
+              styles.pageNumPill,
+              { backgroundColor: active ? palette.accent : 'rgba(26,27,32,0.7)' },
+            ]}
+          >
             <Text style={styles.pageNumText}>{index + 1}</Text>
           </View>
           {item.strokeCount > 0 ? (
-            <Text style={[styles.strokeBadge, { color: item.pdfImagePath ? '#FFFFFF' : paper.defaultInk }]}>
+            <Text
+              style={[
+                styles.strokeBadge,
+                { color: item.pdfImagePath ? '#FFFFFF' : paper.defaultInk },
+              ]}
+            >
               {item.strokeCount} ink
             </Text>
           ) : null}
@@ -184,7 +234,7 @@ export function PageThumbnailsPanel({
         <View style={styles.cardActions}>
           <Pressable
             disabled={index === 0}
-            hitSlop={4}
+
             onPress={() => onMovePage(index, index - 1)}
             accessibilityLabel={`Move page ${index + 1} earlier`}
             style={[styles.miniBtn, { opacity: index === 0 ? 0.3 : 1 }]}
@@ -193,7 +243,7 @@ export function PageThumbnailsPanel({
           </Pressable>
           <Pressable
             disabled={index === pages.length - 1}
-            hitSlop={4}
+
             onPress={() => onMovePage(index, index + 1)}
             accessibilityLabel={`Move page ${index + 1} later`}
             style={[styles.miniBtn, { opacity: index === pages.length - 1 ? 0.3 : 1 }]}
@@ -201,7 +251,6 @@ export function PageThumbnailsPanel({
             <ArrowDown size={15} color={palette.textSecondary} />
           </Pressable>
           <Pressable
-            hitSlop={4}
             onPress={() => onDuplicatePage(index)}
             accessibilityLabel={`Duplicate page ${index + 1}`}
             style={styles.miniBtn}
@@ -210,7 +259,7 @@ export function PageThumbnailsPanel({
           </Pressable>
           <Pressable
             disabled={pages.length <= 1}
-            hitSlop={4}
+
             onPress={() => onDeletePage(item.id)}
             accessibilityLabel={`Delete page ${index + 1}`}
             style={[styles.miniBtn, { opacity: pages.length <= 1 ? 0.3 : 1 }]}
@@ -225,10 +274,10 @@ export function PageThumbnailsPanel({
   const panelBody = (
     <View
       style={[
-        styles.panel,
         mode === 'side-panel'
           ? {
               width,
+              flexShrink: 0,
               backgroundColor: palette.bgSidebar,
               borderRightColor: palette.borderSubtle,
               borderRightWidth: StyleSheet.hairlineWidth,
@@ -241,7 +290,7 @@ export function PageThumbnailsPanel({
       ]}
     >
       <View style={[styles.header, { borderBottomColor: palette.borderSubtle }]}>
-        <Text style={[styles.title, { color: palette.textPrimary }]}>
+        <Text style={[styles.title, { flexShrink: 1, color: palette.textPrimary }]}>
           Pages ({pages.length})
         </Text>
         <IconButton
@@ -252,6 +301,7 @@ export function PageThumbnailsPanel({
       </View>
 
       <FlatList
+        style={{ flex: 1 }}
         data={pages}
         keyExtractor={(p) => p.id}
         numColumns={mode === 'sheet' ? 2 : 1}
@@ -294,9 +344,6 @@ export function PageThumbnailsPanel({
 }
 
 const styles = StyleSheet.create({
-  panel: {
-    flex: 1,
-  },
   sheetBackdrop: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -342,6 +389,8 @@ const styles = StyleSheet.create({
   pagePreview: {
     width: '100%',
     maxHeight: 150,
+    alignSelf: 'center',
+    maxWidth: 116,
     borderRadius: radii.xs,
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.xs,
@@ -404,8 +453,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   miniBtn: {
-    minWidth: 34,
-    minHeight: 34,
+    flex: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.sm,

@@ -48,3 +48,12 @@ test('ignores unsupported files, invalid URLs and remote file hosts, preserving 
   }
   expect(useIncomingPdfs.getState()).toHaveLength(0);
 });
+
+test('choosing a destination only consumes the file shown in the folder picker', async () => {
+  deliver(url);
+  deliver('file:///tmp/Second.pdf');
+  const open = jest.fn();
+  await drainIncomingPdfs(open, jest.fn(), 1);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(useIncomingPdfs.getState().map(item => item.name)).toEqual(['Second.pdf']);
+});

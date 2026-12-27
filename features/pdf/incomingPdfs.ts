@@ -29,11 +29,12 @@ let busy = false;
 export async function drainIncomingPdfs(
   open: (pdf: IncomingPdf) => Promise<void>,
   failed: (name: string) => void,
+  limit = Infinity,
 ): Promise<void> {
   if (busy) return;
   busy = true;
   try {
-    while (useIncomingPdfs.getState().length) {
+    while (useIncomingPdfs.getState().length && limit-- > 0) {
       const pdf = useIncomingPdfs.getState()[0]!;
       try {
         await open(pdf);

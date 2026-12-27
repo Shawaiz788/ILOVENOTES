@@ -2,6 +2,7 @@ import {
   computeCameraBounds,
   constrainPageX,
   computeMultiPageLayout,
+  pageFitScale,
   computePinchCameraUpdate,
   findPageAtWorldPoint,
   PAGE_GAP,
@@ -423,4 +424,20 @@ describe('Zoomed-In Corner Centering Bounds & Theme Accent Builder', () => {
     expect(lightSage.mode).toBe('light');
     expect(darkCobalt.mode).toBe('dark');
   });
+});
+
+test('inserting in a long mixed-size horizontal PDF keeps the camera on the new page', () => {
+  const pages = Array.from({length: 50}, (_, i) => makePage(String(i), i));
+  const viewport = {width: 1024, height: 768};
+  const scale = pageFitScale(pages, 36, 'horizontal', viewport);
+  const blank = {...makePage('blank', 37), width: 1200, height: 1600};
+  pages.splice(37, 0, blank);
+  const {rects} = computeMultiPageLayout(pages, 'horizontal', 37);
+  const target = rects[37]!;
+  const panX = viewport.width / 2 - (target.x + target.width / 2) * scale;
+  for (const index of [36, 37, 38]) {
+    const fit = pageFitScale(pages, index, 'horizontal', viewport);
+    const x = (viewport.width / 2 - panX) / fit;
+    expect(findPageAtWorldPoint(x, target.y + 100, rects)?.rect.pageId).toBe('blank');
+  }
 });

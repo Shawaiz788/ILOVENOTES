@@ -489,10 +489,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (index < 0 || index >= pages.length) return;
       await get().flushSaveNow();
       const target = pages[index]!;
+      if (get().pages[index]?.id !== target.id) return;
       set({ currentPageIndex: index, lassoSelection: null, selectedObject: null });
       get().prefetchPages(index, index);
       await get().ensurePageLoaded(target.id);
-      syncHistoryFlags(target.id);
+      const state = get();
+      if (state.pages[state.currentPageIndex]?.id === target.id) syncHistoryFlags(target.id);
     },
 
     setCurrentPageIndexPassive: (index) => {
@@ -1177,6 +1179,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const isPdfPage = Boolean(currentPage?.pdfSourcePath);
       const added = await notesDb.addPage(notebook.id, {
         afterIndex: currentPageIndex,
+        width: currentPage?.width,
+        height: currentPage?.height,
         templateId: isPdfPage
           ? notebook.defaultTemplateId
           : (currentPage?.templateId ?? notebook.defaultTemplateId),
@@ -1186,7 +1190,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         paperSize: currentPage?.paperSize ?? notebook.paperSize,
       });
 
-      const refreshed = await notesDb.listPages(notebook.id);
+      const refreshed = normalizeAndValidatePages(await notesDb.listPages(notebook.id));
       const nextIdx = refreshed.findIndex((p) => p.id === added.id);
       set((state) => ({
         pages: refreshed,
@@ -1218,7 +1222,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         paperSize: lastPage?.paperSize ?? notebook.paperSize,
       });
 
-      const refreshed = await notesDb.listPages(notebook.id);
+      const refreshed = normalizeAndValidatePages(await notesDb.listPages(notebook.id));
       set((state) => ({
         pages: refreshed,
         currentPageIndex: refreshed.length - 1,
@@ -1279,7 +1283,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (!copy) return;
 
       const content = await loadPageContent(copy.id);
-      const refreshed = await notesDb.listPages(notebook.id);
+      const refreshed = normalizeAndValidatePages(await notesDb.listPages(notebook.id));
       const nextIdx = refreshed.findIndex((p) => p.id === copy.id);
 
       set((state) => ({
@@ -1299,7 +1303,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       await notesDb.deletePage(pageId);
       historyByPage.delete(pageId);
 
-      const refreshed = await notesDb.listPages(notebook.id);
+      const refreshed = normalizeAndValidatePages(await notesDb.listPages(notebook.id));
       const nextIdx = Math.min(currentPageIndex, Math.max(refreshed.length - 1, 0));
       const target = refreshed[nextIdx];
       if (target && !get().loadedPageIds[target.id]) {

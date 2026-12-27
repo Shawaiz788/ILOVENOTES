@@ -130,29 +130,44 @@ export function LibraryScreen() {
   const [importingPdf, setImportingPdf] = useState(false);
 
   const pendingPdf = useIncomingPdfs((queue) => queue[0]);
-  const hasIncoming = Boolean(pendingPdf);
-
+  const [focused, setFocused] = useState(false);
+  const [openingFile, setOpeningFile] = useState(false);
+  const importingRef = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      if (!isInitialized || !hasIncoming || importingPdf) return;
-      let lastId: string | undefined;
-      void drainIncomingPdfs(
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+
+  const chooseDestination = async (folderId: string | null | undefined) => {
+    if (importingRef.current || !pendingPdf) return;
+    importingRef.current = true;
+    setOpeningFile(true);
+    let lastId: string | undefined;
+    try {
+      await drainIncomingPdfs(
         async ({ uri, name }) => {
-          const notebook = await importIncomingPdf(uri, name);
+          if (folderId === undefined) return; // Cancel just this incoming file.
+          const notebook = await importIncomingPdf(uri, name, folderId);
           lastId = notebook.id;
         },
         (name) =>
           Alert.alert(
             'Could not open PDF',
-            `Check that “${name}” is available, readable and not password protected.`,
+            'Check that "' + name + '" is readable and not password protected.',
           ),
-      ).then(() => {
-        if (!lastId) return;
+        1,
+      );
+      if (lastId) {
         void refresh();
-        router.push(`/editor/${lastId}`);
-      });
-    }, [hasIncoming, importingPdf, isInitialized, refresh, router]),
-  );
+        if (!useIncomingPdfs.getState().length) router.push(`/editor/${lastId}`);
+      }
+    } finally {
+      importingRef.current = false;
+      setOpeningFile(false);
+    }
+  };
 
   const handleImportPdf = async () => {
     if (importingPdf) return;
@@ -607,17 +622,77 @@ export function LibraryScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bgCanvas }]}>
-      {pendingPdf && !importingPdf && (
-        <Modal transparent animationType="fade" visible>
+      {pendingPdf && focused && isInitialized && !importingPdf && (
+        <Modal
+          transparent
+          animationType="fade"
+          visible
+          onRequestClose={() => void chooseDestination(undefined)}
+        >
           <View style={styles.importOverlay}>
-            <View style={[styles.importPanel, { backgroundColor: palette.bgSurface }]}>
-              <ActivityIndicator size="large" color={palette.accent} />
-              <Text style={{ color: palette.textPrimary, fontWeight: typography.weight.semibold }}>
-                Importing PDF…
+            <View
+              style={[
+                styles.importPanel,
+                { width: 380, maxHeight: '80%', backgroundColor: palette.bgSurface },
+              ]}
+            >
+              <Text
+                style={{
+                  color: palette.textPrimary,
+                  fontWeight: typography.weight.semibold,
+                  fontSize: 18,
+                }}
+              >
+                {openingFile ? 'Importing PDF' : 'Choose a folder'}
               </Text>
               <Text numberOfLines={2} style={{ color: palette.textSecondary }}>
                 {pendingPdf.name}
               </Text>
+              {openingFile ? (
+                <ActivityIndicator color={palette.accent} />
+              ) : (
+                <>
+                  <FlatList
+                    style={{ width: '100%', flexGrow: 0 }}
+                    data={[null, ...folders]}
+                    keyExtractor={(item) => item?.id ?? 'root'}
+                    renderItem={({ item }) => {
+                      const path = [];
+                      let folder = item;
+                      while (folder && path.length < folders.length) {
+                        path.unshift(folder.name);
+                        const parent = folder.parentId;
+                        folder = folders.find((f) => f.id === parent) ?? null;
+                      }
+                      return (
+                        <Pressable
+                          onPress={() => void chooseDestination(item?.id ?? null)}
+                          style={({ pressed }) => ({
+                            minHeight: 48,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 10,
+                            paddingHorizontal: 10,
+                            borderRadius: 12,
+                            backgroundColor: pressed ? palette.accentSoft : 'transparent',
+                          })}
+                        >
+                          <FolderIcon size={18} color={palette.accent} />
+                          <Text style={{ color: palette.textPrimary, flex: 1 }}>
+                            {path.join(' / ') || 'All notes (no folder)'}
+                          </Text>
+                        </Pressable>
+                      );
+                    }}
+                  />
+                  <Pressable
+                    style={{ minHeight: 44, justifyContent: 'center' }}
+                    onPress={() => void chooseDestination(undefined)}
+                  >
+                    <Text style={{ color: palette.accent }}>Cancel</Text>
+                  </Pressable>
+                </>
+              )}
             </View>
           </View>
         </Modal>

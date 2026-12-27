@@ -21,6 +21,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { PhotoMenu, type PhotoAnchor } from './PhotoMenu';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -348,11 +349,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           return;
         }
 
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) {
-          Alert.alert('Photos Permission', 'Please allow photo library access in Settings.');
-          return;
-        }
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
           quality: 0.85,
@@ -374,23 +370,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     [addImageObject, showToast],
   );
 
-  const handleInsertImagePrompt = useCallback(() => {
-    Alert.alert('Insert Image', 'Choose where to pick your image from:', [
-      {
-        text: 'Photo Library',
-        onPress: () => {
-          void handlePickImageFromSource('library');
-        },
-      },
-      {
-        text: 'Take Photo',
-        onPress: () => {
-          void handlePickImageFromSource('camera');
-        },
-      },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
-  }, [handlePickImageFromSource]);
+  const [photoAnchor, setPhotoAnchor] = useState<PhotoAnchor | null>(null);
 
   const handleToggleRuler = useCallback(() => {
     setRulerState((prev) => {
@@ -417,8 +397,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       const count = await appendImportedPdfPages(true);
       if (count > 0) {
         setOptionsOpen(false);
-        const idx = useEditorStore.getState().currentPageIndex;
-        setTimeout(() => canvasRef.current?.scrollToPage(idx), 80);
         showToast(`Imported ${count} PDF ${count === 1 ? 'page' : 'pages'}`);
       }
     } catch (err) {
@@ -431,7 +409,29 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     }
   }, [importingPdf, appendImportedPdfPages, showToast, setOptionsOpen]);
 
+  const navigateToPage = async (index: number) => {
+    const id = pages[index]?.id;
+    if (!id) return;
+    await selectPage(index);
+    // Loading an uncached PDF can finish after another selection or insert.
+    const state = useEditorStore.getState();
+    if (state.currentPageIndex === index && state.pages[index]?.id === id) {
+      canvasRef.current?.scrollToPage(index);
+    }
+  };
+
   const addingPageRef = useRef(false);
+  const insertPage = async () => {
+    if (addingPageRef.current) return;
+    addingPageRef.current = true;
+    try {
+      await addPageAfterCurrent();
+    } catch {
+      showToast('Could not insert a page. Please try again.');
+    } finally {
+      addingPageRef.current = false;
+    }
+  };
   const handlePullAddPage = useCallback(async () => {
     if (addingPageRef.current) return;
     addingPageRef.current = true;
@@ -439,7 +439,6 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       const added = await appendNewPage();
       if (added) {
         const nextIdx = useEditorStore.getState().pages.length - 1;
-        setTimeout(() => canvasRef.current?.scrollToPage(nextIdx), 60);
         showToast(`Added Page ${nextIdx + 1}`);
       }
     } catch {
@@ -691,7 +690,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           onToggleRuler={handleToggleRuler}
           onInsertShape={() => setShapeStudioMode('insert')}
           onInsertSticker={() => setStickerModalOpen(true)}
-          onInsertImage={handleInsertImagePrompt}
+          onInsertImage={setPhotoAnchor}
           onInsertTable={() => setInsertTableOpen(true)}
           onToggleStylusOnly={(isPenOnly) =>
             showToast(
@@ -714,15 +713,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             pages={pages}
             currentPageIndex={currentPageIndex}
             onSelectPage={(idx) => {
-              void selectPage(idx).then(() => canvasRef.current?.scrollToPage(idx));
+              void navigateToPage(idx);
             }}
             onAddPage={() => {
-              void addPageAfterCurrent().then((added) => {
-                if (added) {
-                  const idx = useEditorStore.getState().currentPageIndex;
-                  setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
-                }
-              });
+              void insertPage();
             }}
             onDuplicatePage={(idx) => {
               void selectPage(idx).then(() => duplicateCurrentPage());
@@ -1106,7 +1100,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                       onPress={() => {
                         void hapticSelection();
                         const prev = currentPageIndex - 1;
-                        void selectPage(prev).then(() => canvasRef.current?.scrollToPage(prev));
+                        void navigateToPage(prev);
                       }}
                       accessibilityLabel="Previous page"
                       style={[styles.hudBtn, { opacity: currentPageIndex === 0 ? 0.3 : 1 }]}
@@ -1127,7 +1121,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                       onPress={() => {
                         void hapticSelection();
                         const next = currentPageIndex + 1;
-                        void selectPage(next).then(() => canvasRef.current?.scrollToPage(next));
+                        void navigateToPage(next);
                       }}
                       accessibilityLabel="Next page"
                       style={[
@@ -1142,12 +1136,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                       testID="editor-add-page-btn"
                       onPress={() => {
                         void hapticSelection();
-                        void addPageAfterCurrent().then((added) => {
-                          if (added) {
-                            const idx = useEditorStore.getState().currentPageIndex;
-                            setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
-                          }
-                        });
+                        void insertPage();
                       }}
                       accessibilityLabel="Add new page"
                       style={styles.hudBtn}
@@ -1228,7 +1217,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             onToggleRuler={handleToggleRuler}
             onInsertShape={() => setShapeStudioMode('insert')}
             onInsertSticker={() => setStickerModalOpen(true)}
-            onInsertImage={handleInsertImagePrompt}
+            onInsertImage={setPhotoAnchor}
             onInsertTable={() => setInsertTableOpen(true)}
             onToggleStylusOnly={(isPenOnly) =>
               showToast(
@@ -1244,6 +1233,20 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         </View>
       ) : null}
 
+      {photoAnchor && (
+        <PhotoMenu
+          anchor={photoAnchor}
+          above={!isToolbarTop}
+          close={() => setPhotoAnchor(null)}
+          pick={handlePickImageFromSource}
+          insert={async (uri, ratio) => {
+            const saved = await persistPickedImage(uri);
+            addImageObject(saved, ratio);
+            showToast('Image inserted - drag to move or resize');
+          }}
+        />
+      )}
+
       {/* Phone Slide-Up Thumbnails Sheet */}
       {!layout.showThumbnailSidePanel ? (
         <PageThumbnailsPanel
@@ -1252,15 +1255,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           pages={pages}
           currentPageIndex={currentPageIndex}
           onSelectPage={(idx) => {
-            void selectPage(idx).then(() => canvasRef.current?.scrollToPage(idx));
+            void navigateToPage(idx);
           }}
           onAddPage={() => {
-            void addPageAfterCurrent().then((added) => {
-              if (added) {
-                const idx = useEditorStore.getState().currentPageIndex;
-                setTimeout(() => canvasRef.current?.scrollToPage(idx), 50);
-              }
-            });
+            void insertPage();
           }}
           onDuplicatePage={(idx) => {
             void selectPage(idx).then(() => duplicateCurrentPage());

@@ -31,6 +31,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   android: {
+    permissions: ['android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED'],
     package: 'com.ilovenotes.app',
     adaptiveIcon: {
       foregroundImage: './assets/android-icon-foreground.png',

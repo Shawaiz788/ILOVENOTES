@@ -249,10 +249,10 @@ export async function pickAndImportPdfAsNotebook(
   return createPdfNotebook(await persistPickedPdfFile(asset.uri), asset.name, folderId);
 }
 
-export async function importIncomingPdf(uri: string, name: string): Promise<Notebook> {
+export async function importIncomingPdf(uri: string, name: string, folderId: string | null = null): Promise<Notebook> {
   const destination = new File(getPdfsDirectory(), `${createId('pdf')}.pdf`);
   await copyIncomingPdf(uri, destination.uri);
-  return createPdfNotebook(destination.uri, name, null);
+  return createPdfNotebook(destination.uri, name, folderId);
 }
 
 async function createPdfNotebook(

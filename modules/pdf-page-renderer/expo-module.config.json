@@ -1,9 +1,9 @@
 {
   "platforms": ["apple", "android"],
   "apple": {
-    "modules": ["PdfPageRendererModule"]
+    "modules": ["PdfPageRendererModule", "RecentPhotosModule"]
   },
   "android": {
-    "modules": ["com.ilovenotes.pdfrenderer.PdfPageRendererModule"]
+    "modules": ["com.ilovenotes.pdfrenderer.PdfPageRendererModule", "com.ilovenotes.pdfrenderer.RecentPhotosModule"]
   }
 }

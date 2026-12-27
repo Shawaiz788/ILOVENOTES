@@ -98,7 +98,7 @@ export function computeLayout(width: number, height: number): LayoutInfo {
 
   const editorToolbarMode: 'bottom' | 'floating-top' = isCompact ? 'bottom' : 'floating-top';
   const showThumbnailSidePanel = !isCompact;
-  const thumbnailPanelWidth = isExpanded ? 224 : 188;
+  const thumbnailPanelWidth = isExpanded ? 168 : 156;
 
   const screenPadding = isCompact ? spacing.md : isMedium ? spacing.lg : spacing.xl;
   const gridGap = isCompact ? spacing.md : spacing.lg;

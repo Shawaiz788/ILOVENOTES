@@ -84,6 +84,7 @@ import {
   computeCameraBounds,
   constrainPageX,
   computeMultiPageLayout,
+  pageFitScale,
   computePinchCameraUpdate,
   findPageAtWorldPoint,
   shouldTriggerPullAddPage,
@@ -492,17 +493,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const required = pageHintLayout(viewport.width - insets.left - insets.right, controlsBottom).height;
     const activePage = pages[currentPageIndex] ?? pages[0] ?? null;
 
-    const baseFit = useMemo(() => {
-      if (viewport.width <= 0 || viewport.height <= 0 || !activePage) {
-        return { scale: 1 };
-      }
-      const padX = viewport.width < 600 ? 14 : 32;
-      const padY = viewport.width < 600 ? 16 : 20;
-      const availW = Math.max(viewport.width - padX * 2, 120);
-      const availH = Math.max(viewport.height - padY * 2, 120);
-      const scale = Math.min(availW / activePage.width, availH / activePage.height);
-      return { scale };
-    }, [viewport.width, viewport.height, activePage]);
+    const baseFit = { scale: pageFitScale(pages, currentPageIndex, viewMode, viewport) };
 
     // Camera SharedValues: screen = pan + world * (fitScale * userZoom)
     const userZoom = useSharedValue(1);
@@ -570,7 +561,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     }, [strokesByPageId, objectsByPageId, lassoDx, lassoDy, lassoScale]);
 
     // Mirror layout dimensions to SharedValues for UI-thread worklet bounds
-    useEffect(() => {
+    useLayoutEffect(() => {
       fitScaleSV.value = baseFit.scale;
       totalWidthSV.value = worldLayout.totalWidth;
       totalHeightSV.value = worldLayout.totalHeight;
@@ -783,8 +774,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       return Skia.Path.MakeFromSVGString(svg) ?? Skia.Path.Make();
     });
 
+    const sequence = useMemo(() => pages.map(p => p.id).join('|'), [pages]);
+    const committedSequence = useRef(sequence);
     const syncCameraSnapshotJS = useCallback(
       (z: number, px: number, py: number) => {
+        if (sequence !== committedSequence.current) return;
         setCameraSnapshot({ zoom: z, panX: px, panY: py });
         onZoomChange?.(Math.round(z * 100));
         onCameraChange?.(
@@ -826,8 +820,33 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           }
         }
       },
-      [baseFit.scale, viewport, viewMode, onActivePageChange, onZoomChange, onCameraChange],
+      [sequence, baseFit.scale, viewport, viewMode, onActivePageChange, onZoomChange, onCameraChange],
     );
+
+    // Apply structural edits only once, after React has committed the new
+    // page order. Thumbnail and stroke updates keep the same sequence.
+    const previousViewport = useRef(viewport);
+    useLayoutEffect(() => {
+      const changed = sequence !== committedSequence.current;
+      const previous = previousViewport.current;
+      committedSequence.current = sequence;
+      previousViewport.current = viewport;
+      if (!previous.width || !viewport.width || !viewport.height || viewMode === 'single') return;
+      const resized = previous.width !== viewport.width || previous.height !== viewport.height;
+      if (!changed && !(resized && viewMode === 'horizontal')) return;
+      const rect = worldLayout.rects[currentPageIndex];
+      if (!rect) return;
+      cancelAnimation(userZoom);
+      cancelAnimation(panX);
+      cancelAnimation(panY);
+      const zoom = changed ? 1 : userZoom.value;
+      const target = computeCenteredPanForRect(rect, zoom);
+      userZoom.value = zoom;
+      panX.value = target.x;
+      panY.value = target.y;
+      syncCameraSnapshotJS(zoom, target.x, target.y);
+    }, [sequence, viewport, viewMode, worldLayout, currentPageIndex, userZoom, panX, panY,
+      computeCenteredPanForRect, syncCameraSnapshotJS]);
 
     // Rotation, split view and mixed-size PDFs can change the fit without a gesture.
     useEffect(() => {
