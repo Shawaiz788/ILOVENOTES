@@ -11,9 +11,9 @@
  * - Crash-safe autosave flush & Vector PDF export
  */
 
+import { LoadingBar, signalStartup, useScreenMounted } from '../../ui/LoadingBar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   AppState,
   Pressable,
@@ -279,9 +279,17 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     };
   }, []);
 
+  useScreenMounted();
+  const [openedId, setOpenedId] = useState<string | null>(null);
   useEffect(() => {
-    void openNotebook(notebookId);
+    signalStartup('ready');
+    let active = true;
+    const finishOpening = () => {
+      if (active) setOpenedId(notebookId);
+    };
+    void openNotebook(notebookId).then(finishOpening, finishOpening);
     return () => {
+      active = false;
       void closeEditor().then(() => refreshLibrary());
     };
   }, [notebookId, openNotebook, closeEditor, refreshLibrary]);
@@ -886,7 +894,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         <View ref={canvasWrapRef} style={styles.canvasWrap}>
           {isLoadingNotebook || !currentPage ? (
             <View style={[styles.loadingCanvas, { backgroundColor: canvasBackdrop }]}>
-              <ActivityIndicator size="large" color={palette.accent} />
+              {openedId === notebookId && !isLoadingNotebook ? (
+                <Text style={{ color: palette.textPrimary }}>This notebook couldn’t be opened.</Text>
+              ) : (
+                <LoadingBar label="Opening notebook…" />
+              )}
             </View>
           ) : (
             <>

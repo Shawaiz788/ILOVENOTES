@@ -1,0 +1,175 @@
+<style>
+  #notes-start {
+    --ink:#26212b; --muted:#69616a; --rose:#bd3453; --paper:#fffbf6; --line:#eadfdc;
+    color:var(--ink); background:radial-gradient(#bd857729 .9px,transparent 1px) center/20px 20px,var(--paper);
+    border:0; margin:0; padding:0; width:100%; height:100%; max-width:none; max-height:none;
+    font:16px/1.5 system-ui,sans-serif; text-align:center; overflow:auto;
+  }
+  #notes-start * {box-sizing:border-box}
+  #notes-start [hidden] {display:none}
+  #notes-start main {min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
+  #notes-start header {position:absolute;inset:16px 5% auto;display:flex;align-items:center;justify-content:space-between;font-weight:700}
+  #notes-start b {color:var(--rose);font-size:22px;vertical-align:-1px}
+  #notes-start section {width:min(100%,480px);margin:54px auto 12px}
+  #notes-start svg {width:100%;height:clamp(114px,32vh,300px);filter:drop-shadow(0 10px 8px #53354512)}
+  #notes-start h1 {text-wrap:balance;font: bold clamp(28px,5vw,44px)/1.15 Georgia,serif;letter-spacing:-.035em;margin:16px 0 10px}
+  #notes-start p {color:var(--muted);max-width:390px;margin:auto;min-height:4.5em}
+  #notes-start nav {display:flex;justify-content:center;align-items:center;gap:16px;margin:18px 0}
+  #notes-start button {cursor:pointer;font:600 15px system-ui;border:0;border-radius:28px;padding:0 18px;min-height:46px;background:var(--paper);color:var(--muted)}
+  #notes-start button:hover {box-shadow:0 0 0 2px var(--line)}
+  #notes-start button:focus-visible {outline:3px solid var(--rose);outline-offset:4px}
+  #notes-start #ns-next {background:#bc3653;color:white;min-width:140px}
+  #notes-start small {display:block;color:var(--rose);font-weight:650;letter-spacing:.12em;margin-top:10px}
+  #notes-start footer {width:min(260px,100%);font-size:14px;color:var(--muted)}
+  #ns-track {height:5px;background:var(--line);border-radius:6px;overflow:hidden;margin:12px 0}
+  #ns-fill {height:100%;background:var(--rose);transition:width .3s;position:relative;overflow:hidden}
+  #ns-fill:after {content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ffffff90,transparent);animation:ns-shine 1.6s infinite}
+  #notes-start #ns-mark {font: bold 28px Georgia,serif;margin-bottom:24px;color:var(--ink)}
+  @keyframes ns-shine {from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+  @media(prefers-color-scheme:dark){#notes-start {--paper:#1c191f;--ink:#fff7ee;--muted:#cbbfc7;--rose:#ff8fa3;--line:#493944}}
+  @media(prefers-reduced-motion:reduce){#ns-fill:after{display:none}#ns-fill{transition:none}}
+</style>
+<dialog id="notes-start" aria-label="I Love Notes">
+  <main>
+    <header><span>I <b>♥</b> Notes</span><button id="ns-skip">Skip tour</button></header>
+    <section>
+      <svg viewBox="0 0 360 230" aria-hidden="true">
+        <path fill="#f7bd68" d="M52 50q1 14 14 15-13 2-14 16-2-14-15-16 13-1 15-15M302 137q1 14 14 15-13 2-14 16-2-14-15-16 13-1 15-15"/>
+        <g transform="rotate(-10 180 115)">
+          <rect x="106" y="24" width="148" height="188" rx="13" fill="#983952"/>
+          <rect x="108" y="20" width="144" height="186" rx="11" fill="#ffedd9"/>
+          <rect x="102" y="14" width="150" height="186" rx="12" fill="#e55b75"/>
+          <path stroke="#c7405f" stroke-width="3" d="M122 14v186"/>
+          <path stroke="#7c4b56" stroke-width="7" stroke-linecap="round" stroke-dasharray="10 14" d="M98 40h14m-14 32h14m-14 32h14m-14 32h14m-14 32h14"/>
+          <path fill="#fff5e7" d="M184 139c-10-9-42-29-37-51 5-20 28-20 37-4 9-16 32-16 37 4 5 22-27 42-37 51"/>
+        </g>
+        <g id="ns-pages" transform="rotate(9 210 120)">
+          <rect x="146" y="35" width="127" height="166" rx="6" fill="#fffdf5" stroke="#e4cfc5"/>
+          <path stroke="#dedbe2" stroke-width="2" d="M160 72h96m-96 24h96m-96 24h96m-96 24h96m-96 24h96"/>
+          <path stroke="#ffd679" stroke-width="11" d="M163 116h65"/>
+          <path fill="none" stroke="#45445d" stroke-linecap="round" stroke-width="3" d="M164 67q25-35 7 1t13-5q4 12 30 0m-50 27h72m-72 24h58m-58 24h79"/>
+        </g>
+        <g id="ns-pencil" transform="rotate(34 265 110)">
+          <rect x="254" y="23" width="22" height="140" rx="6" fill="#f9ba53"/>
+          <path fill="#ffe1b7" d="M254 161h22l-11 29z"/><path fill="#47394a" d="M261 180h8l-4 10z"/>
+          <path stroke="#686281" stroke-width="9" d="M254 42h22"/>
+        </g>
+        <g id="ns-folder"><path fill="#dfa04c" d="M93 105h63l16 17h105v87H93z"/><path fill="#ffcf78" d="M93 209l15-76h187l-18 76z"/><path stroke="#fff9eb" stroke-width="10" d="M131 155h62"/></g>
+        <g id="ns-class"><rect x="152" y="60" width="160" height="118" rx="16" fill="#57516e"/>
+          <circle cx="202" cy="105" r="17" fill="#ffd084"/><circle cx="262" cy="105" r="17" fill="#fdaabc"/>
+          <path fill="#ffd084" d="M175 150a27 24 0 0 1 54 0z"/><path fill="#fdaabc" d="M235 150a27 24 0 0 1 54 0z"/>
+          <circle cx="301" cy="68" r="12" fill="#68c69d" stroke="#fff" stroke-width="4"/>
+        </g>
+      </svg>
+      <div aria-live="polite"><small></small><h1></h1><p></p></div>
+      <nav><button id="ns-back">Back</button><button id="ns-next" autofocus>Next →</button></nav>
+    </section>
+    <footer role="status">
+      <div id="ns-mark">I <b>♥</b> Notes</div>
+      <div id="ns-track"><div id="ns-fill"></div></div>
+      <span></span>
+      <button id="ns-retry" hidden>Reload</button>
+    </footer>
+  </main>
+</dialog>
+<script>
+(() => {
+  const shell = document.getElementById('notes-start');
+  if (!/^\/(?:settings\/?|editor\/[^/]+\/?)?$/.test(location.pathname)) {
+    shell.remove();
+    return;
+  }
+  const find = selector => shell.querySelector(selector);
+  const key = 'ilovenotes.tour.v1';
+  const slides = [
+    ['Welcome to I Love Notes', 'Start with a blank notebook or import a PDF you want to mark up.'],
+    ['Make the page yours', 'Write with a pen, highlight a key idea or use the lasso to move a sketch.'],
+    ['Keep a shelf for each class', 'Group notebooks in folders and give each subject a cover you can spot at a glance.'],
+    ['Take notes together', 'Open Meet to start a live class or join one with a code.']
+  ];
+  let tour = location.pathname === '/';
+  try { tour = tour && !localStorage.getItem(key); } catch {}
+  let page = 0, ready = false, failed = false, loaded = 0;
+  const total = SCRIPT_COUNT;
+  const next = find('#ns-next');
+  const retry = find('#ns-retry');
+  const status = find('footer span');
+  function render() {
+    find('header').hidden = find('section').hidden = !tour;
+    find('#ns-mark').hidden = tour;
+    if (!tour) return;
+    find('small').textContent = (page + 1) + ' / ' + slides.length;
+    find('h1').textContent = slides[page][0];
+    find('p').textContent = slides[page][1];
+    find('#ns-pages').style.display = page === 1 || page === 2 ? '' : 'none';
+    find('#ns-pencil').style.display = page <= 1 ? '' : 'none';
+    find('#ns-folder').style.display = page === 2 ? '' : 'none';
+    find('#ns-class').style.display = page === 3 ? '' : 'none';
+    find('#ns-back').hidden = !page;
+    next.textContent = page === slides.length - 1 ? 'Get started' : 'Next →';
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      find('svg').animate?.([{opacity:.4,transform:'translateY(8px)'}, {opacity:1,transform:'none'}], {duration:250});
+    }
+  }
+  function finish() {
+    if (!tour) return;
+    try { localStorage.setItem(key, 'done'); } catch {}
+    tour = false;
+    if (ready) closeShell();
+    else render();
+  }
+  next.onclick = () => { if (page === slides.length - 1) finish(); else { page++; render(); } };
+  find('#ns-back').onclick = () => { page--; render(); if (!page) next.focus(); };
+  find('#ns-skip').onclick = finish;
+  shell.oncancel = event => { event.preventDefault(); finish(); };
+  retry.onclick = () => location.reload();
+  function progress(step, message) {
+    if (failed || ready) return;
+    find('#ns-fill').style.width = (100 * step / (total + 3)) + '%';
+    status.textContent = message;
+  }
+  function scriptEvent(event) {
+    const script = event.target;
+    if (!(script instanceof HTMLScriptElement) || !script.src.startsWith(location.origin + '/_expo/static/js/web/')) return;
+    if (event.type === 'error') return stage({detail: 'error'});
+    if (script.defer && loaded < total) {
+      loaded++;
+      progress(1 + loaded, loaded === total ? 'Starting I Love Notes…' : 'Loading app…');
+    }
+  }
+  function stage(event) {
+    if (event.detail === 'opening') progress(total + 2, 'Opening your library…');
+    else if (event.detail === 'ready') {
+      ready = true;
+      clearTimeout(timeout);
+      retry.hidden = find('#ns-track').hidden = true;
+      status.textContent = 'Ready to open';
+      if (!tour) closeShell();
+    } else if (event.detail === 'error') {
+      if (ready) return;
+      failed = true;
+      clearTimeout(timeout);
+      status.textContent = 'Couldn’t open I Love Notes. Check your connection or browser storage and try again.';
+      find('#ns-track').hidden = true;
+      retry.hidden = false;
+    }
+  }
+  function closeShell() {
+    document.removeEventListener('load', scriptEvent, true);
+    document.removeEventListener('error', scriptEvent, true);
+    window.removeEventListener('notes:startup', stage);
+    shell.close();
+    shell.remove();
+  }
+  const timeout = setTimeout(() => {
+    status.textContent = 'Still loading. You can wait or try again.';
+    retry.hidden = false;
+  }, 30000);
+  document.addEventListener('load', scriptEvent, true);
+  document.addEventListener('error', scriptEvent, true);
+  window.addEventListener('notes:startup', stage);
+  progress(1, 'Loading app…');
+  render();
+  shell.showModal();
+})();
+</script>

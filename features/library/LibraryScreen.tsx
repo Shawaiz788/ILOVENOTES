@@ -1,3 +1,4 @@
+import { LoadingBar, signalStartup, useScreenMounted } from '../../ui/LoadingBar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -194,9 +195,19 @@ export function LibraryScreen() {
     }
   };
 
+  useScreenMounted();
   useEffect(() => {
-    void hydrate();
+    if (Platform.OS !== 'web') {
+      void hydrate();
+      return;
+    }
+    signalStartup('opening');
+    void hydrate().catch(() => signalStartup('error'));
   }, [hydrate]);
+
+  useEffect(() => {
+    if (isInitialized) signalStartup('ready');
+  }, [isInitialized]);
 
   // Refresh first-page previews whenever returning from the Editor
   useFocusEffect(
@@ -901,7 +912,7 @@ export function LibraryScreen() {
         {/* Content Grid / List */}
         {isLoading && notebooks.length === 0 ? (
           <View style={styles.loadingWrap}>
-            <ActivityIndicator size="large" color={palette.accent} />
+            <LoadingBar label="Opening your library…" />
           </View>
         ) : (
           <FlatList

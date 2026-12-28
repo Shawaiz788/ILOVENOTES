@@ -22,6 +22,9 @@ module.exports = [
         version: '19.3',
       },
     },
+  },
+  {
+    files: ['**/*.{ts,tsx}'],
     rules: {
       '@typescript-eslint/no-unused-vars': [
         'warn',

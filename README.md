@@ -98,7 +98,7 @@ The address is public and bundled at build time. For GitHub Actions, set the sam
 
 ### Web preview
 
-Run `npm run web` for local development or `npx expo export --platform web` to generate `dist/`. Serve the export over HTTPS for microphone access. The browser uses an SVG canvas for paper and ink. Imported PDF files stay in IndexedDB and render locally with the bundled PDF.js viewer. Notebook metadata and ink use localStorage. Clearing site data removes both. If an older import opens as a blank placeholder, import the original PDF again.
+Run `npm run web` for local development or `npm run build:web` to generate `dist/` with the first-visit tour and startup loader. The tour runs in the exported HTML before Expo starts. Vercel caches hashed JavaScript for a year and revalidates HTML on each visit. To replay the tour, remove only `ilovenotes.tour.v1` from localStorage. Serve the export over HTTPS for microphone access. The browser uses an SVG canvas for paper and ink. Imported PDF files stay in IndexedDB and render locally with the bundled PDF.js viewer. Notebook metadata and ink use localStorage. Clearing site data removes both. If an older import opens as a blank placeholder, import the original PDF again.
 
 ### Deploy the web app to Vercel
 

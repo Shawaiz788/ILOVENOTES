@@ -1,6 +1,7 @@
 import { DepartureToast } from '../features/meet/Meet';
 import React, { useEffect } from 'react';
-import { StyleSheet } from 'react-native';
+import { WebScreen } from '../ui/LoadingBar';
+import { Platform, StyleSheet } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -20,13 +21,23 @@ function RootNavigator() {
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack
+        screenLayout={
+          Platform.OS === 'web'
+            ? ({ children, route }) =>
+                ['index', 'editor/[notebookId]', 'settings'].includes(route.name) ? (
+                  <WebScreen>{children}</WebScreen>
+                ) : (
+                  children
+                )
+            : undefined
+        }
         screenOptions={{
           headerShown: false,
           contentStyle: { backgroundColor: palette.bgCanvas },
           animation: 'fade',
         }}
       />
-      <DepartureToast/>
+      <DepartureToast />
     </>
   );
 }
