@@ -9,6 +9,8 @@ import { applyUpdate, guestStroke, update, type Board, type Update } from './pro
 
 type Member = { id: string; name: string };
 type State = {
+  panelOpen:boolean;
+  departure: string;
   members: Member[];
   denied: string[];
   boards: Board[];
@@ -31,6 +33,8 @@ type State = {
   linked: boolean;
 };
 const initial: State = {
+  panelOpen:false,
+  departure: '',
   members: [],
   denied: [],
   boards: [],
@@ -126,15 +130,19 @@ export function saveLocally() {
   set({ saving: true, status: 'Waiting for pages...' });
   checkpoint();
 }
-function policy(denied: string[]) {
-  connection?.restrict(denied);
+const speakers = new Set<string>();
+let departureTimer: ReturnType<typeof setTimeout> | undefined;
+function policy(denied: string[], active: string[]) {
+  connection?.restrict(denied, active);
   set({ denied, ...(denied.includes(get().room?.id ?? '') ? { mic: false } : {}) });
 }
 export function restrict(denied: string[]) {
   const { room } = get();
   if (!room || room.id !== room.host || room.mode !== 'class') return;
-  policy(denied);
-  connection?.send({ type: 'policy', denied });
+  for (const id of denied) speakers.delete(id);
+  const active = [...speakers];
+  policy(denied, active);
+  connection?.send({ type: 'policy', denied, active });
 }
 // One full snapshot in flight per guest. Ink deltas stay ordered behind it.
 function pump(id: string) {
@@ -174,6 +182,7 @@ function receive(value: unknown, host: string) {
     book: string;
     name: string;
     denied: string[];
+    active?: string[];
     page: string;
     stroke: Stroke;
   };
@@ -183,7 +192,7 @@ function receive(value: unknown, host: string) {
     return;
   }
   if (msg.type === 'policy') {
-    policy(msg.denied);
+    policy(msg.denied, msg.active ?? []);
     return;
   }
   if (msg.type === 'preview') {
@@ -251,6 +260,8 @@ export function signalUrl(base: string) {
 }
 
 export function leave(error = '') {
+  clearTimeout(departureTimer);
+  speakers.clear();
   connection?.close();
   connection = undefined;
   clearTimeout(clearPreview);
@@ -291,7 +302,7 @@ export function startRoom(start: Start, displayName: string, saving = false) {
         if (!room) return;
         if (room.id === room.host) {
           set({ members: [...get().members, { id, name: 'Guest' }] });
-          connection?.send({ type: 'policy', denied: get().denied }, id);
+          connection?.send({ type: 'policy', denied: get().denied, active: [...speakers] }, id);
           connection?.send({ type: 'identify' }, id);
           connection?.send(manifest(), id);
           transfers.set(id, { queue: new Set([get().focus, ...ids]) });
@@ -304,8 +315,17 @@ export function startRoom(start: Start, displayName: string, saving = false) {
       left: (id) => {
         transfers.delete(id);
         own.delete(id);
-        set({ members: get().members.filter((m) => m.id !== id) });
-        if (get().denied.includes(id)) restrict(get().denied.filter((v) => v !== id));
+        const member = get().members.find((m) => m.id === id);
+        if (member) {
+          clearTimeout(departureTimer);
+          set({
+            departure: member.name + ' left',
+            members: get().members.filter((m) => m.id !== id),
+          });
+          departureTimer = setTimeout(() => set({ departure: '' }), 2600);
+        }
+        if (speakers.delete(id) || get().denied.includes(id))
+          restrict(get().denied.filter((v) => v !== id));
       },
       message: (id, value) => {
         const { room } = get();
@@ -314,7 +334,13 @@ export function startRoom(start: Start, displayName: string, saving = false) {
           if (id === room.host) receive(value, id);
           return;
         }
-        const msg = value as { type: string; page: string; name: string };
+        const msg = value as { type: string; page: string; name: string; enabled?: boolean };
+        if (msg.type === 'mic' && room.mode === 'class' && !get().denied.includes(id)) {
+          if (msg.enabled === true) speakers.add(id);
+          else speakers.delete(id);
+          restrict(get().denied);
+          return;
+        }
         if (msg.type === 'hello' && typeof msg.name === 'string') {
           set({
             members: get().members.map((m) =>
@@ -354,7 +380,6 @@ export function startRoom(start: Start, displayName: string, saving = false) {
           editor.commitStrokeOnPage(page.id, valid, true);
         }
       },
-      notice: (notice) => set({ notice }),
       blocked: () => set({ blocked: true }),
       end: leave,
     });
@@ -405,7 +430,16 @@ export async function toggleMic() {
   set({ busy: true, notice: '' });
   try {
     const mic = await current.microphone(!get().mic);
-    if (current === connection) set({ mic });
+    const room = get().room;
+    if (current === connection && room) {
+      const enabled = mic && !get().denied.includes(room.id);
+      set({ mic: enabled });
+      if (room.host === room.id) {
+        if (enabled) speakers.add(room.id);
+        else speakers.delete(room.id);
+        restrict(get().denied);
+      } else current.send({ type: 'mic', enabled }, room.host);
+    }
   } catch {
     if (current === connection)
       set({ notice: 'Microphone unavailable. Allow microphone access and try again.' });

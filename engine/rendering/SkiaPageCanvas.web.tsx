@@ -3,6 +3,7 @@
  * Native iOS and Android builds always use `SkiaPageCanvas.tsx` (GPU Skia).
  */
 
+import { WebPaper } from './WebPaper';
 import { pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddPageFooter } from '../../ui/components/AddPageFooter';
@@ -579,7 +580,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                       />
                       {pageMeta.pdfImagePath ? (
                         <SvgImage href={{uri:pageMeta.pdfImagePath}} x={0} y={0} width={rect.width} height={rect.height} />
-                      ) : null}
+                      ) : pageMeta.pdfSourcePath ? (
+                        <text x={30} y={60} fontSize={16} fill={paper.defaultInk}>
+                          {pageMeta.pdfSourcePath.startsWith('blob:')?'Original PDF unavailable. Import it again.':'Loading PDF page...'}
+                        </text>
+                      ) : <WebPaper page={pageMeta} dark={smartDarkMode}/>}
                       {objects.map((obj) => {
                         if (obj.type === 'image') {
                           const p = obj.payload as unknown as ImageObjectPayload;

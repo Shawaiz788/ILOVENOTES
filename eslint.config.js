@@ -9,6 +9,7 @@ module.exports = [
       'android/**',
       'ios/**',
       'dist/**',
+      'public/pdfjs/**',
       'web-build/**',
       'jest.config.js',
       'babel.config.js',

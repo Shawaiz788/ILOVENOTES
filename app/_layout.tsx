@@ -1,3 +1,4 @@
+import { DepartureToast } from '../features/meet/Meet';
 import React, { useEffect } from 'react';
 import { StyleSheet } from 'react-native';
 import { Stack } from 'expo-router';
@@ -25,6 +26,7 @@ function RootNavigator() {
           animation: 'fade',
         }}
       />
+      <DepartureToast/>
     </>
   );
 }

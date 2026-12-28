@@ -181,6 +181,10 @@ export function LibraryScreen() {
         router.push(`/editor/${importedNb.id}`);
       }
     } catch (err) {
+      if(Platform.OS==='web'){
+        window.alert(err instanceof Error?err.message:'Unable to open that PDF file.');
+        return;
+      }
       Alert.alert(
         'PDF Import Failed',
         err instanceof Error ? err.message : 'Unable to open that PDF file.',
@@ -746,7 +750,6 @@ export function LibraryScreen() {
               >
                 {sectionTitle}
               </Text>
-              <Meet />
             </View>
             <View style={styles.topActions}>
               <AppButton
@@ -789,6 +792,8 @@ export function LibraryScreen() {
               </Pressable>
             </View>
           </View>
+
+          <Meet />
 
           <View style={[styles.tools, metrics.stackSearch && styles.stacked]}>
             <View

@@ -11,7 +11,7 @@ async function flush() {
   for (let i = 0; i < 15; i++) await Promise.resolve();
 }
 
-function setup(voice = true) {
+function setup(voice = true, guest = false) {
   const socket = { readyState: 1, send: jest.fn(), close: jest.fn() } as unknown as WebSocket;
   globalThis.WebSocket = jest.fn(() => socket) as unknown as typeof WebSocket;
   const track = { enabled: true, stop: jest.fn() };
@@ -28,6 +28,7 @@ function setup(voice = true) {
   const pc = {
     addTransceiver: jest.fn(() => transceiver),
     getTransceivers: () => [transceiver],
+    createAnswer: async () => ({ type: 'answer', sdp: 'local' }),
     createOffer: async () => ({ type: 'offer', sdp: 'local' }),
     setLocalDescription: jest.fn(),
     createDataChannel: jest.fn(() => channel),
@@ -41,8 +42,10 @@ function setup(voice = true) {
     description: (d: unknown) => d,
     candidate: (c: unknown) => c,
     microphone,
+    listen: () => ({ stop: jest.fn(), play: jest.fn() }),
   });
   const events = {
+    left: jest.fn(),
     ready: jest.fn(),
     open: jest.fn(),
     count: jest.fn(),
@@ -55,8 +58,14 @@ function setup(voice = true) {
   const link = connect('wss://example.org/meet', { mode }, events);
   const push = (msg: unknown) => socket.onmessage!({ data: JSON.stringify(msg) } as MessageEvent);
   socket.onopen!({} as Event);
-  push({ type: 'ready', id: 'teacher', host: 'teacher', mode, others: [] });
-  push({ type: 'peer', id: 'student' });
+  push({
+    type: 'ready',
+    id: guest ? 'student' : 'teacher',
+    host: 'teacher',
+    mode,
+    others: guest ? ['teacher'] : [],
+  });
+  if (!guest) push({ type: 'peer', id: 'student' });
   return { pc, channel, link, events, track, transceiver, push, microphone };
 }
 test('class starts muted, queues early ICE and releases microphone and connections', async () => {
@@ -65,6 +74,7 @@ test('class starts muted, queues early ICE and releases microphone and connectio
     await flush();
     expect(pc.addTransceiver).toHaveBeenCalledWith('audio', { direction: 'sendrecv' });
     expect(microphone).not.toHaveBeenCalled();
+    expect(transceiver.sender.replaceTrack).toHaveBeenCalledWith(null);
     push({ type: 'signal', from: 'student', kind: 'ice', value: { candidate: 'test' } });
     await flush();
     expect(pc.addIceCandidate).not.toHaveBeenCalled();
@@ -91,7 +101,7 @@ test('class starts muted, queues early ICE and releases microphone and connectio
   } finally {
     link.close();
   }
-  expect(track.stop).toHaveBeenCalledTimes(1);
+  expect(track.stop).toHaveBeenCalledTimes(2);
   expect(pc.close).toHaveBeenCalledTimes(1);
 });
 test('shared notes never request audio and deliver ordered frames', async () => {
@@ -105,6 +115,51 @@ test('shared notes never request audio and deliver ordered frames', async () => 
     channel.onmessage!({ data: '+{"type":' } as MessageEvent);
     channel.onmessage!({ data: '."draw"}' } as MessageEvent);
     expect(events.message).toHaveBeenCalledWith('student', { type: 'draw' });
+  } finally {
+    link.close();
+  }
+});
+
+test('answering guest detaches initial sender and ignores a late mic grant after restriction', async () => {
+  const { link, transceiver, push, track, microphone } = setup(true, true);
+  try {
+    const initial = { enabled: true };
+    Object.assign(transceiver.sender, { track: initial });
+    push({
+      type: 'signal',
+      from: 'teacher',
+      kind: 'offer',
+      value: { type: 'offer', sdp: 'remote' },
+    });
+    await flush();
+    expect(initial.enabled).toBe(false);
+    expect(transceiver.sender.replaceTrack).toHaveBeenCalledWith(null);
+    expect(microphone).not.toHaveBeenCalled();
+    const request = link.microphone(true);
+    link.restrict(['student']);
+    link.restrict([]);
+    expect(await request).toBe(false);
+    expect(track.enabled).toBe(false);
+    expect(track.stop).toHaveBeenCalledTimes(1);
+  } finally {
+    link.close();
+  }
+});
+test('remote audio needs explicit unmute and duplicate departures stay quiet', async () => {
+  const { link, pc, push, events, channel } = setup();
+  try {
+    await flush();
+    const remote = { enabled: true, kind: 'audio' };
+    (pc as unknown as RTCPeerConnection).ontrack!({ track: remote } as unknown as RTCTrackEvent);
+    expect(remote.enabled).toBe(false);
+    link.restrict([], ['student']);
+    expect(remote.enabled).toBe(true);
+    link.restrict(['student'], ['student']);
+    expect(remote.enabled).toBe(false);
+    channel.onclose!({} as Event);
+    push({ type: 'left', id: 'student' });
+    expect(events.left).toHaveBeenCalledTimes(1);
+    expect(events.notice).not.toHaveBeenCalled();
   } finally {
     link.close();
   }

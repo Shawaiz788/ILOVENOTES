@@ -58,8 +58,13 @@ test('requires a name and connects using the build URL only', () => {
   events.message('g', { type: 'hello', name: 'Zara' });
   expect(session.useMeet.getState().members).toEqual([{ id: 'g', name: 'Zara' }]);
   session.restrict(['g']);
-  expect(link.restrict).toHaveBeenCalledWith(['g']);
+  expect(link.restrict).toHaveBeenCalledWith(['g'], []);
+  jest.useFakeTimers();
   events.left?.('g');
+  expect(session.useMeet.getState().departure).toBe('Zara left');
+  expect(session.useMeet.getState().notice).toBe('');
+  jest.advanceTimersByTime(2700);
+  expect(session.useMeet.getState().departure).toBe('');
   expect(session.useMeet.getState().members).toEqual([]);
   expect(session.useMeet.getState().denied).toEqual([]);
 });
@@ -115,4 +120,23 @@ test('guest saves committed pages in order on disconnect, excluding transient pr
     expect.objectContaining({ pageId: 'local2', strokes: [{ id: 'final' }] }),
     true,
   );
+});
+
+test('a student can only open their own audio and a host restriction resets it', () => {
+  const events = setup('h', 'class');
+  events.message('g', { type: 'mic', enabled: true, id: 'h' });
+  expect(link.restrict).toHaveBeenLastCalledWith([], ['g']);
+  session.restrict(['g']);
+  events.message('g', { type: 'mic', enabled: true });
+  expect(link.restrict).toHaveBeenLastCalledWith(['g'], []);
+  session.restrict([]);
+  expect(link.restrict).toHaveBeenLastCalledWith([], []);
+});
+test('guest reports explicit mic changes to the host', async () => {
+  setup('g', 'class');
+  link.microphone.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  await session.toggleMic();
+  expect(link.send).toHaveBeenLastCalledWith({ type: 'mic', enabled: true }, 'h');
+  await session.toggleMic();
+  expect(link.send).toHaveBeenLastCalledWith({ type: 'mic', enabled: false }, 'h');
 });

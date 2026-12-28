@@ -45,9 +45,52 @@ import {
 } from './session';
 import type { Start } from './transport';
 
+export function DepartureToast({ inPanel = false }: { inPanel?: boolean }) {
+  const message = useMeet((s) => s.panelOpen === inPanel ? s.departure : '');
+  const insets = useSafeAreaInsets();
+  if (!message) return null;
+  return (
+    <View
+      pointerEvents="none"
+      style={[styles.toast, { bottom: insets.bottom + 22, left: insets.left + 16 }]}
+    >
+      <Text
+        accessibilityLiveRegion="polite"
+        numberOfLines={2}
+        style={{ color: 'white', fontSize: 14, fontWeight: '500' }}
+      >
+        {message}
+      </Text>
+    </View>
+  );
+}
 const nameKey = 'meet_name';
-export function Meet({ notebookId }: { notebookId?: string }) {
+export function HostMic() {
   const { palette: p } = useTheme();
+  const room = useMeet((s) => s.room);
+  const mic = useMeet((s) => s.mic);
+  const busy = useMeet((s) => s.busy);
+  if (room?.mode !== 'class' || room.host !== room.id) return null;
+  return (
+    <IconButton
+      icon={mic ? <Mic color={p.success} size={20} /> : <MicOff color={p.textPrimary} size={20} />}
+      disabled={busy}
+      onPress={() => void toggleMic()}
+      accessibilityLabel={mic ? 'Mute microphone' : 'Unmute microphone'}
+    />
+  );
+}
+
+export function Meet({
+  notebookId,
+  stacked,
+  compact,
+}: {
+  notebookId?: string;
+  stacked?: boolean;
+  compact?: boolean;
+}) {
+  const { palette: p, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const [visible, show] = useState(false);
   const [code, input] = useState('');
@@ -64,6 +107,13 @@ export function Meet({ notebookId }: { notebookId?: string }) {
   const guest = !!room && !host;
   const voice = room?.mode === 'class';
   const title = voice ? 'Live class' : 'Shared notes';
+  const panelVisible = focused && (visible || !!error || guest);
+  // Native modals sit above the root navigator. Mount a single toast in the visible layer.
+  useEffect(() => {
+    if (!panelVisible || !host) return;
+    useMeet.setState({ panelOpen: true });
+    return () => useMeet.setState({ panelOpen: false });
+  }, [panelVisible, host]);
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
@@ -206,33 +256,67 @@ export function Meet({ notebookId }: { notebookId?: string }) {
     paddingRight: insets.right,
   };
   const compactLabel = host ? (board ? 'Live' : 'Paused') : 'Meet';
+  const library = !notebookId;
+  const live = host && !!board;
+  const ink = isDark && !live ? '#072F2C' : '#FFFFFF';
+  const fill = live ? '#146447' : isDark ? '#80DACA' : '#096E67';
+  const attention = blocked || notice || board?.missing;
   return (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 6 }}>
+      <View
+        style={[
+          styles.entry,
+          library && styles.strip,
+          library && { backgroundColor: isDark ? '#173D3E' : '#E3F3EF' },
+        ]}
+      >
+        {library && (
+          <Text
+            numberOfLines={2}
+            style={[styles.stripTitle, { color: isDark ? '#99E0D5' : '#0D665E' }]}
+          >
+            {host ? (voice ? 'Class in progress' : 'Sharing notes') : 'Start or join a session'}
+          </Text>
+        )}
         <Pressable
           testID="meet-open"
           accessibilityRole="button"
-          accessibilityLabel={room ? 'Open session controls' : 'Start or join a meeting'}
+          accessibilityLabel={
+            room ? compactLabel + ', open session controls' : 'Start or join a meeting'
+          }
           onPress={() => show(true)}
           style={({ pressed }) => [
             styles.button,
-            { backgroundColor: pressed ? p.bgSubtle : host ? p.successSoft : p.accentSoft },
+            styles.launch,
+            compact && { paddingHorizontal: 6, gap: 4, maxWidth: 76 },
+            {
+              backgroundColor: fill,
+              opacity: pressed ? 0.84 : 1,
+              transform: [{ scale: pressed ? 0.97 : 1 }],
+            },
           ]}
         >
-          <Users size={17} color={host ? p.success : p.accent} />
+          {live ? (
+            <View style={styles.liveDot} />
+          ) : host ? null : (
+            <Users size={compact ? 17 : 20} color={ink} />
+          )}
           <Text
-            style={{ color: host ? p.success : p.textPrimary, fontWeight: '600', fontSize: 14 }}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            maxFontSizeMultiplier={1.2}
+            style={{ color: ink, fontWeight: '600', fontSize: compact ? 14 : 15, flexShrink: 1 }}
           >
             {compactLabel}
           </Text>
-          {blocked || notice || board?.missing ? <Text style={{ color: p.danger }}>!</Text> : null}
+          {attention ? <Text style={styles.alert}>!</Text> : null}
         </Pressable>
-        {host && micButton}
+        {!stacked && <HostMic />}
       </View>
       <Modal
         transparent
         animationType="fade"
-        visible={focused && (visible || !!error || guest)}
+        visible={panelVisible}
         onRequestClose={close}
         supportedOrientations={[
           'portrait',
@@ -596,12 +680,43 @@ export function Meet({ notebookId }: { notebookId?: string }) {
               </View>
             </KeyboardAvoidingView>
           )}
+          <DepartureToast inPanel />
         </GestureHandlerRootView>
       </Modal>
     </>
   );
 }
 const styles = StyleSheet.create({
+  toast: {
+    position: 'absolute',
+    zIndex: 1000,
+    elevation: 6,
+    backgroundColor: 'rgba(27,39,47,0.92)',
+    maxWidth: '85%',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  entry: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  strip: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 14 },
+  stripTitle: { flex: 1, fontSize: 14, fontWeight: '600', marginRight: 4 },
+  launch: { paddingHorizontal: 16, gap: 8, borderRadius: 12 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#87FFC3' },
+  alert: {
+    position: 'absolute',
+    right: -3,
+    top: -3,
+    width: 17,
+    height: 17,
+    lineHeight: 17,
+    textAlign: 'center',
+    borderRadius: 9,
+    overflow: 'hidden',
+    fontWeight: '700',
+    backgroundColor: '#FFDC84',
+    color: '#352706',
+    fontSize: 12,
+  },
   button: {
     minHeight: 44,
     alignItems: 'center',

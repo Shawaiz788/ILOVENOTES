@@ -7,6 +7,7 @@
  */
 
 import type * as SQLite from 'expo-sqlite';
+import {deleteBrowserPdf} from '../storage/browserPdf';
 import {openLocalDatabase} from './openLocalDatabase';
 import { Platform } from 'react-native';
 import { createId } from '../models/id';
@@ -1406,6 +1407,9 @@ class WebNotesDatabase implements NotesDatabase {
     this.state.pages = this.state.pages.filter((p) => p.notebookId !== id);
     this.state.notebooks = this.state.notebooks.filter((n) => n.id !== id);
     this.persist();
+    for(const source of new Set(pages.map(p=>p.pdfSourcePath))){
+      if(source&&!this.state.pages.some(p=>p.pdfSourcePath===source))await deleteBrowserPdf(source);
+    }
   }
 
   async purgeExpiredTrash(): Promise<number> {
@@ -1529,6 +1533,7 @@ class WebNotesDatabase implements NotesDatabase {
     if (!target) return;
     await deletePageContentFile(pageId);
     this.state.pages = this.state.pages.filter((p) => p.id !== pageId);
+    if(target.pdfSourcePath&&!this.state.pages.some(p=>p.pdfSourcePath===target.pdfSourcePath))await deleteBrowserPdf(target.pdfSourcePath);
     const remaining = await this.listPages(target.notebookId);
     remaining.forEach((p, idx) => {
       p.pageIndex = idx;

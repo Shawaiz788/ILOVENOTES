@@ -86,7 +86,7 @@ import { CanvasObjectOverlay } from './CanvasObjectOverlay';
 import { useEditorStore } from './editorStore';
 import { EditorToolbar } from './EditorToolbar';
 import { preview } from '../meet/session';
-import { Meet } from '../meet/Meet';
+import { Meet, HostMic } from '../meet/Meet';
 import { FavoritePensDock } from './FavoritePensDock';
 import { ImageCropModal } from './ImageCropModal';
 import { PageOptionsSheet } from './PageOptionsSheet';
@@ -634,10 +634,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
               </Text>
             </View>
           </View>
-          <Meet notebookId={notebookId} />
+          {stackHeader && <HostMic />}
         </View>
 
-        <View style={[styles.headerRight, stackHeader && styles.spread]}>
+        <View style={[styles.headerRight, stackHeader && styles.spread, safeWidth < 360 && { gap: 0 }]}>
           <Pressable
             testID="editor-viewmode-btn"
             onPress={handleCycleViewMode}
@@ -646,7 +646,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             style={[styles.viewModePill, { backgroundColor: palette.group }]}
           >
             <ViewModeIcon size={15} color={palette.textSecondary} />
-            {(stackHeader && safeWidth >= 340) || safeWidth >= 580 ? (
+            {safeWidth >= 420 ? (
               <Text style={[styles.viewModePillText, { color: palette.textPrimary }]}>
                 {defaultViewMode[0]!.toUpperCase()}
                 {defaultViewMode.slice(1)}
@@ -676,6 +676,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
             onPress={() => setExportModalOpen(true)}
             accessibilityLabel="Export PDF"
           />
+          <Meet notebookId={notebookId} stacked={stackHeader} compact={safeWidth < 360} />
           <IconButton
             testID="editor-options-btn"
             icon={<MoreHorizontal size={20} color={palette.textPrimary} />}

@@ -7,6 +7,7 @@
  * Highlighters) into a standards-compliant PDF document.
  */
 
+import {browserPdfBytes} from '../../data/storage/browserPdf';
 import {
   BlendMode,
   clip,
@@ -99,8 +100,9 @@ export async function buildNotebookPdfBytes(
     const liveUri = resolveManagedMediaUri(uri) ?? uri;
     if (loadedSourcePdfs.has(liveUri)) return loadedSourcePdfs.get(liveUri) ?? null;
     if (Platform.OS === 'web') {
-      loadedSourcePdfs.set(liveUri, null);
-      return null;
+      const source=await PDFDocument.load(await browserPdfBytes(liveUri));
+      loadedSourcePdfs.set(liveUri,source);
+      return source;
     }
     try {
       const file = new File(liveUri);

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meet placement | I Love Notes</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f3;color:#182633;font:15px 'Segoe UI',Arial,sans-serif}main{max-width:1140px;margin:auto;padding:30px 22px}h1{font-size:clamp(26px,4vw,36px);letter-spacing:-1.3px;margin:6px 0 18px}small{color:#39615f;font-weight:700;letter-spacing:2px;font-size:11px}button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;min-height:44px;padding:0 15px;border-radius:12px;transition:background .15s}button:focus-visible{outline:3px solid #5394f7;outline-offset:2px}button:hover{filter:brightness(.94)}svg{width:20px;height:20px;flex:none;vertical-align:middle}nav,.settings,.line,.actions,.tools,.choices,.group,.strip,.shelf,.title{display:flex;align-items:center;gap:10px}.choices{display:grid;grid-template-columns:repeat(3,1fr)}.choices button{justify-content:start;padding:13px;background:white;border:2px solid transparent;text-align:left}.choices b{display:grid;place-items:center;background:#edf2f4;border-radius:9px;width:32px;height:32px;color:#456}.choices [aria-pressed=true]{border-color:#08756d;background:#f8fffd}.choices [aria-pressed=true] b,.meet{background:#096e67;color:white}.settings{justify-content:space-between;margin:16px 0;flex-wrap:wrap}.group{background:#dfe6eb;gap:2px;padding:3px;border-radius:12px}.settings button{font-size:13px;min-height:36px;padding:0 12px;border-radius:9px}.group [aria-pressed=true]{background:white;box-shadow:0 2px 4px #14324415}.settings svg{width:17px}p{line-height:1.5;color:#48606c;margin:12px 0;font-size:14px}
+#stage{--bg:#f9f9fb;--paper:white;--ink:#222633;--muted:#717786;--edge:#e3e4ea;--group:#eeeff4;--tint:#e3f3ef;--teal:#0d665e;background:var(--bg);color:var(--ink);height:535px;margin:auto;box-shadow:0 16px 38px #11243317;border:1px solid #9baab755;border-radius:22px;overflow:hidden;position:relative;container-type:inline-size}
+#stage.dark{--bg:#16181e;--paper:#20232c;--ink:#f4f5fa;--muted:#a8b1c0;--edge:#363944;--group:#2a2e39;--tint:#173d3e;--teal:#99e0d5}
+#stage.mobile{max-width:392px;height:640px}
+#stage .meet{box-shadow:inset 0 1px #ffffff29,0 2px 4px #052e2b24;padding:0 17px;font-size:15px;letter-spacing:.1px;flex:none}
+.dark .meet{background:#80daca;color:#072f2c}
+#stage .live{background:#146447;color:white}
+.live i{background:#87ffc3;width:8px;height:8px;border-radius:50%}
+.wrap{display:flex;height:100%}aside{width:205px;border-right:1px solid var(--edge);padding:24px 15px;background:var(--paper);flex:none}
+aside div{display:flex;gap:11px;align-items:center;padding:12px;font-size:14px;font-weight:500}aside .brand{font-size:19px;font-weight:700;letter-spacing:-.6px;padding:0 8px 30px}.brand svg{color:#e2556e;width:28px;height:28px}aside .sel{background:#e2556e1c;color:#df526b;border-radius:11px;font-weight:600}
+aside label{display:block;font-size:12px;color:var(--muted);padding:28px 12px 8px;font-weight:600}.content{flex:1;min-width:0}.line{padding:20px 24px;justify-content:space-between;background:var(--paper);border-bottom:1px solid var(--edge)}.title{min-width:0;font-size:26px;letter-spacing:-.75px;font-weight:700}.title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu{display:none}.actions{flex:none;font-size:14px}.control,.pink{display:inline-flex;justify-content:center;align-items:center;gap:7px;height:44px;background:var(--group);padding:0 15px;font-weight:600;border-radius:12px;white-space:nowrap}.pink{background:#e2556e;color:white}.strip{margin:16px 24px 0;background:var(--tint);border-radius:14px;padding:10px 14px;color:var(--teal);justify-content:space-between;font-size:14px;font-weight:600}.shelf{justify-content:space-between;padding:20px 24px;font-size:13px;color:var(--muted)}.shelf span{display:flex;align-items:center;gap:9px}.books{display:grid;grid-template-columns:repeat(3,1fr);gap:19px;padding:0 24px}.card{min-width:0}.cover{aspect-ratio:1.15;background:var(--group);border:1px solid var(--edge);border-radius:16px;display:grid;place-items:center;margin-bottom:11px}.book{width:53%;aspect-ratio:.76;border-radius:4px 10px 10px 4px;box-shadow:0 6px 10px #13202d33,inset 4px 0 #ffffff24,inset -3px 0 #0001;position:relative;display:grid;place-items:center;color:white;background:linear-gradient(115deg,#ffffff19,transparent),var(--c)}.book:before{content:'';position:absolute;left:8%;top:0;bottom:0;border-left:1px solid #0002;border-right:1px solid #fff2}.book svg{width:44%;height:auto;stroke-width:1}.card strong{font-size:15px}.card p{color:var(--muted);margin-top:4px;font-size:12px}.float{position:absolute;right:24px;bottom:24px}#stage .float .meet{height:52px;border-radius:28px;box-shadow:0 5px 16px #12293633;padding:0 22px}
+.editor .title{font-size:18px}.editor .line{padding:12px 18px}.subtitle{display:block;font-size:12px;letter-spacing:0;color:var(--muted);font-weight:400;margin-top:3px}.tools{background:var(--paper);padding:10px 16px;border-bottom:1px solid var(--edge);justify-content:center;gap:17px}.tools i{width:19px;height:19px;border-radius:50%;background:var(--c)}.sheet{width:78%;margin:18px auto;background:repeating-linear-gradient(transparent 0 33px,var(--edge) 33px 34px),var(--paper);padding:26px 7%;box-shadow:0 2px 10px #182f4f15;min-height:460px;font:20px/34px 'Segoe Print',cursive}.sheet h2{font-size:1.35em;margin:8px 0 23px;display:inline-block;box-shadow:inset 0 -10px #e9bc4b66}.diagram{width:100%;height:auto;color:var(--teal);margin-top:16px}
+@container(max-width:900px){aside{display:none}.menu{display:flex}}
+@container(max-width:680px){.line{padding:15px;flex-wrap:wrap;gap:14px}.title{font-size:23px;flex:1}.actions{width:100%;gap:8px;font-size:13px}.actions>*{flex:1}.control,.pink{padding:0 8px}.shelf,.books{padding:16px}.books{padding-top:0;grid-template-columns:1fr 1fr;gap:12px}.strip{margin:12px 14px 0;font-size:13px;padding:9px 12px}.editor .actions{justify-content:space-between}.editor .actions>*{flex:none}.editor .line{gap:9px}.tools{gap:12px}.tools svg:nth-child(n+6){display:none}.sheet{width:93%;font-size:16px}.float{right:16px;bottom:16px}.card strong{font-size:13px}.card p{font-size:11px}.cover{aspect-ratio:.98}.actions .pink svg{display:none}}
+@media(max-width:620px){main{padding:18px 8px}.choices{gap:5px}.choices button{font-size:12px;gap:5px;flex-direction:column;padding:8px 3px;text-align:center}.settings{gap:5px}.settings button{padding:0 8px}.group:nth-child(2){display:none}h1{margin-bottom:14px}}
+@container(max-width:370px){.line,.editor .line{padding:12px 9px}.actions,.editor .actions{gap:5px}.actions .control,.actions .pink{padding:0 6px;font-size:12px}#stage .actions .meet{padding:0 10px;gap:5px;font-size:14px}.title{font-size:20px}.actions .pink em{display:none}.editor .actions svg{width:18px}}
+.pink em{font-style:normal}
+</style>
+<main><small>I LOVE NOTES &nbsp; / &nbsp; DESIGN PREVIEW</small><h1>Where should Meet live?</h1>
+<nav class="choices" data-key="placement"><button><b>A</b>Header actions</button><button><b>B</b>Dedicated row</button><button><b>C</b>Floating button</button></nav>
+<div class="settings">
+<div class="group" data-key="screen"><button>Library</button><button>Editor</button></div>
+<div class="group" data-key="size"><button>Tablet</button><button>Phone</button></div>
+<div class="group" data-key="theme"><button>Light</button><button>Dark</button></div>
+</div>
+<section id="stage"></section>
+<p id="note"></p>
+</main>
+<script>
+const paths={
+users:'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 3.4a4 4 0 0 1 0 7.2 M18 15a4 4 0 0 1 4 4v2',
+book:'M5 2h15v20H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2M7 2v20M11 7h5',
+menu:'M3 5h18M3 12h18M3 19h18',plus:'M5 12h14M12 5v14',back:'M15 5l-7 7 7 7',star:'M12 2l3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1Z',folder:'M2 5h7l2 3h11v12H2Z',
+clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+sort:'M4 6h16M4 12h11M4 18h6',undo:'M3 11h11a6 6 0 0 1 6 6v2M8 6l-5 5 5 5',redo:'M21 11H10a6 6 0 0 0-6 6v2M16 6l5 5-5 5',
+download:'M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5',dots:'M4 12h1m6 0h1m6 0h1',pen:'M3 21l1-5L17 3l4 4L8 20zM14 6l4 4',erase:'M3 14l11-11 7 7-11 11H9zM8 9l7 7M9 21h13',leaf:'M3 21Q18 19 20 3 2 4 5 18M2 22L14 10M10 14v-4M10 14h5',wave:'M2 12Q5 1 9 12T16 12T23 12',peak:'M1 19l8-15 5 10 3-6 6 11z',mic:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3'};
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>';
+const state={placement:0,screen:0,size:0,theme:0,live:false};
+const stage=document.querySelector('#stage');
+function render(){
+document.querySelectorAll('[data-key]').forEach(group=>[...group.children].forEach((b,i)=>{b.setAttribute('aria-pressed',state[group.dataset.key]===i);b.onclick=()=>{state[group.dataset.key]=i;render()}}));
+const {placement:p,screen:e,size,theme,live}=state;
+stage.className=(size?'mobile ':'')+(theme?'dark ':'')+(e?'editor':'');
+const meet='<button class="meet '+(live?'live':'')+'" aria-pressed="'+live+'">'+(live?'<i></i> Live '+icon('mic'):icon('users')+' Meet')+'</button>';
+const strip=p===1?'<div class="strip"><span>'+(live?'Class in progress':e?'Share this notebook':'Start or join a session')+'</span>'+meet+'</div>':'';
+const top=p===0?meet:'';
+const side='<aside><div class="brand">'+icon('book')+' I Love Notes</div>'+['All notes','Recents','Favorites'].map((t,i)=>'<div class="'+(!i?'sel':'')+'">'+icon(['grid','clock','star'][i])+t+'</div>').join('')+'<label>FOLDERS</label><div>'+icon('folder')+'University</div><div>'+icon('folder')+'Personal</div></aside>';
+const cards=['Plant biology','Signals & systems','Field notes'].map((n,i)=>'<div class="card"><div class="cover"><div class="book" style="--c:'+['#478073','#485b8b','#b77653'][i]+'">'+icon(['leaf','wave','peak'][i])+'</div></div><strong>'+n+'</strong><p>'+[12,8,24][i]+' pages &middot; '+['Just now','Today','Yesterday'][i]+'</p></div>').join('');
+const library='<div class="wrap">'+side+'<div class="content"><div class="line"><div class="title"><div class="menu">'+icon('menu')+'</div>All notes</div><div class="actions">'+top+'<span class="control">Import PDF</span><span class="pink">'+icon('plus')+'New<em>notebook</em></span></div></div>'+strip+'<div class="shelf"><span>'+icon('sort')+'Last modified</span><span>Framed '+icon('grid')+'</span></div><div class="books">'+cards+'</div></div></div>';
+const editor='<div class="line"><div class="title">'+icon('back')+'<span>Plant biology<span class="subtitle">Saved</span></span></div><div class="actions"><span class="control">Vertical</span>'+icon('undo')+icon('redo')+icon('download')+top+icon('dots')+'</div></div><div class="tools">'+['pen','erase','sort','grid','wave','leaf','plus'].map(icon).join('')+['#4272c4','#e35571','#198170'].map(c=>'<i style="--c:'+c+'"></i>').join('')+'</div>'+strip+'<div class="sheet"><h2>Leaf structure</h2><br>Veins transport water and sugars.<br><svg class="diagram" viewBox="0 0 420 170" stroke="currentColor" stroke-width="2" fill="none"><path d="M68 140 Q40 18 282 8 Q250 176 68 140L36 164 M68 140Q170 66 282 8M112 109L128 46M155 82L178 32M194 57L218 23M112 109L189 117M155 82L218 86M194 57L238 57 M220 86L297 85"/><text x="310" y="89" stroke="none" fill="currentColor" font-size="17">Vein</text></svg></div>';
+stage.innerHTML=(e?editor:library)+(p===2?'<div class="float">'+meet+'</div>':'');
+stage.querySelector('button').onclick=()=>{state.live=!live;render()};
+document.querySelector('#note').textContent=['A keeps the title clear and groups Meet with other actions.','B gives collaboration its own space and uses an extra row.','C keeps Meet within thumb reach but can cover the page.'][p]+' Tap '+(live?'Live':'Meet')+' to preview the '+(live?'idle':'in-session')+' state. Other app controls are illustrative.';
+}
+render()
+</script></html>

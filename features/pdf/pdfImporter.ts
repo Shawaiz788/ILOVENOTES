@@ -8,6 +8,7 @@
  *   so even 100+ page textbooks import fast and stay memory-safe.
  */
 
+import { saveBrowserPdf, inspectBrowserPdf, renderBrowserPdf } from '../../data/storage/browserPdf';
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { PDFDocument } from 'pdf-lib';
@@ -50,13 +51,16 @@ function getPdfPagesDirectory(): Directory {
 
 function cleanPdfTitle(fileName?: string | null): string {
   if (!fileName) return 'Imported PDF';
-  const stripped = fileName.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
+  const stripped = fileName
+    .replace(/\.pdf$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
   return stripped || 'Imported PDF';
 }
 
 async function persistPickedPdfFile(sourceUri: string): Promise<string> {
   if (Platform.OS === 'web') {
-    return sourceUri;
+    return saveBrowserPdf(sourceUri);
   }
   const pdfDir = getPdfsDirectory();
   const srcFile = new File(sourceUri);
@@ -92,6 +96,7 @@ async function persistPickedPdfFile(sourceUri: string): Promise<string> {
 }
 
 async function inspectPdfPages(pdfUri: string): Promise<PdfPageDimensions[]> {
+  if (Platform.OS === 'web') return inspectBrowserPdf(pdfUri);
   // 1. Prefer native PDFKit / PdfRenderer (handles rotated & encrypted PDFs accurately)
   try {
     const info = await getPdfInfo(pdfUri);
@@ -102,22 +107,20 @@ async function inspectPdfPages(pdfUri: string): Promise<PdfPageDimensions[]> {
     // Fall back to pdf-lib inspection
   }
 
-  // 2. Fallback via pdf-lib (works on Web/Jest/simulator if native module unavailable)
+  // Fall back to pdf-lib if the native module is unavailable.
   try {
-    if (Platform.OS !== 'web') {
-      const file = new File(pdfUri);
-      if (file.exists) {
-        const bytes = await file.bytes();
-        const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-        const count = doc.getPageCount();
-        const dims: PdfPageDimensions[] = [];
-        for (let i = 0; i < count; i++) {
-          const p = doc.getPage(i);
-          const { width, height } = p.getSize();
-          dims.push({ width: Math.max(width, 200), height: Math.max(height, 200) });
-        }
-        if (dims.length > 0) return dims;
+    const file = new File(pdfUri);
+    if (file.exists) {
+      const bytes = await file.bytes();
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      const count = doc.getPageCount();
+      const dims: PdfPageDimensions[] = [];
+      for (let i = 0; i < count; i++) {
+        const p = doc.getPage(i);
+        const { width, height } = p.getSize();
+        dims.push({ width: Math.max(width, 200), height: Math.max(height, 200) });
       }
+      if (dims.length > 0) return dims;
     }
   } catch {
     // Fallback to single A4 placeholder page
@@ -162,7 +165,17 @@ export function resolveExistingPdfPageImageUri(page: PageMetadata): string | nul
  * persists portable relative paths to SQLite, and deduplicates concurrent renders per pageId.
  */
 export async function renderAndCachePdfPage(page: PageMetadata): Promise<string | null> {
-  if (Platform.OS === 'web') return null;
+  if (Platform.OS === 'web') {
+    if (page.pdfImagePath) return page.pdfImagePath;
+    if (!page.pdfSourcePath || page.pdfPageIndex == null) return null;
+    const existing = inFlightRenders.get(page.id);
+    if (existing) return existing;
+    const task = renderBrowserPdf(page.pdfSourcePath, page.pdfPageIndex)
+      .catch(() => null)
+      .finally(() => inFlightRenders.delete(page.id));
+    inFlightRenders.set(page.id, task);
+    return task;
+  }
   if (!page.pdfSourcePath || page.pdfPageIndex === null || page.pdfPageIndex === undefined) {
     return null;
   }
@@ -238,6 +251,7 @@ export async function pickAndImportPdfAsNotebook(
   const picked = await DocumentPicker.getDocumentAsync({
     type: 'application/pdf',
     copyToCacheDirectory: true,
+    base64: false,
     multiple: false,
   });
 
@@ -249,7 +263,11 @@ export async function pickAndImportPdfAsNotebook(
   return createPdfNotebook(await persistPickedPdfFile(asset.uri), asset.name, folderId);
 }
 
-export async function importIncomingPdf(uri: string, name: string, folderId: string | null = null): Promise<Notebook> {
+export async function importIncomingPdf(
+  uri: string,
+  name: string,
+  folderId: string | null = null,
+): Promise<Notebook> {
   const destination = new File(getPdfsDirectory(), `${createId('pdf')}.pdf`);
   await copyIncomingPdf(uri, destination.uri);
   return createPdfNotebook(destination.uri, name, folderId);
@@ -299,7 +317,7 @@ async function createPdfNotebook(
 
   // Eagerly render the first 3 pages so the notebook opens crisply immediately
   const eagerBatch = createdPages.slice(0, 3);
-  await Promise.all(eagerBatch.map((p) => renderAndCachePdfPage(p)));
+  if (Platform.OS !== 'web') await Promise.all(eagerBatch.map((p) => renderAndCachePdfPage(p)));
 
   return (await notesDb.getNotebook(notebook.id)) ?? notebook;
 }
@@ -315,6 +333,7 @@ export async function pickAndAppendPdfToNotebook(
   const picked = await DocumentPicker.getDocumentAsync({
     type: 'application/pdf',
     copyToCacheDirectory: true,
+    base64: false,
     multiple: false,
   });
 
@@ -349,6 +368,7 @@ export async function pickAndAppendPdfToNotebook(
   }
 
   // Eagerly render the first 2 inserted PDF pages
-  await Promise.all(inserted.slice(0, 2).map((p) => renderAndCachePdfPage(p)));
+  if (Platform.OS !== 'web')
+    await Promise.all(inserted.slice(0, 2).map((p) => renderAndCachePdfPage(p)));
   return inserted;
 }
