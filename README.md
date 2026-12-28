@@ -100,6 +100,16 @@ The address is public and bundled at build time. For GitHub Actions, set the sam
 
 Run `npm run web` for local development or `npx expo export --platform web` to generate `dist/`. Serve the export over HTTPS for microphone access. The browser uses an SVG canvas for paper and ink. Imported PDF files stay in IndexedDB and render locally with the bundled PDF.js viewer. Notebook metadata and ink use localStorage. Clearing site data removes both. If an older import opens as a blank placeholder, import the original PDF again.
 
+### Deploy the web app to Vercel
+
+1. Import the GitHub repository into Vercel and select `main` as the production branch.
+2. Keep the root directory at the repository root. The included `vercel.json` configures the Expo export, dependency install and client-side notebook routes.
+3. Select Node.js 24.x in the project build settings.
+4. Add `EXPO_PUBLIC_MEET_URL=https://ilovenotes-meet.onrender.com` under Environment Variables for Production and Preview.
+5. Deploy. Subsequent pushes to `main` trigger new production deployments when automatic Git deployments are enabled.
+
+The website is hosted on Vercel while the signaling server remains on Render. Notebook storage is local to each browser origin, so notebooks created on localhost do not automatically appear on the hosted website. Export important local notebooks before changing origins.
+
 ### Native apps
 
 Build once for your target platform with a simulator, emulator, or device ready.
