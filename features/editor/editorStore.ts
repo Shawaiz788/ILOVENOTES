@@ -176,7 +176,7 @@ interface EditorState {
   setZoomPercent: (percent: number) => void;
 
   // Stroke mutations (page-addressed so multi-page vertical/horizontal writing works seamlessly!)
-  commitStrokeOnPage: (pageId: string, stroke: Stroke) => void;
+  commitStrokeOnPage: (pageId: string, stroke: Stroke, remote?: boolean) => void;
   previewEraseOnPage: (pageId: string, nextStrokes: Stroke[]) => void;
   commitEraseBatchOnPage: (pageId: string, before: Stroke[], after: Stroke[]) => void;
   commitScribbleEraseOnPage: (pageId: string, erasedIds: string[]) => void;
@@ -570,7 +570,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     setZoomPercent: (zoomPercent) => set({ zoomPercent }),
 
-    commitStrokeOnPage: (pageId, stroke) => {
+    commitStrokeOnPage: (pageId, stroke, remote = false) => {
       const { pages, strokesByPageId } = get();
       const idx = pages.findIndex((p) => p.id === pageId);
       const current = strokesByPageId[pageId] ?? [];
@@ -578,13 +578,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
       getHistory(pageId).push({ type: 'add_stroke', stroke });
 
       set((state) => ({
-        currentPageIndex: idx >= 0 ? idx : state.currentPageIndex,
+        currentPageIndex: !remote && idx >= 0 ? idx : state.currentPageIndex,
         strokesByPageId: { ...state.strokesByPageId, [pageId]: next },
         pages: state.pages.map((p) =>
           p.id === pageId ? { ...p, strokeCount: next.length } : p,
         ),
       }));
-      syncHistoryFlags(pageId);
+      if (get().pages[get().currentPageIndex]?.id === pageId) syncHistoryFlags(pageId);
       scheduleAutosave(pageId);
     },
 
@@ -607,7 +607,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
           p.id === pageId ? { ...p, strokeCount: after.length } : p,
         ),
       }));
-      syncHistoryFlags(pageId);
+      if (get().pages[get().currentPageIndex]?.id === pageId) syncHistoryFlags(pageId);
       scheduleAutosave(pageId);
     },
 
@@ -631,7 +631,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
           p.id === pageId ? { ...p, strokeCount: after.length } : p,
         ),
       }));
-      syncHistoryFlags(pageId);
+      if (get().pages[get().currentPageIndex]?.id === pageId) syncHistoryFlags(pageId);
       scheduleAutosave(pageId);
     },
 
@@ -734,7 +734,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
           p.id === pageId ? { ...p, strokeCount: afterStrokes.length } : p,
         ),
       }));
-      syncHistoryFlags(pageId);
+      if (get().pages[get().currentPageIndex]?.id === pageId) syncHistoryFlags(pageId);
       scheduleAutosave(pageId);
     },
 

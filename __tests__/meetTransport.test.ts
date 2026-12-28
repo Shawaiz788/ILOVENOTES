@@ -80,6 +80,12 @@ test('class starts muted, queues early ICE and releases microphone and connectio
     expect(events.open).toHaveBeenCalledWith('student');
     expect(await link.microphone(true)).toBe(true);
     expect(transceiver.sender.replaceTrack).toHaveBeenCalledWith(track);
+    link.restrict(['teacher']);
+    expect(track.enabled).toBe(false);
+    expect(await link.microphone(true)).toBe(false);
+    link.restrict([]);
+    expect(track.enabled).toBe(false);
+    expect(await link.microphone(true)).toBe(true);
     expect(await link.microphone(false)).toBe(false);
     expect(track.enabled).toBe(false);
   } finally {

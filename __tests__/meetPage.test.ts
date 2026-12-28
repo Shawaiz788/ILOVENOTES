@@ -8,7 +8,7 @@ jest.mock('../features/editor/editorStore', () => ({
   useEditorStore: { getState: jest.fn(), subscribe: jest.fn() },
 }));
 
-test('only the focused page is shared and navigation cancels pending reads', async () => {
+test('shares all pages without private paths and tracks focus independently', async () => {
   jest.useFakeTimers();
   const first = {
     id: 'first',
@@ -35,12 +35,15 @@ test('only the focused page is shared and navigation cancels pending reads', asy
     return unsubscribe;
   });
   const sent: (Board | null)[] = [];
-  const close = publish('private', (value) => sent.push(value));
+  const layout = jest.fn();
+  const close = publish('private', (value) => sent.push(value), layout, jest.fn());
   try {
     await Promise.resolve();
     expect(sent[0]?.number).toBe(1);
     expect(sent[0]?.missing).toBe(true);
-    expect(JSON.stringify(sent)).not.toMatch(/hidden|local-path|private|secret/);
+    expect(JSON.stringify(sent)).not.toMatch(/local-path|private|secret/);
+    expect(sent[1]?.strokes[0]?.id).toBe('hidden');
+    expect(layout).toHaveBeenCalledWith(['first', 'second'], 'first', 'private');
     editor.strokesByPageId.first = [{ id: 'fresh' } as Stroke];
     changed();
     jest.advanceTimersByTime(60);
@@ -51,7 +54,7 @@ test('only the focused page is shared and navigation cancels pending reads', asy
     close();
     await Promise.resolve();
     expect(sent.at(-1)).toBeNull();
-    expect(JSON.stringify(sent)).not.toContain('hidden');
+    expect(layout).toHaveBeenLastCalledWith(['first', 'second'], 'second', 'private');
     expect(unsubscribe).toHaveBeenCalled();
   } finally {
     jest.useRealTimers();

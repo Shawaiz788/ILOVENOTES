@@ -148,6 +148,8 @@ export interface SkiaPageCanvasHandle {
 
 export interface SkiaPageCanvasProps {
   hideAddPage?: boolean;
+  hostPageId?: string;
+  onInkPreview?: (page?:string,points?:StrokePoint[],tool?:Stroke['tool'],color?:string,width?:number)=>void;
   pages: PageMetadata[];
   currentPageIndex: number;
   viewMode: ViewMode;
@@ -467,6 +469,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       selectedObject,
       onSelectLasso,
       onSelectObject,
+      onInkPreview,
       onCommitStroke,
       onLiveErasePreview,
       onCommitEraseBatch,
@@ -994,6 +997,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           preview.cancel();
           return;
         }
+        if (isPenTool(tool)) onInkPreview?.(rect.pageId,localPts,tool,color,strokeWidth);
         const ox = rect.x;
         const oy = rect.y;
 
@@ -1018,7 +1022,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           ? buildRawCenterlineSvgPath(worldPts)
           : buildSmoothCenterlineSvgPath(worldPts));
       },
-      [preview, tool, liveOutline, strokeWidth, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
+      [preview, onInkPreview, color, tool, liveOutline, strokeWidth, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
     );
 
     const scheduleHoldToSnap = useCallback(() => {
@@ -1064,6 +1068,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         eraser.finish(true);
         if (activeModeRef.current === 'laser') laser.end(true);
         activeStrokeTokenRef.current = 0;
+        onInkPreview?.();
         activeModeRef.current = 'ignore';
         activePointsRef.current = [];
         lassoPointsRef.current = [];
@@ -1078,7 +1083,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         lassoDy.value = 0;
         lassoScale.value = 1;
       },
-      [laser, eraser, clearHoldTimer, preview, liveLassoSvg, eraserVisible, lassoDx, lassoDy, lassoScale],
+      [laser, eraser, clearHoldTimer, onInkPreview, preview, liveLassoSvg, eraserVisible, lassoDx, lassoDy, lassoScale],
     );
 
     const selectionWorldInfo = useMemo(() => {
@@ -1510,6 +1515,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       (token: number, tx: number, ty: number, vx: number, vy: number) => {
         if (token !== activeStrokeTokenRef.current) return;
         activeStrokeTokenRef.current = 0;
+        onInkPreview?.();
         clearHoldTimer();
         const mode = activeModeRef.current;
         activeModeRef.current = 'ignore';
@@ -1738,6 +1744,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       },
       [
         clearHoldTimer,
+        onInkPreview,
         preview,
         liveLassoSvg,
         onSelectObject,
@@ -2316,6 +2323,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 );
               })}
 
+              {props.hostPageId && visibleRects.map(rect => rect.pageId === props.hostPageId ?
+                <Rect key={rect.pageId} x={rect.x} y={rect.y} width={rect.width} height={rect.height} color="#168C78" style="stroke" strokeWidth={5} /> : null)}
               {/* Layer 2: Live in-progress stroke on UI thread (with live Dotted/Dashed/Neon/Outline preview) */}
               {activeProfile ? (
                 <Group>

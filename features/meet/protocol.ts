@@ -41,6 +41,7 @@ export function applyUpdate(board: Board | null, change: Update): Board | null {
     const next = change.board;
     if (!next) return null;
     const p = next.page;
+    if (typeof p.id !== 'string' || !p.id || p.id.length > 150) throw Error('Invalid page ID');
     if (
       !Number.isFinite(p.width) ||
       !Number.isFinite(p.height) ||
@@ -78,7 +79,7 @@ export function applyUpdate(board: Board | null, change: Update): Board | null {
   };
 }
 
-// Guests may append pen strokes to the current shared page only. Never accept
+// Guests may append pen strokes to a published page only. Never accept
 // a guest's history state, filesystem paths, IDs or cached bounds.
 export function guestStroke(value: unknown, page: PageMetadata, mode: string): Stroke | null {
   if (mode !== 'notes' || !value || typeof value !== 'object') return null;

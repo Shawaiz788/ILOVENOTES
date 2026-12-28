@@ -6,6 +6,7 @@ export type Start = { mode: Mode } | { code: string };
 export type Ready = { id: string; host: string; code: string; mode: Mode; others: string[] };
 type Events = {
   ready: (info: Ready) => void;
+  left?: (id: string) => void;
   open: (peer: string) => void;
   count: (count: number) => void;
   message: (peer: string, value: unknown) => void;
@@ -20,6 +21,7 @@ export function connect(url: string, start: Start, events: Events) {
   let room: Ready | undefined;
   let closed = false;
   let mic: MediaStreamTrack | undefined;
+  let denied = new Set<string>();
   const peers = new Map<string, ReturnType<typeof createPeer>>();
   const heartbeat = setInterval(() => {
     if (ws.readyState === 1 && room) ws.send('{"type":"ping"}');
@@ -47,6 +49,7 @@ export function connect(url: string, start: Start, events: Events) {
     const peer = peers.get(id);
     peers.delete(id);
     peer?.stop();
+    events.left?.(id);
     count();
   }
   function createPeer(id: string, initiator: boolean) {
@@ -56,6 +59,7 @@ export function connect(url: string, start: Start, events: Events) {
       iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
     });
     let channel: RTCDataChannel | undefined, writer: ReturnType<typeof writeQueue> | undefined;
+    let remote: MediaStreamTrack | undefined;
     let audio: ReturnType<typeof api.listen> | undefined;
     let stopped = false,
       opened = false;
@@ -124,6 +128,8 @@ export function connect(url: string, start: Start, events: Events) {
     pc.ontrack = (e) => {
       if (info.mode === 'class' && e.track.kind === 'audio') {
         audio?.stop();
+        remote = e.track;
+        remote.enabled = !denied.has(id);
         audio = api.listen(e.track, events.blocked);
       }
     };
@@ -143,8 +149,11 @@ export function connect(url: string, start: Start, events: Events) {
         signal('offer', { type: 'offer', sdp: offer.sdp });
       });
     return {
+      allow(value: boolean) {
+        if (remote) remote.enabled = value;
+      },
       connected: () => opened,
-      send: (value: string) => writer?.send(value),
+      send: (value: string, disposable: boolean) => writer?.send(value, disposable),
       setMic,
       play: () => audio?.play(),
       stop() {
@@ -221,13 +230,18 @@ export function connect(url: string, start: Start, events: Events) {
   ws.onerror = () => end('Could not connect. The server may be waking up. Try again shortly.');
   return {
     close,
-    send(value: unknown, to?: string) {
+    restrict(ids: string[]) {
+      denied = new Set(ids);
+      for (const [id, peer] of peers) peer.allow(!denied.has(id));
+      if (room && denied.has(room.id) && mic) mic.enabled = false;
+    },
+    send(value: unknown, to?: string, disposable = false) {
       const data = JSON.stringify(value);
-      for (const [id, p] of peers) if (!to || id === to) p.send(data);
+      for (const [id, p] of peers) if (!to || id === to) p.send(data, disposable);
     },
     play: () => Promise.all([...peers.values()].map((p) => p.play())),
     async microphone(enabled: boolean) {
-      if (closed || room?.mode !== 'class') return false;
+      if (closed || room?.mode !== 'class' || denied.has(room.id)) return false;
       if (!enabled) {
         if (mic) mic.enabled = false;
         return false;
@@ -235,10 +249,11 @@ export function connect(url: string, start: Start, events: Events) {
       if (!mic) {
         const track = (await api.microphone()).getAudioTracks()[0];
         if (!track) throw Error('Microphone unavailable');
-        if (closed) {
+        if (closed || denied.has(room.id)) {
           track.stop();
           return false;
         }
+        track.enabled = false;
         mic = track;
         try {
           await Promise.all([...peers.values()].map((p) => p.setMic(track)));
@@ -248,6 +263,7 @@ export function connect(url: string, start: Start, events: Events) {
           throw e;
         }
       }
+      if (closed || denied.has(room.id)) return false;
       mic.enabled = true;
       return true;
     },

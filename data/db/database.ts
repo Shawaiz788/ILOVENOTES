@@ -121,11 +121,13 @@ export interface NotesDatabase {
         | 'background'
         | 'rotation'
         | 'lineSpacing'
+        | 'width' | 'height' | 'paperSize'
         | 'strokeCount'
         | 'pdfSourcePath'
         | 'pdfImagePath'
       >
     >,
+    requireStorage?: boolean,
   ): Promise<void>;
 
   // Search
@@ -1021,17 +1023,22 @@ class NativeSQLiteNotesDatabase implements NotesDatabase {
         | 'background'
         | 'rotation'
         | 'lineSpacing'
+        | 'width' | 'height' | 'paperSize'
         | 'strokeCount'
         | 'pdfSourcePath'
         | 'pdfImagePath'
       >
     >,
+    _requireStorage?: boolean,
   ): Promise<void> {
     const db = await this.ensureDb();
     const now = Date.now();
     const sets: string[] = ['updated_at = ?'];
     const args: (string | number | null)[] = [now];
 
+    if (patch.width !== undefined) { sets.push('width = ?'); args.push(patch.width); }
+    if (patch.height !== undefined) { sets.push('height = ?'); args.push(patch.height); }
+    if (patch.paperSize !== undefined) { sets.push('paper_size = ?'); args.push(patch.paperSize); }
     if (patch.templateId !== undefined) {
       sets.push('template_id = ?');
       args.push(patch.templateId);
@@ -1158,13 +1165,13 @@ class WebNotesDatabase implements NotesDatabase {
     }
   }
 
-  private persist(): void {
+  private persist(requireStorage=false): void {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(WEB_DB_KEY, JSON.stringify(this.state));
       }
     } catch {
-      // Ignore quota errors
+      if(requireStorage) throw Error('Unable to save notebook');
     }
   }
 
@@ -1549,16 +1556,18 @@ class WebNotesDatabase implements NotesDatabase {
         | 'background'
         | 'rotation'
         | 'lineSpacing'
+        | 'width' | 'height' | 'paperSize'
         | 'strokeCount'
         | 'pdfSourcePath'
         | 'pdfImagePath'
       >
     >,
+    requireStorage?: boolean,
   ): Promise<void> {
     const target = this.state.pages.find((p) => p.id === pageId);
     if (!target) return;
     Object.assign(target, patch, { updatedAt: Date.now() });
-    this.persist();
+    this.persist(requireStorage);
   }
 
   async search(query: string): Promise<SearchHit[]> {

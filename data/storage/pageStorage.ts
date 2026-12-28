@@ -48,7 +48,7 @@ function hydrateLoadedPageContent(content: PageContent): PageContent {
   return { ...content, objects: healedObjects };
 }
 
-export async function savePageContentAtomic(content: PageContent): Promise<string> {
+export async function savePageContentAtomic(content: PageContent, requireStorage=false): Promise<string> {
   const contentToPersist: PageContent =
     Platform.OS === 'web' || content.objects.length === 0
       ? content
@@ -66,7 +66,7 @@ export async function savePageContentAtomic(content: PageContent): Promise<strin
         window.localStorage.setItem(key, serialized);
       }
     } catch {
-      // Storage quota fallback stays safely in memoryFallback
+      if(requireStorage) throw Error('Unable to save page');
     }
     return key;
   }

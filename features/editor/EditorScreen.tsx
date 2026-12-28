@@ -85,6 +85,7 @@ import { useSettingsStore } from '../settings/settingsStore';
 import { CanvasObjectOverlay } from './CanvasObjectOverlay';
 import { useEditorStore } from './editorStore';
 import { EditorToolbar } from './EditorToolbar';
+import { preview } from '../meet/session';
 import { Meet } from '../meet/Meet';
 import { FavoritePensDock } from './FavoritePensDock';
 import { ImageCropModal } from './ImageCropModal';
@@ -779,6 +780,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   setSelectedObject(sel);
                   setLassoRecolorOpen(false);
                 }}
+                onInkPreview={preview}
                 onCommitStroke={commitStrokeOnPage}
                 onLiveErasePreview={previewEraseOnPage}
                 onCommitEraseBatch={commitEraseBatchOnPage}

@@ -51,7 +51,8 @@ export function writeQueue(channel: RTCDataChannel, fail: () => void) {
     }
   };
   return {
-    send(msg: string) {
+    send(msg: string, disposable = false) {
+      if (disposable && (queue.length || channel.bufferedAmount > 65536)) return;
       if (msg.length > MAX || size + msg.length > MAX * 2) {
         fail();
         return;

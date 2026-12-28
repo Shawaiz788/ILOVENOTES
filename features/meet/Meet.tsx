@@ -31,21 +31,35 @@ import { IconButton } from '../../ui/components/IconButton';
 import { notesDb } from '../../data/db/database';
 import { GuestPage } from './GuestPage';
 import { publish } from './publish';
-import { useMeet, broadcast, configuredUrl, leave, listen, startRoom, toggleMic } from './session';
+import {
+  useMeet,
+  broadcast,
+  layout,
+  warn,
+  restrict,
+  saveLocally,
+  leave,
+  listen,
+  startRoom,
+  toggleMic,
+} from './session';
 import type { Start } from './transport';
 
-const serverKey = 'meet_server';
+const nameKey = 'meet_name';
 export function Meet({ notebookId }: { notebookId?: string }) {
   const { palette: p } = useTheme();
   const insets = useSafeAreaInsets();
   const [visible, show] = useState(false);
   const [code, input] = useState('');
-  const [base, setBase] = useState<string>(configuredUrl);
+  const [name, setName] = useState('');
+  const [save, setSave] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [focused, setFocused] = useState(false);
   const state = useMeet();
   const { room, board, mic, busy, pending, error, notice, blocked, linked, count, paused } = state;
+  const { members, denied, boards, focus, status, saving, total, hostName } = state;
+  const locked = !!room && denied.includes(room.id);
   const host = !!room && room.host === room.id;
   const guest = !!room && !host;
   const voice = room?.mode === 'class';
@@ -58,26 +72,33 @@ export function Meet({ notebookId }: { notebookId?: string }) {
   );
   useFocusEffect(
     useCallback(() => {
-      if (host && notebookId && !paused) return publish(notebookId, broadcast);
+      if (host && notebookId && !paused) return publish(notebookId, broadcast, layout, warn);
     }, [host, notebookId, paused]),
   );
   useEffect(() => {
-    if (!configuredUrl && visible)
-      void notesDb
-        .getSetting(serverKey)
-        .then((url) => {
-          if (url) setBase((old) => old || url);
-        })
-        .catch(() => {});
+    if (!visible) return;
+    let active = true;
+    void notesDb
+      .getSetting(nameKey)
+      .then((value) => {
+        if (active && value) setName(value);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [visible]);
 
   const start = (request: Start) => {
     show(true);
     setCopied(false);
     setConfirm(false);
-    startRoom(request, base);
-    if (!configuredUrl && useMeet.getState().pending)
-      void notesDb.setSetting(serverKey, base.trim()).catch(() => {});
+    if (!name.trim()) {
+      useMeet.setState({ error: 'Enter your name to continue.' });
+      return;
+    }
+    void notesDb.setSetting(nameKey, name.trim()).catch(() => {});
+    startRoom(request, name, 'code' in request && save);
   };
   const close = () => {
     if (guest) {
@@ -157,7 +178,7 @@ export function Meet({ notebookId }: { notebookId?: string }) {
   const micButton = voice ? (
     <IconButton
       icon={mic ? <Mic color={p.success} size={20} /> : <MicOff color={p.textPrimary} size={20} />}
-      disabled={busy}
+      disabled={busy || locked}
       onPress={() => void toggleMic()}
       accessibilityLabel={mic ? 'Mute microphone' : 'Unmute microphone'}
     />
@@ -233,11 +254,9 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                     {title}
                   </Text>
                   <Text numberOfLines={1} style={{ fontSize: 12, color: p.textSecondary }}>
-                    {board
-                      ? 'Page ' + board.number + (voice ? ' · View only' : ' · Saved by host')
-                      : linked
-                        ? 'Connected'
-                        : 'Connecting…'}
+                    {linked
+                      ? (hostName || 'Host') + ' ' + boards.length + '/' + total + ' pages'
+                      : 'Connecting...'}
                   </Text>
                 </View>
                 {micButton}
@@ -250,8 +269,31 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                 </Pressable>
               </View>
               {feedback}
-              {board ? (
-                <GuestPage board={board} edit={!voice} key={board.page.id} />
+              <View
+                style={{
+                  paddingHorizontal: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                }}
+              >
+                <Text style={[hint, { flex: 1 }]}>
+                  {locked ? 'Host disabled your mic' : voice ? 'View only' : 'Shared editing'}
+                </Text>
+                {saving ? (
+                  <Text style={[hint, { flexShrink: 1 }]}>{status}</Text>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={saveLocally}
+                    style={{ paddingVertical: 10 }}
+                  >
+                    <Text style={{ color: p.accent, fontWeight: '600' }}>Save a local copy</Text>
+                  </Pressable>
+                )}
+              </View>
+              {boards.length ? (
+                <GuestPage boards={boards} focus={focus} edit={!voice} />
               ) : (
                 <View style={styles.wait}>
                   {linked ? (
@@ -308,7 +350,7 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                         }}
                       >
                         <Text style={hint}>
-                          Room code · {count} connected {count === 1 ? 'guest' : 'guests'}
+                          Room code / {count} connected {count === 1 ? 'guest' : 'guests'}
                         </Text>
                         <Text
                           selectable
@@ -325,8 +367,8 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                         </Text>
                         <Text style={hint}>
                           {voice
-                            ? 'Anyone with the code can listen and speak.'
-                            : 'Anyone with the code can write on your current page.'}
+                            ? 'Students join muted and can unmute unless restricted.'
+                            : 'Anyone with the code can write on all shared pages.'}
                         </Text>
                       </View>
                       {row(
@@ -338,6 +380,51 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                         () => void share(),
                         Share2,
                       )}
+                      <Text style={{ fontWeight: '600', color: p.textPrimary }}>
+                        Participants ({members.length + 1})
+                      </Text>
+                      <Text style={hint}>{hostName} (host)</Text>
+                      {voice &&
+                        members.length > 0 &&
+                        row(
+                          denied.length === members.length
+                            ? 'Allow everyone to speak'
+                            : 'Disable all student mics',
+                          () =>
+                            restrict(
+                              denied.length === members.length ? [] : members.map((m) => m.id),
+                            ),
+                          MicOff,
+                        )}
+                      {members.map((m) => {
+                        const muted = denied.includes(m.id);
+                        return (
+                          <View
+                            key={m.id}
+                            style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                          >
+                            <Text style={{ flex: 1, color: p.textPrimary }}>{m.name}</Text>
+                            {voice && (
+                              <Pressable
+                                accessibilityRole="button"
+                                style={[
+                                  styles.button,
+                                  { backgroundColor: muted ? p.accentSoft : p.bgSubtle },
+                                ]}
+                                onPress={() =>
+                                  restrict(
+                                    muted ? denied.filter((id) => id !== m.id) : [...denied, m.id],
+                                  )
+                                }
+                              >
+                                <Text style={{ color: p.textPrimary }}>
+                                  {muted ? 'Allow mic' : 'Disable mic'}
+                                </Text>
+                              </Pressable>
+                            )}
+                          </View>
+                        );
+                      })}
                       {voice &&
                         row(
                           mic ? 'Mute microphone' : 'Unmute microphone',
@@ -355,9 +442,9 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                       )}
                       <Text style={hint}>
                         {paused
-                          ? 'Guests cannot see your pages until you resume.'
+                          ? 'Live sharing is paused. Guests keep any saved copies.'
                           : notebookId
-                            ? 'Guests follow the page you open. Return to the library to pause page sharing.'
+                            ? 'Guests can browse and save all pages. Return to the library to pause sharing.'
                             : 'Page sharing is paused. Each notebook you open will go live until you end the session.'}
                         {voice ? ' Audio stays connected.' : ''}
                       </Text>
@@ -410,22 +497,19 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                           {error}
                         </Text>
                       )}
-                      {!configuredUrl && (
-                        <>
-                          <Text style={hint}>Meeting server · one-time setup</Text>
-                          <TextInput
-                            accessibilityLabel="Meeting server URL"
-                            style={field}
-                            placeholder="https://your-service.onrender.com"
-                            placeholderTextColor={p.textMuted}
-                            autoCorrect={false}
-                            autoCapitalize="none"
-                            keyboardType="url"
-                            value={base}
-                            onChangeText={setBase}
-                          />
-                        </>
-                      )}
+                      <Text style={hint}>Your name</Text>
+                      <TextInput
+                        accessibilityLabel="Your name"
+                        style={field}
+                        maxLength={40}
+                        placeholder="Name shown in meetings"
+                        placeholderTextColor={p.textMuted}
+                        value={name}
+                        onChangeText={setName}
+                      />
+                      <Text style={hint}>
+                        Remembered on this device. You can change it before any meeting.
+                      </Text>
                       {row(
                         'Start class',
                         () => start({ mode: 'class' }),
@@ -439,8 +523,8 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                         'Write together without audio. Edits save in your notebook. Up to 12 people.',
                       )}
                       <Text style={hint}>
-                        While hosting, every notebook you open shares its current page. Only share
-                        codes with people you trust.
+                        While hosting, guests can browse and save every page of each notebook you
+                        open. Only share codes with people you trust.
                       </Text>
                       <View
                         style={{
@@ -473,6 +557,31 @@ export function Meet({ notebookId }: { notebookId?: string }) {
                           if (code.length === 10) start({ code });
                         }}
                       />
+                      <Pressable
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: save }}
+                        onPress={() => setSave(!save)}
+                        style={[styles.row, { backgroundColor: save ? p.accentSoft : p.bgSubtle }]}
+                      >
+                        <View
+                          style={{
+                            width: 20,
+                            height: 20,
+                            borderRadius: 5,
+                            borderWidth: 2,
+                            borderColor: p.accent,
+                            backgroundColor: save ? p.accent : 'transparent',
+                          }}
+                        />
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontWeight: '600', color: p.textPrimary }}>
+                            Save a local copy
+                          </Text>
+                          <Text style={hint}>
+                            Keep each shared notebook updated in your library until you leave.
+                          </Text>
+                        </View>
+                      </Pressable>
                       {row(
                         'Join',
                         () => start({ code }),

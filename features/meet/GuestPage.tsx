@@ -5,16 +5,42 @@ import { SkiaPageCanvas, type SkiaPageCanvasHandle } from '../../engine/renderin
 import { DEFAULT_RULER_STATE } from '../../engine/gestures/rulerMath';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import { IconButton } from '../../ui/components/IconButton';
-import { draw } from './session';
+import { draw, usePreview } from './session';
 import type { Board } from './protocol';
 
 const noop = () => {};
-export function GuestPage({ board, edit }: { board: Board; edit: boolean }) {
+export function GuestPage({
+  boards,
+  focus,
+  edit,
+}: {
+  boards: Board[];
+  focus: string;
+  edit: boolean;
+}) {
   const { palette: p } = useTheme();
+  const [index, setIndex] = useState(0);
+  const board = boards[index] ?? boards[0]!;
+  const live = usePreview();
   const [tool, select] = useState<'pan' | 'ballpoint' | 'highlighter'>(edit ? 'ballpoint' : 'pan');
   const [color, change] = useState(board.page.background === 'dark' ? '#9ecaff' : '#2557c3');
   const canvas = useRef<SkiaPageCanvasHandle>(null);
-  const pages = useMemo(() => [board.page], [board.page]);
+  const pages = useMemo(() => boards.map((b) => b.page), [boards]);
+  const strokes = useMemo(
+    () =>
+      Object.fromEntries(
+        boards.map((b) => [
+          b.page.id,
+          live?.page === b.page.id ? [...b.strokes, live.stroke] : b.strokes,
+        ]),
+      ),
+    [boards, live],
+  );
+  const objects = useMemo(
+    () => Object.fromEntries(boards.map((b) => [b.page.id, b.objects])),
+    [boards],
+  );
+  const hostIndex = boards.findIndex((b) => b.page.id === focus);
   const { id } = board.page;
   const undo = () => draw(id);
   const highlight = tool === 'highlighter';
@@ -44,10 +70,11 @@ export function GuestPage({ board, edit }: { board: Board; edit: boolean }) {
           ref={canvas}
           hideAddPage
           pages={pages}
-          currentPageIndex={0}
-          viewMode="single"
-          strokesByPageId={{ [id]: board.strokes }}
-          objectsByPageId={{ [id]: board.objects }}
+          currentPageIndex={Math.min(index, boards.length - 1)}
+          hostPageId={focus}
+          viewMode="vertical"
+          strokesByPageId={strokes}
+          objectsByPageId={objects}
           tool={tool}
           color={highlight ? '#ffcc37' : color}
           strokeWidth={highlight ? 17 : 2.5}
@@ -80,7 +107,7 @@ export function GuestPage({ board, edit }: { board: Board; edit: boolean }) {
           onScribbleErase={noop}
           onPreviewPageState={noop}
           onCommitPageState={noop}
-          onActivePageChange={noop}
+          onActivePageChange={setIndex}
           onPrefetchPages={noop}
           onPullAddPage={noop}
           onUndoShortcut={edit ? undo : noop}
@@ -95,6 +122,20 @@ export function GuestPage({ board, edit }: { board: Board; edit: boolean }) {
       ) : null}
       <View style={{ alignItems: 'center' }}>
         <ScrollView horizontal contentContainerStyle={{ alignItems: 'center', padding: 3 }}>
+          {hostIndex >= 0 && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setIndex(hostIndex);
+                canvas.current?.scrollToPage(hostIndex);
+              }}
+              style={{ padding: 12 }}
+            >
+              <Text style={{ color: p.accent, fontWeight: '600' }}>
+                Host p. {boards[hostIndex]!.number}
+              </Text>
+            </Pressable>
+          )}
           {edit && (
             <>
               {action('Pan', Hand, () => select('pan'), tool === 'pan')}

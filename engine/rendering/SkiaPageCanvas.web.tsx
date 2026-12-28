@@ -130,6 +130,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const strokeStartRef = useRef(0);
     const held = useRef<HeldShape | null>(null);
     const rawRef = useRef<StrokePoint[]>([]);
+    const {onInkPreview}=props;
+    useEffect(()=>{
+      if(!onInkPreview)return;
+      if(livePoints.length&&activeRectRef.current&&isPenTool(tool))
+        onInkPreview(activeRectRef.current.pageId,livePoints,tool,color,strokeWidth);
+      else onInkPreview();
+    },[livePoints,onInkPreview,tool,color,strokeWidth]);
     const holdAnchor = useRef<Point2D | null>(null);
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const clearTimer = () => {
@@ -494,11 +501,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const horizontal = viewMode === 'horizontal';
     const { onActivePageChange } = props;
     useEffect(() => {
-      if (viewMode === 'single' || !viewport.width || !viewport.height || !panOriginRef.current) return;
+      if (viewMode === 'single' || !viewport.width || !viewport.height || (!props.hideAddPage && !panOriginRef.current)) return;
       const center = screenToWorld(viewport.width / 2, viewport.height / 2);
       const match = findPageAtWorldPoint(center.x, center.y, worldLayout.rects, 24);
       if (match && match.rect.pageIndex !== currentPageIndex) onActivePageChange(match.rect.pageIndex);
-    }, [viewport, viewMode, screenToWorld, worldLayout, currentPageIndex, onActivePageChange]);
+    }, [viewport, viewMode, screenToWorld, worldLayout, currentPageIndex, onActivePageChange, props.hideAddPage]);
     const { first, last } =
       viewMode === 'single'
         ? { first: currentPageIndex, last: currentPageIndex }
@@ -529,6 +536,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         testID="editor-canvas"
       >
         <div
+          onWheel={props.hideAddPage ? e=>{
+            const delta=e.deltaY*(e.deltaMode===1?16:1);
+            setPan(prev=>({...prev,y:Math.min(0,Math.max(viewport.height-80-worldLayout.totalHeight*totalScale,prev.y-delta))}));
+          }:undefined}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -563,8 +574,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                         height={rect.height}
                         rx={3}
                         fill={paper.fill}
-                        stroke={paper.borderColor}
-                        strokeWidth={0.9}
+                        stroke={rect.pageId===props.hostPageId?'#168C78':paper.borderColor}
+                        strokeWidth={rect.pageId===props.hostPageId?6:0.9}
                       />
                       {pageMeta.pdfImagePath ? (
                         <SvgImage href={{uri:pageMeta.pdfImagePath}} x={0} y={0} width={rect.width} height={rect.height} />

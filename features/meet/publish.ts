@@ -80,74 +80,107 @@ async function prepare(
   return { page, number, objects, missing, strokes: [] };
 }
 
-// Keep only the focused page in memory. Ignore late file reads after navigation.
-// Coalesce preview changes so a single erase gesture doesn't flood every peer.
-export function publish(notebookId: string, emit: (board: Board | null) => void) {
-  let generation = 0,
-    key = '',
-    items: CanvasObject[] | undefined,
-    board: Board | null = null;
+// Prepare media once per page revision. Load uncached pages one at a time.
+export function publish(
+  notebookId: string,
+  emit: (board: Board | null) => void,
+  layout: (ids: string[], focus: string, notebookId: string) => void,
+  warn: () => void,
+) {
+  const cache = new Map<string, { key: string; items: CanvasObject[]; board?: Board }>();
+  const attempted = new Set<string>();
+  let stopped = false,
+    loading = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const refresh = () => {
-    clearTimeout(timer);
+  function schedule() {
+    if (!stopped && !timer) timer = setTimeout(refresh, 40);
+  }
+  function refresh() {
     timer = undefined;
     const s = useEditorStore.getState();
-    const p = s.pages[s.currentPageIndex];
-    if (!p || s.isLoadingNotebook || s.notebook?.id !== notebookId || !s.loadedPageIds[p.id]) {
-      if (key) {
-        key = '';
-        generation++;
-        board = null;
-        emit(null);
+    if (stopped || s.isLoadingNotebook || s.notebook?.id !== notebookId) return;
+    const ids = s.pages.map((p) => p.id);
+    const positions = new Map(ids.map((id, i) => [id, i + 1]));
+    const focus = ids[s.currentPageIndex] ?? ids[0] ?? '';
+    layout(ids, focus, notebookId);
+    for (const id of cache.keys()) if (!positions.has(id)) cache.delete(id);
+    const ordered = [s.pages[s.currentPageIndex], ...s.pages.filter((p) => p.id !== focus)];
+    for (const p of ordered) {
+      if (!p) continue;
+      if (!s.loadedPageIds[p.id] || (p.pdfSourcePath && !p.pdfImagePath)) {
+        if (!loading && !attempted.has(p.id)) {
+          attempted.add(p.id);
+          loading = true;
+          void s
+            .ensurePageLoaded(p.id)
+            .catch(() => {
+              if (!stopped) warn();
+            })
+            .finally(() => {
+              loading = false;
+              schedule();
+            });
+        }
+        if (!s.loadedPageIds[p.id]) continue;
       }
-      return;
-    }
-    const objects = s.objectsByPageId[p.id] ?? emptyObjects;
-    const next = JSON.stringify([
-      p.id,
-      s.currentPageIndex,
-      p.background,
-      p.templateId,
-      p.width,
-      p.height,
-      p.rotation,
-      p.lineSpacing,
-      p.pdfImagePath,
-    ]);
-    if (key !== next || items !== objects) {
-      const token = ++generation;
-      key = next;
-      items = objects;
-      if (board && board.page.id !== p.id) emit(null);
-      board = null;
-      void prepare(p, objects, s.currentPageIndex + 1).then((prepared) => {
-        if (token !== generation) return;
-        board = prepared;
-        refresh();
-      });
-    } else if (board) {
-      const strokes = s.strokesByPageId[p.id] ?? emptyStrokes;
-      if (strokes !== board.strokes || !board.strokes.length) {
-        board = { ...board, strokes };
-        emit(board);
+      const objects = s.objectsByPageId[p.id] ?? emptyObjects;
+      const key = JSON.stringify([
+        p.background,
+        p.templateId,
+        p.paperSize,
+        p.width,
+        p.height,
+        p.rotation,
+        p.lineSpacing,
+        p.pdfImagePath,
+      ]);
+      const prev = cache.get(p.id);
+      const number = positions.get(p.id)!;
+      if (!prev || prev.key !== key || prev.items !== objects) {
+        const entry: { key: string; items: CanvasObject[]; board?: Board } = {
+          key,
+          items: objects,
+        };
+        cache.set(p.id, entry);
+        void prepare(p, objects, number)
+          .then((board) => {
+            const latest = useEditorStore.getState();
+            if (
+              stopped ||
+              cache.get(p.id) !== entry ||
+              latest.notebook?.id !== notebookId ||
+              !latest.pages.some((x) => x.id === p.id)
+            )
+              return;
+            entry.board = { ...board, strokes: latest.strokesByPageId[p.id] ?? emptyStrokes };
+            emit(entry.board);
+          })
+          .catch(() => {
+            if (!stopped) warn();
+          });
+      } else if (prev.board) {
+        const strokes = s.strokesByPageId[p.id] ?? emptyStrokes;
+        if (prev.board.strokes !== strokes || prev.board.number !== number) {
+          prev.board = { ...prev.board, strokes, number };
+          emit(prev.board);
+        }
       }
     }
-  };
+  }
   const unsubscribe = useEditorStore.subscribe((s, prev) => {
     if (
-      s.pages === prev.pages &&
-      s.currentPageIndex === prev.currentPageIndex &&
-      s.strokesByPageId === prev.strokesByPageId &&
-      s.objectsByPageId === prev.objectsByPageId &&
-      s.loadedPageIds === prev.loadedPageIds &&
-      s.isLoadingNotebook === prev.isLoadingNotebook
+      s.pages !== prev.pages ||
+      s.currentPageIndex !== prev.currentPageIndex ||
+      s.strokesByPageId !== prev.strokesByPageId ||
+      s.objectsByPageId !== prev.objectsByPageId ||
+      s.loadedPageIds !== prev.loadedPageIds ||
+      s.isLoadingNotebook !== prev.isLoadingNotebook
     )
-      return;
-    if (!timer) timer = setTimeout(refresh, 55);
+      schedule();
   });
   refresh();
   return () => {
-    generation++;
+    stopped = true;
     clearTimeout(timer);
     unsubscribe();
     emit(null);
