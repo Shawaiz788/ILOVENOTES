@@ -29,9 +29,12 @@ import {
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import { IconButton } from '../../ui/components/IconButton';
 import { notesDb } from '../../data/db/database';
+import { JoinRoom } from './JoinRoom';
 import { GuestPage } from './GuestPage';
 import { publish } from './publish';
 import {
+  lastMeetingKey,
+  parseLastMeeting,
   useMeet,
   broadcast,
   layout,
@@ -46,7 +49,7 @@ import {
 import type { Start } from './transport';
 
 export function DepartureToast({ inPanel = false }: { inPanel?: boolean }) {
-  const message = useMeet((s) => s.panelOpen === inPanel ? s.departure : '');
+  const message = useMeet((s) => (s.panelOpen === inPanel ? s.departure : ''));
   const insets = useSafeAreaInsets();
   if (!message) return null;
   return (
@@ -93,7 +96,11 @@ export function Meet({
   const { palette: p, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const [visible, show] = useState(false);
-  const [code, input] = useState('');
+  const [role, selectRole] = useState<'Host' | 'Join' | null>(null);
+  const [draft, input] = useState<string | null>(null);
+  const last = useMeet((s) => s.lastMeeting);
+  const tab = role ?? (last ? 'Join' : 'Host');
+  const code = draft ?? last?.code ?? '';
   const [name, setName] = useState('');
   const [save, setSave] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -128,10 +135,20 @@ export function Meet({
   useEffect(() => {
     if (!visible) return;
     let active = true;
+    if (!useMeet.getState().lastMeeting) {
+      void notesDb
+        .getSetting(lastMeetingKey)
+        .then((raw) => {
+          const saved = parseLastMeeting(raw);
+          if (active && saved && !useMeet.getState().lastMeeting)
+            useMeet.setState({ lastMeeting: saved });
+        })
+        .catch(() => {});
+    }
     void notesDb
       .getSetting(nameKey)
       .then((value) => {
-        if (active && value) setName(value);
+        if (active && value) setName((old) => old || value);
       })
       .catch(() => {});
     return () => {
@@ -148,14 +165,23 @@ export function Meet({
       return;
     }
     void notesDb.setSetting(nameKey, name.trim()).catch(() => {});
+    selectRole('code' in request ? 'Join' : 'Host');
     startRoom(request, name, 'code' in request && save);
   };
   const close = () => {
     if (guest) {
       leave();
-      input('');
+      selectRole('Join');
+      input(null);
+      show(true);
+      return;
     }
-    if (!room) leave();
+    if (!room) {
+      leave();
+      input(null);
+      selectRole(null);
+      setSave(false);
+    }
     setCopied(false);
     setConfirm(false);
     show(false);
@@ -576,6 +602,61 @@ export function Meet({
                     </>
                   ) : (
                     <>
+                      <View
+                        accessibilityRole="tablist"
+                        style={{
+                          flexDirection: 'row',
+                          backgroundColor: p.bgSubtle,
+                          borderRadius: 14,
+                          padding: 4,
+                          gap: 4,
+                        }}
+                      >
+                        {(['Host', 'Join'] as const).map((option) => {
+                          const selected = tab === option;
+                          return (
+                            <Pressable
+                              key={option}
+                              accessibilityRole="tab"
+                              accessibilityState={{ selected }}
+                              onPress={() => {
+                                selectRole(option);
+                                useMeet.setState({ error: '' });
+                              }}
+                              style={{
+                                flex: 1,
+                                minHeight: 44,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 7,
+                                borderRadius: 11,
+                                backgroundColor: selected ? p.bgSurface : 'transparent',
+                                borderWidth: 1,
+                                borderColor: selected ? p.border : 'transparent',
+                              }}
+                            >
+                              {option === 'Host' ? (
+                                <Presentation
+                                  size={18}
+                                  color={selected ? p.accent : p.textSecondary}
+                                />
+                              ) : (
+                                <Users size={18} color={selected ? p.accent : p.textSecondary} />
+                              )}
+                              <Text
+                                style={{
+                                  fontWeight: '600',
+                                  fontSize: 15,
+                                  color: selected ? p.textPrimary : p.textSecondary,
+                                }}
+                              >
+                                {option}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
                       {error && (
                         <Text accessibilityLiveRegion="polite" style={{ color: p.danger }}>
                           {error}
@@ -592,87 +673,40 @@ export function Meet({
                         onChangeText={setName}
                       />
                       <Text style={hint}>
-                        Remembered on this device. You can change it before any meeting.
+                        Saved on this device. Anyone with the room code can preview your name.
                       </Text>
-                      {row(
-                        'Start class',
-                        () => start({ mode: 'class' }),
-                        Presentation,
-                        'Present pages with group audio. Everyone starts muted. Up to 6 people.',
-                      )}
-                      {row(
-                        'Share notes',
-                        () => start({ mode: 'notes' }),
-                        NotebookPen,
-                        'Write together without audio. Edits save in your notebook. Up to 12 people.',
-                      )}
-                      <Text style={hint}>
-                        While hosting, guests can browse and save every page of each notebook you
-                        open. Only share codes with people you trust.
-                      </Text>
-                      <View
-                        style={{
-                          height: StyleSheet.hairlineWidth,
-                          backgroundColor: p.border,
-                          marginVertical: 2,
-                        }}
-                      />
-                      <Text style={{ fontSize: 16, fontWeight: '600', color: p.textPrimary }}>
-                        Join with code
-                      </Text>
-                      <TextInput
-                        style={[...field, { letterSpacing: 2 }]}
-                        accessibilityLabel="Room code"
-                        value={code}
-                        placeholder="Enter 10 characters"
-                        placeholderTextColor={p.textMuted}
-                        autoCorrect={false}
-                        autoCapitalize="characters"
-                        returnKeyType="go"
-                        onChangeText={(v) =>
-                          input(
-                            v
-                              .toUpperCase()
-                              .replace(/[^A-Z2-9]/g, '')
-                              .slice(0, 10),
-                          )
-                        }
-                        onSubmitEditing={() => {
-                          if (code.length === 10) start({ code });
-                        }}
-                      />
-                      <Pressable
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: save }}
-                        onPress={() => setSave(!save)}
-                        style={[styles.row, { backgroundColor: save ? p.accentSoft : p.bgSubtle }]}
-                      >
-                        <View
-                          style={{
-                            width: 20,
-                            height: 20,
-                            borderRadius: 5,
-                            borderWidth: 2,
-                            borderColor: p.accent,
-                            backgroundColor: save ? p.accent : 'transparent',
-                          }}
-                        />
-                        <View style={{ flex: 1 }}>
-                          <Text style={{ fontWeight: '600', color: p.textPrimary }}>
-                            Save a local copy
-                          </Text>
+                      {tab === 'Host' ? (
+                        <>
+                          {row(
+                            'Start class',
+                            () => start({ mode: 'class' }),
+                            Presentation,
+                            'Teach with audio. Everyone starts muted. Up to 6 people.',
+                          )}
+                          {row(
+                            'Share notes',
+                            () => start({ mode: 'notes' }),
+                            NotebookPen,
+                            'Write together without audio. Up to 12 people.',
+                          )}
                           <Text style={hint}>
-                            Keep each shared notebook updated in your library until you leave.
+                            While hosting, guests can browse and save every page of each notebook
+                            you open. Only share codes with people you trust.
                           </Text>
-                        </View>
-                      </Pressable>
-                      {row(
-                        'Join',
-                        () => start({ code }),
-                        undefined,
-                        undefined,
-                        'primary',
-                        code.length !== 10,
+                        </>
+                      ) : (
+                        <JoinRoom
+                          code={code}
+                          change={(value) => {
+                            input(value);
+                            useMeet.setState({ error: '' });
+                          }}
+                          last={last}
+                          save={save}
+                          toggleSave={() => setSave(!save)}
+                          active={panelVisible}
+                          join={() => start({ code })}
+                        />
                       )}
                     </>
                   )}

@@ -11,7 +11,8 @@
  * - Direct tap-to-select Images & Tables (even while using the Pen tool!) + cropped/rotated Skia images.
  */
 
-import { pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
+import { scrollThumb } from '../gestures/scrollGeometry';
+import { pageHintInset, pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddPageFooter } from '../../ui/components/AddPageFooter';
 import React, {
@@ -131,6 +132,7 @@ import {
   adaptStrokeColorForSmartDark,
   getEffectivePaperPalette,
 } from './smartDarkMode';
+import { objectAtPoint } from '../gestures/objectTap';
 import { StickerSkiaNode } from './StickerSkiaNode';
 
 export interface SkiaCameraState {
@@ -143,6 +145,7 @@ export interface SkiaCameraState {
 export interface SkiaPageCanvasHandle {
   resetZoom: () => void;
   zoomBy: (factor: number) => void;
+  setZoom: (zoom: number) => void;
   scrollToPage: (index: number) => void;
 }
 
@@ -929,46 +932,62 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       [viewport.width, computeCenteredPanForRect, userZoom, panX, panY, syncCameraSnapshotJS],
     );
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        resetZoom: () => {
-          scrollToPageInternal(currentPageIdxRef.current);
-        },
-        zoomBy: (factor: number) => {
-          const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, userZoom.value * factor));
-          const updated = computePinchCameraUpdate({
-            startZoom: userZoom.value,
-            startPanX: panX.value,
-            startPanY: panY.value,
-            startFocalX: viewport.width * 0.5,
-            startFocalY: viewport.height * 0.5,
-            currFocalX: viewport.width * 0.5,
-            currFocalY: viewport.height * 0.5,
-            pinchScale: next / Math.max(userZoom.value, 0.01),
-            fitScale: baseFit.scale,
-            minZoom: MIN_ZOOM,
-            maxZoom: MAX_ZOOM,
-          });
-          const nextX = constrainX(updated.panX, updated.zoom);
-          userZoom.value = withTiming(updated.zoom, CAMERA_TIMING);
-          panX.value = withTiming(nextX, CAMERA_TIMING);
-          panY.value = withTiming(updated.panY, CAMERA_TIMING);
-          syncCameraSnapshotJS(updated.zoom, nextX, updated.panY);
-        },
-        scrollToPage: scrollToPageInternal,
-      }),
+    const setCanvasZoom = useCallback(
+      (next: number) => {
+        const updated = computePinchCameraUpdate({
+          startZoom: userZoom.value,
+          startPanX: panX.value,
+          startPanY: panY.value,
+          startFocalX: viewport.width * 0.5,
+          startFocalY: viewport.height * 0.5,
+          currFocalX: viewport.width * 0.5,
+          currFocalY: viewport.height * 0.5,
+          pinchScale: next / Math.max(userZoom.value, 0.01),
+          fitScale: baseFit.scale,
+          minZoom: MIN_ZOOM,
+          maxZoom: MAX_ZOOM,
+        });
+        const bounds = computeCameraBounds({
+          totalWidth: totalWidthSV.value,
+          totalHeight: totalHeightSV.value,
+          pageWidth: pageWidthSV.value,
+          verticalEndPadding: required + 4,
+          viewportWidth: viewport.width,
+          viewportHeight: viewport.height,
+          fitScale: baseFit.scale,
+          zoom: updated.zoom,
+          viewMode,
+        });
+        const target = clampPanToBounds(updated.panX, updated.panY, bounds);
+        userZoom.value = updated.zoom;
+        panX.value = target.panX;
+        panY.value = target.panY;
+        syncCameraSnapshotJS(updated.zoom, target.panX, target.panY);
+      },
       [
-        scrollToPageInternal,
-        constrainX,
         userZoom,
         panX,
         panY,
-        viewport.width,
-        viewport.height,
+        viewport,
         baseFit.scale,
+        totalWidthSV,
+        totalHeightSV,
+        pageWidthSV,
+        required,
+        viewMode,
         syncCameraSnapshotJS,
       ],
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        resetZoom: () => scrollToPageInternal(currentPageIdxRef.current),
+        zoomBy: (factor) => setCanvasZoom(userZoom.value * factor),
+        setZoom: setCanvasZoom,
+        scrollToPage: scrollToPageInternal,
+      }),
+      [scrollToPageInternal, userZoom, setCanvasZoom],
     );
 
     const screenToWorld = useCallback(
@@ -1108,31 +1127,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       return { rect, localBBox, worldBBox };
     }, [lassoSelection, worldLayout.rects, strokesByPageId, objectsByPageId]);
 
-    const hitTestObjectAtLocal = (pageId: string, localX: number, localY: number): CanvasObject | null => {
-      const objs = objectsMapRef.current[pageId] ?? [];
-      for (let i = objs.length - 1; i >= 0; i--) {
-        const o = objs[i]!;
-        if (
-          o.type !== 'image' &&
-          o.type !== 'table' &&
-          o.type !== 'shape' &&
-          o.type !== 'sticker'
-        ) {
-          continue;
-        }
-        const t = o.transform;
-        if (
-          localX >= t.x - 6 &&
-          localX <= t.x + t.width + 6 &&
-          localY >= t.y - 6 &&
-          localY <= t.y + t.height + 6
-        ) {
-          return o;
-        }
-      }
-      return null;
-    };
-
     const handleSingleBegin = useCallback(
       (token: number, sx: number, sy: number, sampleTime: number, pointerType?: number) => {
         clearHoldTimer();
@@ -1174,7 +1168,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           tapCandidateRef.current = null;
         }
 
-        if (action === 'pan' || !hit) {
+        if (action === 'pan' || !hit || selectedObjRef.current) {
           activeModeRef.current = 'pan';
           singlePanStartX.value = constrainX(panX.value, userZoom.value);
           singlePanStartY.value = panY.value;
@@ -1500,7 +1494,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         lassoScale,
         eraserWorldX,
         eraserWorldY,
-        tool,
         eraser,
         laser,
         rulerState,
@@ -1525,10 +1518,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
         // Check direct tap on an Image or Table (works in ANY tool without switching to Lasso!)
         const isCleanTap =
-          tap !== null && tap.maxTravel < 6 && Date.now() - tap.startTime < 260;
+          tap !== null && tap.maxTravel < 6 && (selectedObjRef.current || Date.now() - tap.startTime < 260);
 
         if (isCleanTap && (mode === 'draw' || mode === 'pan' || mode === 'lasso_draw')) {
-          const hitObj = hitTestObjectAtLocal(tap.pageId, tap.localX, tap.localY);
+          const hitObj = objectAtPoint(objectsMapRef.current[tap.pageId] ?? [], tap.localX, tap.localY);
           if (hitObj) {
             // Discard accidental 1-point ink dot and select the object directly!
             activePointsRef.current = [];
@@ -2291,9 +2284,35 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const finalRect = worldLayout.rects[worldLayout.rects.length - 1];
     const lastBottom = finalRect ? finalRect.y + finalRect.height : 0;
+    const firstSheetWidth = worldLayout.rects[0]?.width ?? 0;
+    const lastSheetWidth = finalRect?.width ?? 0;
+    const thumbStyle = useAnimatedStyle(() => {
+      const horizontal = modeSV.value === 'horizontal';
+      const w = viewportWSV.value,
+        h = viewportHSV.value,
+        s = fitScaleSV.value * userZoom.value;
+      const span = horizontal ? w : h;
+      const extent = (horizontal ? totalWidthSV.value : totalHeightSV.value) * s;
+      const start = horizontal ? Math.max(0, (w - firstSheetWidth * s) / 2) : 0;
+      const end = span - extent - (horizontal ? Math.max(0, (w - lastSheetWidth * s) / 2) : 0);
+      const thumb = scrollThumb(
+        h - controlsBottom - 74,
+        span,
+        span + start - end,
+        horizontal ? panX.value : panY.value,
+        start,
+        end,
+      );
+      return { height: thumb.height, transform: [{ translateY: thumb.offset }] };
+    });
+    const paperWidth = finalRect?.width ?? 0;
     const hintStyle = useAnimatedStyle(() => {
-      const edge = panY.value + lastBottom * fitScaleSV.value * userZoom.value;
-      return { transform: [{ translateY: pageHintOffset(edge, viewport.height, required) }] };
+      const scale = fitScaleSV.value * userZoom.value;
+      const edge = panY.value + lastBottom * scale;
+      return {
+        paddingHorizontal: pageHintInset(viewport.width, paperWidth * scale),
+        transform: [{ translateY: pageHintOffset(edge, viewport.height, required) }],
+      };
     });
     return (
       <View
@@ -2323,8 +2342,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 );
               })}
 
-              {props.hostPageId && visibleRects.map(rect => rect.pageId === props.hostPageId ?
-                <Rect key={rect.pageId} x={rect.x} y={rect.y} width={rect.width} height={rect.height} color="#168C78" style="stroke" strokeWidth={5} /> : null)}
+              {props.hostPageId &&
+                visibleRects.map((rect) =>
+                  rect.pageId === props.hostPageId ? (
+                    <Rect
+                      key={rect.pageId}
+                      x={rect.x}
+                      y={rect.y}
+                      width={rect.width}
+                      height={rect.height}
+                      color="#168C78"
+                      style="stroke"
+                      strokeWidth={5}
+                    />
+                  ) : null,
+                )}
               {/* Layer 2: Live in-progress stroke on UI thread (with live Dotted/Dashed/Neon/Outline preview) */}
               {activeProfile ? (
                 <Group>
@@ -2563,7 +2595,25 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           </View>
         ))}
 
-        {!props.hideAddPage && finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
+        <Animated.View
+          pointerEvents="none"
+          testID="scroll-thumb"
+          style={[
+            {
+              position: 'absolute',
+              right: insets.right + 4,
+              top: 12,
+              width: 5,
+              borderRadius: 4,
+              backgroundColor: hintColor,
+              opacity: 0.75,
+            },
+            thumbStyle,
+          ]}
+        />
+        {!props.hideAddPage &&
+        finalRect &&
+        (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
           <Animated.View pointerEvents="box-none" style={[styles.hintAnchor, hintStyle]}>
             <AddPageFooter
               width={viewport.width}

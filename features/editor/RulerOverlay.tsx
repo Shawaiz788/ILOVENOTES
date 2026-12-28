@@ -20,17 +20,61 @@ import { X } from 'lucide-react-native';
 import { snapRulerAngle, type RulerState } from '../../engine/gestures/rulerMath';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import { createSoftShadow, radii, spacing, typography } from '../../ui/theme/tokens';
+import { useRulerInput } from './useRulerInput';
 import { hapticSelection } from '../../ui/utils/haptics';
 
+const RulerTicks = React.memo(function RulerTicks({
+  length, thickness, tickColor,
+}: { length: number; thickness: number; tickColor: string }) {
+  const tickCount = Math.floor(length / 8);
+  return (
+    <Svg
+      pointerEvents="none"
+      width={length}
+      height={thickness}
+      style={StyleSheet.absoluteFill}
+    >
+      {Array.from({ length: tickCount }).map((_, i) => {
+        const x = i * 8 + 4;
+        const isMajor = i % 10 === 0;
+        const isMid = i % 5 === 0;
+        const h = isMajor ? 14 : isMid ? 9 : 5;
+        return (
+          <React.Fragment key={i}>
+            <Line
+              x1={x}
+              y1={0}
+              x2={x}
+              y2={h}
+              stroke={tickColor}
+              strokeWidth={isMajor ? 1.3 : 0.8}
+            />
+            <Line
+              x1={x}
+              y1={thickness}
+              x2={x}
+              y2={thickness - h}
+              stroke={tickColor}
+              strokeWidth={isMajor ? 1.3 : 0.8}
+            />
+          </React.Fragment>
+        );
+      })}
+    </Svg>
+  );
+});
+
 interface RulerOverlayProps {
+  canvasWrapRef: React.RefObject<React.ComponentRef<typeof View> | null>;
   ruler: RulerState;
   viewport: { width: number; height: number };
   onChange: (next: RulerState) => void;
   onClose: () => void;
 }
 
-export function RulerOverlay({ ruler, viewport, onChange, onClose }: RulerOverlayProps) {
+export function RulerOverlay({ canvasWrapRef, ruler, viewport, onChange, onClose }: RulerOverlayProps) {
   const { palette, isDark } = useTheme();
+  const { bar, label } = useRulerInput(ruler, onChange, canvasWrapRef);
   const rulerRef = useRef(ruler);
   const viewportRef = useRef(viewport);
   const onChangeRef = useRef(onChange);
@@ -105,7 +149,6 @@ export function RulerOverlay({ ruler, viewport, onChange, onClose }: RulerOverla
 
   if (!ruler.visible) return null;
 
-  const tickCount = Math.floor(ruler.length / 8);
   const tickColor = isDark ? 'rgba(245, 243, 238, 0.55)' : 'rgba(26, 27, 32, 0.48)';
   const rulerBg = isDark ? 'rgba(32, 36, 46, 0.86)' : 'rgba(255, 253, 248, 0.90)';
 
@@ -113,6 +156,7 @@ export function RulerOverlay({ ruler, viewport, onChange, onClose }: RulerOverla
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <GestureDetector gesture={rulerGesture}>
         <View
+          ref={bar}
           style={[
             styles.rulerBar,
             createSoftShadow(palette, 'md'),
@@ -128,39 +172,7 @@ export function RulerOverlay({ ruler, viewport, onChange, onClose }: RulerOverla
           ]}
         >
           {/* Crisp SVG tick marks along both top & bottom straight edges */}
-          <Svg
-            pointerEvents="none"
-            width={ruler.length}
-            height={ruler.thickness}
-            style={StyleSheet.absoluteFill}
-          >
-            {Array.from({ length: tickCount }).map((_, i) => {
-              const x = i * 8 + 4;
-              const isMajor = i % 10 === 0;
-              const isMid = i % 5 === 0;
-              const h = isMajor ? 14 : isMid ? 9 : 5;
-              return (
-                <React.Fragment key={i}>
-                  <Line
-                    x1={x}
-                    y1={0}
-                    x2={x}
-                    y2={h}
-                    stroke={tickColor}
-                    strokeWidth={isMajor ? 1.3 : 0.8}
-                  />
-                  <Line
-                    x1={x}
-                    y1={ruler.thickness}
-                    x2={x}
-                    y2={ruler.thickness - h}
-                    stroke={tickColor}
-                    strokeWidth={isMajor ? 1.3 : 0.8}
-                  />
-                </React.Fragment>
-              );
-            })}
-          </Svg>
+          <RulerTicks length={ruler.length} thickness={ruler.thickness} tickColor={tickColor} />
 
           {/* Center Angle Pill & Close Button (2 fingers anywhere on ruler rotates!) */}
           <View style={styles.centerControls}>
@@ -174,10 +186,10 @@ export function RulerOverlay({ ruler, viewport, onChange, onClose }: RulerOverla
                 styles.anglePill,
                 { backgroundColor: palette.bgSurface, borderColor: palette.accentBorder },
               ]}
-              accessibilityLabel={`Ruler angle ${Math.round(ruler.angleDeg)} degrees, tap to cycle 0, 45, 90`}
+              accessibilityLabel={`Ruler angle ${Math.round(ruler.angleDeg * 10) / 10} degrees, tap to cycle 0, 45, 90`}
             >
               <Text style={[styles.angleText, { color: palette.accent }]}>
-                {Math.round(ruler.angleDeg)}°
+                {label ?? `${Math.round(ruler.angleDeg * 10) / 10}°`}
               </Text>
             </Pressable>
 

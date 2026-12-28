@@ -1,6 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, ScrollView } from 'react-native';
-import { Hand, Highlighter, PenLine, Undo2, ZoomIn, ZoomOut, Maximize } from 'lucide-react-native';
+import { ZoomPanel } from '../../ui/components/ZoomPanel';
+import {
+  SlidersHorizontal,
+  Hand,
+  Highlighter,
+  PenLine,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+  Maximize,
+} from 'lucide-react-native';
 import { SkiaPageCanvas, type SkiaPageCanvasHandle } from '../../engine/rendering/SkiaPageCanvas';
 import { DEFAULT_RULER_STATE } from '../../engine/gestures/rulerMath';
 import { useTheme } from '../../ui/theme/ThemeProvider';
@@ -19,6 +29,8 @@ export function GuestPage({
   edit: boolean;
 }) {
   const { palette: p } = useTheme();
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const [percent, setPercent] = useState(100);
   const [index, setIndex] = useState(0);
   const board = boards[index] ?? boards[0]!;
   const live = usePreview();
@@ -69,6 +81,9 @@ export function GuestPage({
         <SkiaPageCanvas
           ref={canvas}
           hideAddPage
+          hintColor={p.accent}
+          onZoomChange={setPercent}
+          onCanvasTapOutside={() => setZoomOpen(false)}
           pages={pages}
           currentPageIndex={Math.min(index, boards.length - 1)}
           hostPageId={focus}
@@ -114,6 +129,9 @@ export function GuestPage({
           onRedoShortcut={noop}
           canvasBgColor={p.bgCanvas}
         />
+        {zoomOpen && (
+          <ZoomPanel bottom={10} percent={percent} onChange={(z) => canvas.current?.setZoom(z)} />
+        )}
       </View>
       {board.missing ? (
         <Text style={{ textAlign: 'center', color: p.textSecondary }}>
@@ -186,6 +204,12 @@ export function GuestPage({
             icon={<ZoomIn size={20} color={p.textPrimary} />}
             onPress={() => canvas.current?.zoomBy(1.25)}
           />
+          {action(
+            zoomOpen ? 'Close zoom slider' : 'Open zoom slider',
+            SlidersHorizontal,
+            () => setZoomOpen((open) => !open),
+            zoomOpen,
+          )}
         </ScrollView>
       </View>
     </>

@@ -29,6 +29,7 @@ export function AddPageFooter({
   const { left, right } = useSafeAreaInsets();
   const window = useWindowDimensions();
   const layout = pageHintLayout((width || window.width) - left - right, controlsBottom);
+  const [compact, setCompact] = React.useState(false);
   const action = ready ? 'Release' : horizontal ? 'Swipe left or tap' : 'Scroll down or tap';
 
   return (
@@ -43,6 +44,7 @@ export function AddPageFooter({
       ]}
     >
       <Pressable
+        onLayout={({ nativeEvent }) => setCompact(nativeEvent.layout.width < 240)}
         accessibilityRole="button"
         accessibilityLabel={`Add Page ${nextPage}`}
         onPress={() => {
@@ -53,7 +55,7 @@ export function AddPageFooter({
       >
         <Plus size={16} color={color} />
         <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label, { color }]}>
-          {action} to add Page {nextPage}
+          {compact ? (ready ? 'Release' : `Add Page ${nextPage}`) : `${action} to add Page ${nextPage}`}
         </Text>
       </Pressable>
     </View>
@@ -63,6 +65,7 @@ export function AddPageFooter({
 const styles = StyleSheet.create({
   footer: { alignItems: 'center', paddingTop: 8, flexShrink: 0 },
   button: {
+    maxWidth: '100%',
     height: PAGE_HINT_HEIGHT,
     borderRadius: 12,
     flexDirection: 'row',

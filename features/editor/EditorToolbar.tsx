@@ -740,6 +740,8 @@ export function EditorToolbar({
                 <TouchWriteIcon size={16} color={palette.textPrimary} />
               )}
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
                 style={[
                   styles.inputModeLabel,
                   { color: stylusOnlyMode ? palette.accent : palette.textSecondary },
@@ -1900,6 +1902,8 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
   },
   inputModePill: {
+    width: 96,
+    justifyContent: 'center',
     minHeight: 44,
     paddingHorizontal: 9,
     borderRadius: radii.md,
@@ -1909,6 +1913,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 2,
   },
   inputModeLabel: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: typography.weight.semibold,
   },

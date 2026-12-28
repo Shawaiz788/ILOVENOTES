@@ -50,9 +50,11 @@ Open **Meet** from the library or editor. Enter a display name once per device. 
 | Live Classroom | **Start class** | Teacher only | Two-way, everyone starts muted | 6 |
 | Shared Notes | **Share notes** | Everyone, on any shared page | None | 12 |
 
-**Host a session.** Send the generated 10-character code to people you trust. Open a notebook to share it. In a class, students can unmute by default. Open the participant list to disable microphones individually or for everyone currently connected. Restoring permission lets students unmute themselves.
+**Host a session.** Select **Host**, then **Start class** or **Share notes**. Send the generated 10-character code to people you trust. Open a notebook to share it. In a class, students can unmute by default. Open the participant list to disable microphones individually or for everyone currently connected. Restoring permission lets students unmute themselves.
 
-**Join a session.** Enter the code and select **Join**. Watch strokes appear as the host writes. Scroll independently, look for the green border around the host's page, or tap the host page number to jump back. In Shared Notes, you can undo your own strokes on the page you're viewing.
+**Join a session.** Select **Join** and enter the code. Anyone with the code can preview the host, display names and room size before selecting **Join meeting**. Refresh the list to check for changes. Watch strokes appear as the host writes. Scroll independently, look for the green border around the host's page, or tap the host page number to jump back. In Shared Notes, you can undo your own strokes on the page you're viewing.
+
+**Rejoin.** After leaving or disconnecting, select **Rejoin** on the Join tab. The app remembers only the last room you successfully joined on this device. The host must still be connected. Choose **Use another code** to switch meetings.
 
 **Keep a copy.** Choose **Save a local copy** before joining or during the session. Each shared notebook becomes a separate editable notebook in your library. The app saves received changes periodically and finishes pending saves when you leave. Copies stop updating after the session.
 

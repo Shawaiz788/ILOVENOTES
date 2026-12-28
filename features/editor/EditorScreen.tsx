@@ -23,7 +23,7 @@ import {
 } from 'react-native';
 import { PhotoMenu, type PhotoAnchor } from './PhotoMenu';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeftRight,
@@ -49,6 +49,7 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react-native';
+import { ZoomPanel } from '../../ui/components/ZoomPanel';
 import { persistPickedImage } from '../../data/storage/mediaStorage';
 import type {
   ImageObjectPayload,
@@ -103,9 +104,12 @@ interface EditorScreenProps {
 
 export function EditorScreen({ notebookId }: EditorScreenProps) {
   const router = useRouter();
+  const navigation = useNavigation();
+  const leavingRef = useRef(false);
   const insets = useSafeAreaInsets();
   const layout = useLayout();
   const palette = editorPalette(useTheme().palette);
+  const canvasWrapRef = useRef<React.ComponentRef<typeof View>>(null);
   const canvasRef = useRef<SkiaPageCanvasHandle>(null);
 
   const {
@@ -211,6 +215,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
   const refreshLibrary = useLibraryStore((s) => s.refresh);
 
+  const [zoomOpen,setZoomOpen]=useState(false);
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
@@ -475,9 +480,18 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   });
 
   const handleBack = async () => {
-    await flushSaveNow();
-    await refreshLibrary();
-    router.back();
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    try {
+      await flushSaveNow();
+      await refreshLibrary();
+      // Browser Back may have already removed this screen during the save.
+      if (!navigation.isFocused()) return;
+      if (router.canGoBack()) router.back();
+      else router.replace('/');
+    } finally {
+      leavingRef.current = false;
+    }
   };
 
   const currentPage = pages[currentPageIndex] ?? null;
@@ -535,6 +549,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const stackHeader = safeWidth < 650;
   const hudBottom = (isToolbarTop ? insets.bottom : 0) + 12;
   const workspaceWidth = canvasMeta?.viewport.width || layout.width;
+  const compactZoom=workspaceWidth-insets.left-insets.right<370;
   const footer = pageHintLayout(workspaceWidth - insets.left - insets.right, hudBottom);
 
   const ViewModeIcon = defaultViewMode === 'horizontal' ? ArrowLeftRight : ArrowUpDown;
@@ -637,7 +652,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           {stackHeader && <HostMic />}
         </View>
 
-        <View style={[styles.headerRight, stackHeader && styles.spread, safeWidth < 360 && { gap: 0 }]}>
+        <View
+          style={[styles.headerRight, stackHeader && styles.spread, safeWidth < 360 && { gap: 0 }]}
+        >
           <Pressable
             testID="editor-viewmode-btn"
             onPress={handleCycleViewMode}
@@ -735,7 +752,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           />
         ) : null}
 
-        <View style={styles.canvasWrap}>
+        <View ref={canvasWrapRef} style={styles.canvasWrap}>
           {isLoadingNotebook || !currentPage ? (
             <View style={[styles.loadingCanvas, { backgroundColor: canvasBackdrop }]}>
               <ActivityIndicator size="large" color={palette.accent} />
@@ -797,6 +814,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   void handlePullAddPage();
                 }}
                 onCanvasTapOutside={() => {
+                  setZoomOpen(false);
                   setLassoRecolorOpen(false);
                 }}
                 onUndoShortcut={undo}
@@ -827,6 +845,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
               {/* Interactive Magnetic Studio Ruler Overlay */}
               {rulerState.visible && canvasMeta ? (
                 <RulerOverlay
+                  canvasWrapRef={canvasWrapRef}
                   ruler={rulerState}
                   viewport={canvasMeta.viewport}
                   onChange={setRulerState}
@@ -1099,7 +1118,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     },
                   ]}
                 >
-                  <View style={[styles.hudPill, { backgroundColor: palette.group }]}>
+                  <View style={[styles.hudPill, { flexShrink: 1, backgroundColor: palette.group }]}>
                     <Pressable
                       disabled={currentPageIndex === 0}
                       onPress={() => {
@@ -1115,7 +1134,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     <Pressable
                       onPress={() => setThumbnailsOpen(true)}
                       accessibilityLabel="Open page thumbnails"
-                      style={styles.pageCounterHit}
+                      style={[
+                        styles.pageCounterHit,
+                        { flexShrink: 1 },
+                        compactZoom && { paddingHorizontal: 3 },
+                      ]}
                     >
                       <Text style={[styles.hudText, { color: palette.textPrimary }]}>
                         {currentPageIndex + 1} / {pages.length}
@@ -1150,20 +1173,51 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                     </Pressable>
                   </View>
 
-                  <Pressable
-                    onPress={() => {
-                      void hapticSelection();
-                      canvasRef.current?.resetZoom();
-                    }}
-                    accessibilityLabel={`Zoom ${zoomPercent} percent, tap to reset`}
-                    style={[styles.hudPill, styles.zoomPill, { backgroundColor: palette.group }]}
-                  >
-                    <ZoomIn size={14} color={palette.textSecondary} />
-                    <Text style={[styles.hudText, { color: palette.textPrimary }]}>
-                      {zoomPercent}%
-                    </Text>
-                  </Pressable>
+                  <View style={[styles.hudPill, { backgroundColor: palette.group }]}>
+                    <Pressable
+                      onPress={() => {
+                        void hapticSelection();
+                        canvasRef.current?.resetZoom();
+                      }}
+                      accessibilityLabel={`Zoom ${zoomPercent} percent, tap to reset`}
+                      style={[
+                        styles.hudPill,
+                        styles.zoomPill,
+                        compactZoom && {
+                          paddingHorizontal: 6,
+                          minWidth: 44,
+                          justifyContent: 'center',
+                        },
+                      ]}
+                    >
+                      {!compactZoom && <ZoomIn size={14} color={palette.textSecondary} />}
+                      <Text style={[styles.hudText, { color: palette.textPrimary }]}>
+                        {zoomPercent}%
+                      </Text>
+                    </Pressable>
+                    <View style={[styles.hudDivider, { backgroundColor: palette.border }]} />
+                    <IconButton
+                      testID="zoom-slider-button"
+                      accessibilityLabel={zoomOpen ? 'Close zoom slider' : 'Open zoom slider'}
+                      icon={
+                        <SlidersHorizontal
+                          size={18}
+                          color={zoomOpen ? palette.accent : palette.textPrimary}
+                        />
+                      }
+                      active={zoomOpen}
+                      onPress={() => setZoomOpen((open) => !open)}
+                    />
+                  </View>
                 </View>
+              )}
+              {!focusMode && zoomOpen && (
+                <ZoomPanel
+                  percent={zoomPercent}
+                  right={insets.right + 12}
+                  bottom={hudBottom + 54}
+                  onChange={(z) => canvasRef.current?.setZoom(z)}
+                />
               )}
             </>
           )}

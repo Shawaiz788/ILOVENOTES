@@ -1,3 +1,4 @@
+import { notesDb } from '../../data/db/database';
 import { createCopy } from './copy';
 import { computeStrokeBBox } from '../../engine/ink/smoothing';
 import { createId } from '../../data/models/id';
@@ -7,9 +8,26 @@ import { useEditorStore } from '../editor/editorStore';
 import { connect, type Ready, type Start } from './transport';
 import { applyUpdate, guestStroke, update, type Board, type Update } from './protocol';
 
+export const lastMeetingKey = 'meet_last_joined';
+export type LastMeeting = Pick<Ready, 'code' | 'mode'>;
+export function parseLastMeeting(raw: string | null): LastMeeting | null {
+  try {
+    const entry = JSON.parse(raw ?? 'null');
+    if (
+      typeof entry?.code === 'string' &&
+      /^[A-Z2-9]{10}$/.test(entry.code) &&
+      ['class', 'notes'].includes(entry.mode)
+    )
+      return { code: entry.code, mode: entry.mode };
+  } catch {
+    /* Ignore stale or corrupt settings. */
+  }
+  return null;
+}
 type Member = { id: string; name: string };
 type State = {
-  panelOpen:boolean;
+  lastMeeting: LastMeeting | null;
+  panelOpen: boolean;
   departure: string;
   members: Member[];
   denied: string[];
@@ -33,7 +51,8 @@ type State = {
   linked: boolean;
 };
 const initial: State = {
-  panelOpen:false,
+  lastMeeting: null,
+  panelOpen: false,
   departure: '',
   members: [],
   denied: [],
@@ -276,7 +295,7 @@ export function leave(error = '') {
   for (const copy of copies.values()) void copy.flush();
   copies.clear();
   own.clear();
-  set({ ...initial, error });
+  set({ ...initial, lastMeeting: get().lastMeeting, error });
 }
 export function startRoom(start: Start, displayName: string, saving = false) {
   leave();
@@ -294,95 +313,101 @@ export function startRoom(start: Start, displayName: string, saving = false) {
   }
   set({ pending: true, hostName: name, saving, status: saving ? 'Waiting for pages...' : '' });
   try {
-    connection = connect(url, start, {
-      ready: (room) => set({ room, pending: false }),
-      count: (count) => set({ count }),
-      open: (id) => {
-        const room = get().room;
-        if (!room) return;
-        if (room.id === room.host) {
-          set({ members: [...get().members, { id, name: 'Guest' }] });
-          connection?.send({ type: 'policy', denied: get().denied, active: [...speakers] }, id);
-          connection?.send({ type: 'identify' }, id);
-          connection?.send(manifest(), id);
-          transfers.set(id, { queue: new Set([get().focus, ...ids]) });
-          pump(id);
-        } else if (id === room.host) {
-          set({ linked: true });
-          connection?.send({ type: 'hello', name }, id);
-        }
-      },
-      left: (id) => {
-        transfers.delete(id);
-        own.delete(id);
-        const member = get().members.find((m) => m.id === id);
-        if (member) {
-          clearTimeout(departureTimer);
-          set({
-            departure: member.name + ' left',
-            members: get().members.filter((m) => m.id !== id),
-          });
-          departureTimer = setTimeout(() => set({ departure: '' }), 2600);
-        }
-        if (speakers.delete(id) || get().denied.includes(id))
-          restrict(get().denied.filter((v) => v !== id));
-      },
-      message: (id, value) => {
-        const { room } = get();
-        if (!room) return;
-        if (room.id !== room.host) {
-          if (id === room.host) receive(value, id);
-          return;
-        }
-        const msg = value as { type: string; page: string; name: string; enabled?: boolean };
-        if (msg.type === 'mic' && room.mode === 'class' && !get().denied.includes(id)) {
-          if (msg.enabled === true) speakers.add(id);
-          else speakers.delete(id);
-          restrict(get().denied);
-          return;
-        }
-        if (msg.type === 'hello' && typeof msg.name === 'string') {
-          set({
-            members: get().members.map((m) =>
-              m.id === id ? { id, name: msg.name.trim().slice(0, 40) || 'Guest' } : m,
-            ),
-          });
-          return;
-        }
-        if (msg.type === 'ack') {
-          const t = transfers.get(id);
-          if (t && t.waiting === msg.page) {
-            t.waiting = undefined;
+    connection = connect(
+      url,
+      { ...start, name },
+      {
+        ready: (room) => set({ room, pending: false }),
+        count: (count) => set({ count }),
+        open: (id) => {
+          const room = get().room;
+          if (!room) return;
+          if (room.id === room.host) {
+            set({ members: [...get().members, { id, name: 'Guest' }] });
+            connection?.send({ type: 'policy', denied: get().denied, active: [...speakers] }, id);
+            connection?.send({ type: 'identify' }, id);
+            connection?.send(manifest(), id);
+            transfers.set(id, { queue: new Set([get().focus, ...ids]) });
             pump(id);
+          } else if (id === room.host) {
+            const lastMeeting = { code: room.code, mode: room.mode };
+            set({ linked: true, lastMeeting });
+            void notesDb.setSetting(lastMeetingKey, JSON.stringify(lastMeeting)).catch(() => {});
+            connection?.send({ type: 'hello', name }, id);
           }
-          return;
-        }
-        if (room.mode !== 'notes' || get().paused || !published.has(msg.page)) return;
-        const editor = useEditorStore.getState();
-        const page = editor.pages.find((p) => p.id === msg.page);
-        if (!page || editor.isLoadingNotebook || !editor.loadedPageIds[page.id]) return;
-        const mine = own.get(id) ?? new Set<string>();
-        if (msg.type === 'undo') {
-          const stroke = editor.strokesByPageId[page.id]
-            ?.slice()
-            .reverse()
-            .find((s) => mine.has(s.id));
-          if (stroke) {
-            editor.commitScribbleEraseOnPage(page.id, [stroke.id]);
-            mine.delete(stroke.id);
+        },
+        left: (id) => {
+          transfers.delete(id);
+          own.delete(id);
+          const member = get().members.find((m) => m.id === id);
+          if (member) {
+            clearTimeout(departureTimer);
+            set({
+              departure: member.name + ' left',
+              members: get().members.filter((m) => m.id !== id),
+            });
+            departureTimer = setTimeout(() => set({ departure: '' }), 2600);
           }
-          return;
-        }
-        const valid = guestStroke(value, page, room.mode);
-        if (valid) {
-          mine.add(valid.id);
-          own.set(id, mine);
-          editor.commitStrokeOnPage(page.id, valid, true);
-        }
+          if (speakers.delete(id) || get().denied.includes(id))
+            restrict(get().denied.filter((v) => v !== id));
+        },
+        message: (id, value) => {
+          const { room } = get();
+          if (!room) return;
+          if (room.id !== room.host) {
+            if (id === room.host) receive(value, id);
+            return;
+          }
+          const msg = value as { type: string; page: string; name: string; enabled?: boolean };
+          if (msg.type === 'mic' && room.mode === 'class' && !get().denied.includes(id)) {
+            if (msg.enabled === true) speakers.add(id);
+            else speakers.delete(id);
+            restrict(get().denied);
+            return;
+          }
+          if (msg.type === 'hello' && typeof msg.name === 'string') {
+            set({
+              members: get().members.map((m) =>
+                m.id === id ? { id, name: msg.name.trim().slice(0, 40) || 'Guest' } : m,
+              ),
+            });
+            return;
+          }
+          if (msg.type === 'ack') {
+            const t = transfers.get(id);
+            if (t && t.waiting === msg.page) {
+              t.waiting = undefined;
+              pump(id);
+            }
+            return;
+          }
+          if (room.mode !== 'notes' || get().paused || !published.has(msg.page)) return;
+          const editor = useEditorStore.getState();
+          const page = editor.pages.find((p) => p.id === msg.page);
+          if (!page || editor.isLoadingNotebook || !editor.loadedPageIds[page.id]) return;
+          const mine = own.get(id) ?? new Set<string>();
+          if (msg.type === 'undo') {
+            const stroke = editor.strokesByPageId[page.id]
+              ?.slice()
+              .reverse()
+              .find((s) => mine.has(s.id));
+            if (stroke) {
+              editor.commitScribbleEraseOnPage(page.id, [stroke.id]);
+              mine.delete(stroke.id);
+            }
+            return;
+          }
+          const valid = guestStroke(value, page, room.mode);
+          if (valid) {
+            mine.add(valid.id);
+            own.set(id, mine);
+            editor.commitStrokeOnPage(page.id, valid, true);
+          }
+        },
+        blocked: () => set({ blocked: true }),
+        end: leave,
       },
-      blocked: () => set({ blocked: true }),
-      end: leave,
-    });
+    );
   } catch {
     leave(
       'This build cannot start WebRTC. Install the latest app build or use a supported browser.',

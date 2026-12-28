@@ -14,7 +14,7 @@ type Events = {
   end: (text: string) => void;
 };
 
-export function connect(url: string, start: Start, events: Events) {
+export function connect(url: string, start: Start & { name?: string }, events: Events) {
   const api = rtc();
   const ws = new WebSocket(url);
   let room: Ready | undefined;

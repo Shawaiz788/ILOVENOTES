@@ -3,14 +3,14 @@
  * Native iOS and Android builds always use `SkiaPageCanvas.tsx` (GPU Skia).
  */
 
+import { useWebCamera } from './useWebCamera';
 import { WebPaper } from './WebPaper';
-import { pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
+import { pageHintInset, pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddPageFooter } from '../../ui/components/AddPageFooter';
 import React, {
   useCallback,
   useEffect,
-  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -23,17 +23,21 @@ import type {
   ImageObjectPayload,
   PenToolType,
   ShapeObjectPayload,
+  StickerObjectPayload,
   StrokePoint,
   TableObjectPayload,
 } from '../../data/models/types';
+import { getStickerById } from '../ink/stickers';
+import { StickerSvg } from '../../ui/components/StickerSvg';
 import { buildShapeSvgPath } from '../ink/shapes';
 import {
   computeMultiPageLayout,
-  constrainPageX,
+  type CameraTransformResult,
   shouldTriggerPullAddPage,
   findPageAtWorldPoint,
   type PageWorldRect,
 } from '../gestures/cameraMath';
+import { objectAtPoint } from '../gestures/objectTap';
 import { decidePointerAction, isPenTool, type PointerKind } from '../gestures/palmRejection';
 import { createEraserSweep } from '../ink/eraserSweep';
 import { computeSelectionBBox, findLassoSelection } from '../ink/lasso';
@@ -97,8 +101,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       onScribbleErase,
       onCanvasTapOutside,
       onStylusDetected,
-      onZoomChange,
-      onCameraChange,
+
       canvasBgColor,
       controlsBottom = 12,
       hintColor = '#ff8098',
@@ -108,8 +111,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
     const [viewport, setViewport] = useState({ width: 0, height: 0 });
     const level = strokeSmoothingEnabled ? stabilizerLevel : 0;
-    const [zoom, setZoom] = useState(1);
-    const [pan, setPan] = useState({ x: 0, y: 0 });
     const {
       controls: laser,
       trails: laserTrails,
@@ -124,7 +125,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       () => computeMultiPageLayout(pages, viewMode, currentPageIndex),
       [pages, viewMode, currentPageIndex],
     );
-    const activePage = pages[currentPageIndex] ?? pages[0];
+
     const activeRectRef = useRef<PageWorldRect | null>(null);
     const activeModeRef = useRef<'draw' | 'laser' | 'erase' | 'lasso' | 'pan' | 'ignore'>('ignore');
     const panOriginRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
@@ -152,56 +153,46 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     );
     useEffect(() => () => eraser.finish(true), [eraser]);
 
-    const baseScale = useMemo(() => {
-      if (viewport.width <= 0 || viewport.height <= 0 || !activePage) return 1;
-      return Math.min(
-        Math.max(viewport.width - 48, 120) / activePage.width,
-        Math.max(viewport.height - 80, 120) / activePage.height,
-      );
-    }, [viewport, activePage]);
-
-    const centerX = (viewport.width - (activePage?.width ?? 0) * baseScale * zoom) / 2;
-    const originX = constrainPageX(
-      centerX + pan.x,
-      viewport.width,
-      worldLayout.totalWidth,
-      activePage?.width ?? 0,
-      baseScale * zoom,
-      viewMode,
-    );
-
-    const originY = useMemo(() => {
-      if (!activePage || viewport.height <= 0) return 0;
-      return 32 + pan.y;
-    }, [activePage, viewport.height, pan.y]);
-
-    useImperativeHandle(
-      ref,
-      () => ({
-        resetZoom: () => {
-          setZoom(1);
-          const rect = worldLayout.rects.find((r) => r.pageIndex === currentPageIndex);
-          setPan({ x: -(rect?.x ?? 0) * baseScale, y: -(rect?.y ?? 0) * baseScale });
-          onZoomChange?.(100);
-        },
-        zoomBy: (factor: number) => {
-          setZoom((prev) => {
-            const next = Math.max(0.5, Math.min(4.5, prev * factor));
-            onZoomChange?.(Math.round(next * 100));
-            return next;
-          });
-        },
-        scrollToPage: (index) => {
-          const rect = worldLayout.rects.find((r) => r.pageIndex === index);
-          if (!rect) return;
-          setZoom(1);
-          setPan({ x: -rect.x * baseScale, y: -rect.y * baseScale });
-          onZoomChange?.(100);
-        },
-      }),
-      [onZoomChange, worldLayout, baseScale, currentPageIndex],
-    );
-
+    const insets = useSafeAreaInsets();
+    const required = pageHintLayout(
+      viewport.width - insets.left - insets.right,
+      controlsBottom,
+    ).height;
+    const { surface, current, apply, pinch, thumb, baseScale, zoom, originX, originY } =
+      useWebCamera(ref, props, worldLayout, viewport, props.hideAddPage ? 0 : required);
+    const contacts = useRef(new Map<number, Point2D>());
+    const gesture = useRef<{
+      start: CameraTransformResult;
+      center: Point2D;
+      distance: number;
+    } | null>(null);
+    const tap = useRef<{
+      x: number; y: number; time: number; pageId: string; objectId?: string;
+    } | null>(null);
+    const primary = useRef<number | null>(null);
+    function fingers() {
+      const [a, b] = Array.from(contacts.current.values());
+      if (!a || !b) return null;
+      return {
+        center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      };
+    }
+    function cancelTool() {
+      tap.current = null;
+      clearTimer();
+      if (activeModeRef.current === 'erase') eraser.finish(true);
+      if (activeModeRef.current === 'laser') laser.end(true);
+      setLivePoints([]);
+      setLiveLasso([]);
+      setEraserPos(null);
+      activeModeRef.current = 'ignore';
+      rawRef.current = [];
+      panOriginRef.current = null;
+      activeRectRef.current = null;
+      held.current = null;
+      primary.current = null;
+    }
     const screenToWorld = useCallback(
       (sx: number, sy: number): Point2D => {
         const s = baseScale * zoom;
@@ -213,10 +204,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const onLayout = (e: LayoutChangeEvent) => {
       const { width, height } = e.nativeEvent.layout;
       setViewport({ width, height });
-      onCameraChange?.({ zoom, panX: originX, panY: originY, fitScale: baseScale }, worldLayout, {
-        width,
-        height,
-      });
+
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -227,6 +215,19 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       const kind: PointerKind =
         e.pointerType === 'pen' ? 'stylus' : e.pointerType === 'mouse' ? 'mouse' : 'touch';
 
+      if (kind === 'touch') {
+        if (primary.current !== null && !contacts.current.has(primary.current)) return;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        contacts.current.set(e.pointerId, { x: sx, y: sy });
+        const pair = fingers();
+        if (pair) {
+          cancelTool();
+          gesture.current = { ...pair, start: current.current };
+          return;
+        }
+      }
+      if (primary.current !== null) return;
+      primary.current = e.pointerId;
       if (kind === 'stylus' && !hasDetectedStylus) {
         setHasDetectedStylus(true);
         onStylusDetected?.();
@@ -240,34 +241,27 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       });
       e.currentTarget.setPointerCapture?.(e.pointerId);
 
-      if (action === 'pan') {
-        activeModeRef.current = 'pan';
-        panOriginRef.current = { x: sx, y: sy, px: originX - centerX, py: pan.y };
-        return;
-      }
       const worldPt = screenToWorld(sx, sy);
       const hit = findPageAtWorldPoint(worldPt.x, worldPt.y, worldLayout.rects, 24);
+      if (hit && e.button === 0 && (props.selectedObject || action === 'pan' || action === 'lasso' || isPenTool(tool))) {
+        const pageId = hit.rect.pageId;
+        const obj = objectAtPoint(objectsByPageId[pageId] ?? [], hit.localX, hit.localY);
+        if (obj || props.selectedObject) {
+          tap.current = { x: sx, y: sy, time: Date.now(), pageId, objectId: obj?.id };
+        }
+      }
+      if (props.selectedObject || action === 'pan' || e.button === 1) {
+        if (e.button === 1) e.preventDefault();
+        activeModeRef.current = 'pan';
+        panOriginRef.current = { x: sx, y: sy, px: originX, py: originY };
+        return;
+      }
       if (!hit || action === 'ignore') {
         activeModeRef.current = 'ignore';
         return;
       }
       activeRectRef.current = hit.rect;
       const local = { x: hit.localX, y: hit.localY };
-
-      // Allow tapping an image, table, or shape directly on web preview too
-      const pageObjs = objectsByPageId[hit.rect.pageId] ?? [];
-      const tappedObj = pageObjs.find(
-        (o) =>
-          (o.type === 'image' || o.type === 'table' || o.type === 'shape') &&
-          local.x >= o.transform.x &&
-          local.x <= o.transform.x + o.transform.width &&
-          local.y >= o.transform.y &&
-          local.y <= o.transform.y + o.transform.height,
-      );
-      if (tappedObj && action === 'lasso') {
-        onSelectObject({ pageId: hit.rect.pageId, objectId: tappedObj.id });
-        return;
-      }
 
       if (action === 'laser') {
         activeModeRef.current = 'laser';
@@ -303,25 +297,26 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-      const mode = activeModeRef.current;
-      if (mode === 'ignore') return;
       const rectEl = e.currentTarget.getBoundingClientRect();
-      const sx = e.clientX - rectEl.left;
-      const sy = e.clientY - rectEl.top;
-
+      const sx = e.clientX - rectEl.left,
+        sy = e.clientY - rectEl.top;
+      if (contacts.current.has(e.pointerId)) {
+        contacts.current.set(e.pointerId, { x: sx, y: sy });
+        const pair = fingers(),
+          g = gesture.current;
+        if (g && pair) {
+          pinch(g.start, g.center, pair.center, pair.distance / g.distance);
+          return;
+        }
+      }
+      const mode = activeModeRef.current;
+      if (primary.current !== e.pointerId || mode === 'ignore') return;
+      if (tap.current && Math.hypot(sx - tap.current.x, sy - tap.current.y) >= 6) {
+        tap.current = null;
+      }
       if (mode === 'pan' && panOriginRef.current) {
-        setPan({
-          x:
-            constrainPageX(
-              centerX + panOriginRef.current.px + sx - panOriginRef.current.x,
-              viewport.width,
-              worldLayout.totalWidth,
-              activePage?.width ?? 0,
-              totalScale,
-              viewMode,
-            ) - centerX,
-          y: panOriginRef.current.py + (sy - panOriginRef.current.y),
-        });
+        const start = panOriginRef.current;
+        apply({ zoom, panX: start.px + sx - start.x, panY: start.py + sy - start.y });
         return;
       }
       const r = activeRectRef.current;
@@ -393,20 +388,46 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     };
 
     const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+      if (contacts.current.delete(event.pointerId) && gesture.current) {
+        const pair = fingers();
+        gesture.current = pair ? { ...pair, start: current.current } : null;
+        return;
+      }
+      if (primary.current !== event.pointerId) return;
+      primary.current = null;
+      if (event.type !== 'pointerup') {
+        cancelTool();
+        return;
+      }
+      const candidate = tap.current;
+      tap.current = null;
+      if (candidate && (props.selectedObject || Date.now() - candidate.time < 260)) {
+        cancelTool();
+        const { pageId, objectId } = candidate;
+        onSelectObject(objectId ? { pageId, objectId } : null);
+        return;
+      }
       const mode = activeModeRef.current;
       activeModeRef.current = 'ignore';
       clearTimer();
       if (mode === 'laser') {
-        laser.end(event.type === 'pointercancel');
+        laser.end(false);
         return;
       }
       const start = panOriginRef.current;
       panOriginRef.current = null;
-      if (mode === 'pan' && start && event.type === 'pointerup') {
-        const dragDeltaX = pan.x - start.px;
-        const dragDeltaY = pan.y - start.py;
+      if (mode === 'pan' && start) {
+        const box = event.currentTarget.getBoundingClientRect();
+        const dragDeltaX = event.clientX - box.left - start.x;
+        const dragDeltaY = event.clientY - box.top - start.y;
+        const excess =
+          viewMode === 'horizontal'
+            ? current.current.panX - start.px - dragDeltaX
+            : current.current.panY - start.py - dragDeltaY;
         if (
-          !props.hideAddPage && shouldTriggerPullAddPage({
+          !props.hideAddPage &&
+          excess >= 64 &&
+          shouldTriggerPullAddPage({
             viewMode,
             pageCount: pages.length,
             wasPinch: false,
@@ -415,8 +436,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             viewport,
             layout: worldLayout,
             scale: totalScale,
-            panX: originX,
-            panY: originY,
+            panX: start.px + dragDeltaX,
+            panY: start.py + dragDeltaY,
           })
         )
           onPullAddPage();
@@ -441,7 +462,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
       if (mode === 'erase' && r) {
         setEraserPos(null);
-        eraser.finish(event.type === 'pointercancel');
+        eraser.finish(false);
         return;
       }
       if (mode === 'draw' && r) {
@@ -500,13 +521,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       [worldLayout.rects, viewMode],
     );
     const horizontal = viewMode === 'horizontal';
-    const { onActivePageChange } = props;
-    useEffect(() => {
-      if (viewMode === 'single' || !viewport.width || !viewport.height || (!props.hideAddPage && !panOriginRef.current)) return;
-      const center = screenToWorld(viewport.width / 2, viewport.height / 2);
-      const match = findPageAtWorldPoint(center.x, center.y, worldLayout.rects, 24);
-      if (match && match.rect.pageIndex !== currentPageIndex) onActivePageChange(match.rect.pageIndex);
-    }, [viewport, viewMode, screenToWorld, worldLayout, currentPageIndex, onActivePageChange, props.hideAddPage]);
     const { first, last } =
       viewMode === 'single'
         ? { first: currentPageIndex, last: currentPageIndex }
@@ -522,11 +536,6 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const visibleRects =
       viewMode === 'single' ? worldLayout.rects : bufferedPages(worldLayout.rects, first, last);
 
-    const insets = useSafeAreaInsets();
-    const required = pageHintLayout(
-      viewport.width - insets.left - insets.right,
-      controlsBottom,
-    ).height;
     const finalRect = worldLayout.rects[worldLayout.rects.length - 1];
     const lastBottom = finalRect ? finalRect.y + finalRect.height : 0;
     const offset = pageHintOffset(originY + lastBottom * totalScale, viewport.height, required);
@@ -537,14 +546,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         testID="editor-canvas"
       >
         <div
-          onWheel={props.hideAddPage ? e=>{
-            const delta=e.deltaY*(e.deltaMode===1?16:1);
-            setPan(prev=>({...prev,y:Math.min(0,Math.max(viewport.height-80-worldLayout.totalHeight*totalScale,prev.y-delta))}));
-          }:undefined}
+          ref={surface}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onLostPointerCapture={handlePointerUp}
           style={{ width: '100%', height: '100%', touchAction: 'none' }}
         >
           {viewport.width > 0 && viewport.height > 0 ? (
@@ -586,6 +593,27 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                         </text>
                       ) : <WebPaper page={pageMeta} dark={smartDarkMode}/>}
                       {objects.map((obj) => {
+                        if (obj.type === 'sticker') {
+                          const payload = obj.payload as unknown as StickerObjectPayload;
+                          const sticker = getStickerById(payload.stickerId);
+                          if (!sticker) return null;
+                          const { x, y, width, height, rotation } = obj.transform;
+                          return (
+                            <G
+                              key={obj.id}
+                              transform={`translate(${x} ${y}) rotate(${rotation ?? 0} ${width / 2} ${height / 2})`}
+                            >
+                              <StickerSvg
+                                sticker={sticker}
+                                width={width}
+                                height={height}
+                                flipX={payload.flipX}
+                                opacity={payload.opacity}
+                                tintColor={payload.tintColor}
+                              />
+                            </G>
+                          );
+                        }
                         if (obj.type === 'image') {
                           const p = obj.payload as unknown as ImageObjectPayload;
                           return (
@@ -719,8 +747,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
 
                 {liveLasso.length > 1 && activeRectRef.current && (
                   <Path
-                    x={activeRectRef.current.x}
-                    y={activeRectRef.current.y}
+                    transform={`translate(${activeRectRef.current.x}, ${activeRectRef.current.y})`}
                     d={'M ' + liveLasso.map((p) => p.x + ' ' + p.y).join(' L ')}
                     stroke="#E2556E"
                     fill="none"
@@ -760,8 +787,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                 })}
                 {livePoints.length > 0 && activeRectRef.current && isPenTool(tool) ? (
                   <Path
-                    x={activeRectRef.current.x}
-                    y={activeRectRef.current.y}
+                    transform={`translate(${activeRectRef.current.x}, ${activeRectRef.current.y})`}
                     d={
                       previewOutline
                         ? outlineToSvgPath(
@@ -794,8 +820,21 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             </Svg>
           ) : null}
         </div>
+        {thumb.height > 0 && (
+          <View
+            testID="scroll-thumb"
+            pointerEvents="none"
+            style={{
+              position: 'absolute', right: insets.right + 4, top: 12 + thumb.offset,
+              width: 5, height: thumb.height, borderRadius: 4, backgroundColor: hintColor, opacity: 0.75,
+            }}
+          />
+        )}
         {!props.hideAddPage && finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
-          <View pointerEvents="box-none" style={[styles.hintAnchor, { top: offset }]}>
+          <View pointerEvents="box-none" style={[
+            styles.hintAnchor,
+            { top: offset, paddingHorizontal: pageHintInset(viewport.width, finalRect.width * totalScale) },
+          ]}>
             <AddPageFooter
               width={viewport.width}
               controlsBottom={controlsBottom}

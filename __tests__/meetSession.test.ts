@@ -7,6 +7,7 @@ jest.mock('../features/editor/editorStore', () => ({ useEditorStore: { getState:
 jest.mock('../features/meet/transport', () => ({ connect: jest.fn() }));
 jest.mock('../data/db/database', () => ({
   notesDb: {
+    setSetting: jest.fn(async () => {}),
     createNotebook: jest.fn(async () => ({
       notebook: { id: 'local' },
       firstPage: { id: 'local1' },
@@ -52,7 +53,7 @@ test('requires a name and connects using the build URL only', () => {
   const events = setup('h', 'class');
   expect(connect).toHaveBeenCalledWith(
     'wss://example.org/meet',
-    { mode: 'class' },
+    { mode: 'class', name: 'Nora' },
     expect.anything(),
   );
   events.message('g', { type: 'hello', name: 'Zara' });
@@ -139,4 +140,25 @@ test('guest reports explicit mic changes to the host', async () => {
   expect(link.send).toHaveBeenLastCalledWith({ type: 'mic', enabled: true }, 'h');
   await session.toggleMic();
   expect(link.send).toHaveBeenLastCalledWith({ type: 'mic', enabled: false }, 'h');
+});
+
+test('only a successful guest connection replaces the rejoin shortcut', () => {
+  session.useMeet.setState({ lastMeeting: null });
+  const events = setup('h', 'class');
+  expect(notesDb.setSetting).not.toHaveBeenCalled();
+  events.end('Ended');
+  session.startRoom({ code: 'ABCDEFGH23' }, 'Nora');
+  const guest = (connect as jest.Mock).mock.calls[1][2] as Parameters<typeof connect>[2];
+  guest.ready({ id: 'g', host: 'h', mode: 'notes', code: 'ABCDEFGH23', others: ['h'] });
+  expect(session.useMeet.getState().lastMeeting).toBeNull();
+  guest.open('h');
+  const last = { code: 'ABCDEFGH23', mode: 'notes' };
+  expect(notesDb.setSetting).toHaveBeenCalledWith(session.lastMeetingKey, JSON.stringify(last));
+  guest.end('Lost connection');
+  expect(session.useMeet.getState().lastMeeting).toEqual(last);
+  session.startRoom({ code: 'BBBBAAAA23' }, 'Nora');
+  session.leave('Room not found');
+  expect(session.useMeet.getState().lastMeeting).toEqual(last);
+  expect(session.parseLastMeeting(JSON.stringify(last))).toEqual(last);
+  expect(session.parseLastMeeting('{')).toBeNull();
 });

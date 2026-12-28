@@ -41,6 +41,7 @@ export interface FirstPagePreviewProps {
   fallbackBackground?: PaperBackgroundId;
   fallbackTemplateId?: PaperTemplateId;
   compact?: boolean;
+  fullDetail?: boolean;
 }
 
 function thinPointsForThumbnail(stroke: Stroke) {
@@ -61,6 +62,7 @@ export const FirstPagePreview = React.memo(function FirstPagePreview({
   fallbackBackground = 'cream',
   fallbackTemplateId = 'lined',
   compact = false,
+  fullDetail = false,
 }: FirstPagePreviewProps) {
   const bgId = page?.background ?? fallbackBackground;
   const templateId = page?.templateId ?? fallbackTemplateId;
@@ -72,9 +74,9 @@ export const FirstPagePreview = React.memo(function FirstPagePreview({
   const previewStrokes = useMemo(() => {
     const strokes = content?.strokes ?? [];
     if (strokes.length === 0) return [];
-    const slice = strokes.slice(0, MAX_PREVIEW_STROKES);
+    const slice = fullDetail ? strokes : strokes.slice(0, MAX_PREVIEW_STROKES);
     return slice.map((stk) => {
-      const pts = thinPointsForThumbnail(stk);
+      const pts = fullDetail ? stk.points : thinPointsForThumbnail(stk);
       const isSingleDot = pts.length === 1;
       return {
         id: stk.id,
@@ -88,7 +90,7 @@ export const FirstPagePreview = React.memo(function FirstPagePreview({
         d: isSingleDot ? '' : buildCenterlineSvgPath(pts, stk.raw),
       };
     });
-  }, [content?.strokes]);
+  }, [content?.strokes, fullDetail]);
 
   const objects = useMemo(() => content?.objects ?? [], [content?.objects]);
   const imageObjects = useMemo(
@@ -440,7 +442,7 @@ export const FirstPagePreview = React.memo(function FirstPagePreview({
       </Svg>
 
       {/* Subtle PDF badge */}
-      {page?.pdfImagePath && !compact ? (
+      {page?.pdfImagePath && !fullDetail && !compact ? (
         <View style={styles.pdfTag}>
           <Text style={styles.pdfTagText}>PDF</Text>
         </View>

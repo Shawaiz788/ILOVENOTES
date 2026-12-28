@@ -7,6 +7,20 @@ function roomCode() {
   return Array.from({ length: 10 }, () => alphabet[randomInt(alphabet.length)]).join('');
 }
 
+function capacity(mode) {
+  return mode === 'class' ? 6 : 12;
+}
+
+function displayName(value, fallback) {
+  if (typeof value !== 'string') return fallback;
+  return (
+    value
+      .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .trim()
+      .slice(0, 40) || fallback
+  );
+}
+
 function createServer(SocketServer = Server) {
   const rooms = new Map();
   const server = http.createServer((req, res) => {
@@ -63,6 +77,25 @@ function createServer(SocketServer = Server) {
       } catch {}
       if (!m || typeof m !== 'object') return reject(ws, 'Invalid message.');
       if (!room) {
+        // A preview is a single read. Never add this socket to the room or
+        // expose peer IDs, SDP, audio or notebook content to the requester.
+        if (m.type === 'preview' && typeof m.code === 'string') {
+          clearTimeout(deadline);
+          const found = rooms.get(m.code);
+          if (found) {
+            send(ws, {
+              type: 'preview',
+              mode: found.mode,
+              limit: capacity(found.mode),
+              participants: Array.from(found.peers, ([peer, socket]) => ({
+                name: socket.displayName,
+                host: peer === found.host,
+              })),
+            });
+          } else send(ws, { type: 'unavailable' });
+          ws.close(1000, 'Preview complete');
+          return;
+        }
         if (m.type === 'create' && ['class', 'notes'].includes(m.mode)) {
           let code;
           do {
@@ -73,13 +106,13 @@ function createServer(SocketServer = Server) {
         } else if (m.type === 'join' && typeof m.code === 'string') {
           const found = rooms.get(m.code);
           if (!found) return reject(ws, 'Room not found. Check the code with your host.');
-          if (found.peers.size >= (found.mode === 'class' ? 6 : 12))
-            return reject(ws, 'This room is full.');
+          if (found.peers.size >= capacity(found.mode)) return reject(ws, 'This room is full.');
           room = found;
         } else return reject(ws, 'Invalid request.');
         clearTimeout(deadline);
         const { code, host, mode, peers } = room;
         const others = [...peers.keys()].filter((peer) => mode === 'class' || peer === host);
+        ws.displayName = displayName(m.name, id === host ? 'Host' : 'Guest');
         peers.set(id, ws);
         send(ws, { type: 'ready', code, mode, host, id, others });
         for (const other of others) send(peers.get(other), { type: 'peer', id });

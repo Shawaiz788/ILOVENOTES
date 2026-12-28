@@ -4,6 +4,41 @@
  * regardless of canvas zoom level (just like Apple PencilKit & Goodnotes).
  */
 
+// Typed angles are exact, including values close to magnetic snap points.
+export function parseRulerDegrees(text: string): number | null {
+  if (!/^-?\d{1,3}(?:\.\d)?$/.test(text)) return null;
+  const degrees = Number(text);
+  return Math.abs(degrees) <= 360 ? degrees : null;
+}
+
+// A diagonal swipe can alternate dominant axes even when the fingers never reverse.
+export function createRulerWheelFilter() {
+  let lastTime = -Infinity;
+  let horizontal = false;
+  let direction = 0;
+  let reverse = 0;
+  return (dx: number, dy: number, time: number) => {
+    if (!dx && !dy) return 0;
+    if (time - lastTime > 160) {
+      horizontal = Math.abs(dx) > Math.abs(dy);
+      direction = 0;
+      reverse = 0;
+    }
+    lastTime = time;
+    let delta = horizontal ? dx : dy;
+    if (!delta) return 0;
+    // Keep tiny opposite samples from rocking the ruler, but retain a slow reversal.
+    if (direction && Math.sign(delta) !== direction) {
+      reverse += delta;
+      if (Math.abs(reverse) < 2) return 0;
+      delta = reverse;
+    }
+    reverse = 0;
+    direction = Math.sign(delta);
+    return delta * 0.15;
+  };
+}
+
 export interface RulerState {
   visible: boolean;
   /** Center X in canvas viewport coordinates */

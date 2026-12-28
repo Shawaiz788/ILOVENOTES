@@ -16,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { Check, FileDown, X } from 'lucide-react-native';
+import { ExportPreview } from './ExportPreview';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import {
   createSoftShadow,
@@ -84,6 +85,7 @@ function ExportPdfModalBody({
   const exportCount =
     scope === 'all' ? totalPages : scope === 'current' ? 1 : parsedCustom.indices.length;
 
+  const previewIndex = resolvedIndices === undefined ? 0 : resolvedIndices[0];
   const canExport =
     !exporting &&
     totalPages > 0 &&
@@ -122,118 +124,127 @@ function ExportPdfModalBody({
         </Pressable>
       </View>
 
-      {/* Scope selector */}
-      <View style={[styles.scopeTrack, { backgroundColor: palette.bgSubtle }]}>
-        {(
-          [
-            { id: 'all', label: `All (${totalPages})` },
-            { id: 'current', label: `Current (P.${currentPageIndex + 1})` },
-            { id: 'custom', label: 'Custom Range' },
-          ] as const
-        ).map((item) => {
-          const active = scope === item.id;
-          return (
-            <Pressable
-              key={item.id}
-              onPress={() => {
-                void hapticSelection();
-                setScope(item.id);
-              }}
-              style={[
-                styles.scopeTab,
-                active && {
-                  backgroundColor: palette.bgSurface,
-                  borderColor: palette.border,
-                  borderWidth: 1,
-                },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
+      <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: spacing.md }}
+        keyboardShouldPersistTaps="handled">
+        {/* Scope selector */}
+        <View style={[styles.scopeTrack, { backgroundColor: palette.bgSubtle }]}>
+          {(
+            [
+              { id: 'all', label: `All (${totalPages})` },
+              { id: 'current', label: `Current (P.${currentPageIndex + 1})` },
+              { id: 'custom', label: 'Custom Range' },
+            ] as const
+          ).map((item) => {
+            const active = scope === item.id;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => {
+                  void hapticSelection();
+                  setScope(item.id);
+                }}
                 style={[
-                  styles.scopeTabText,
-                  {
-                    color: active ? palette.accent : palette.textSecondary,
-                    fontWeight: active ? typography.weight.semibold : typography.weight.regular,
+                  styles.scopeTab,
+                  active && {
+                    backgroundColor: palette.bgSurface,
+                    borderColor: palette.border,
+                    borderWidth: 1,
                   },
                 ]}
               >
-                {item.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      {/* Custom page range controls */}
-      {scope === 'custom' ? (
-        <View style={styles.customSection}>
-          <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
-            Page range (e.g. 1-3, 5)
-          </Text>
-          <TextInput
-            value={rangeText}
-            onChangeText={setRangeText}
-            placeholder={`1-${totalPages}`}
-            placeholderTextColor={palette.textMuted}
-            autoCorrect={false}
-            keyboardType="numbers-and-punctuation"
-            style={[
-              styles.rangeInput,
-              {
-                backgroundColor: palette.bgSurface,
-                borderColor: parsedCustom.error ? palette.danger : palette.border,
-                color: palette.textPrimary,
-              },
-            ]}
-          />
-          {parsedCustom.error ? (
-            <Text style={[styles.errorText, { color: palette.danger }]}>
-              {parsedCustom.error}
-            </Text>
-          ) : (
-            <Text style={[styles.helperText, { color: palette.textSecondary }]}>
-              Tap page numbers below to toggle them quickly:
-            </Text>
-          )}
-
-          <ScrollView
-            style={styles.chipsScroll}
-            contentContainerStyle={styles.chipsWrap}
-            showsVerticalScrollIndicator={false}
-          >
-            {Array.from({ length: totalPages }).map((_, idx) => {
-              const selected = selectedCustomSet.has(idx);
-              return (
-                <Pressable
-                  key={idx}
-                  onPress={() => togglePageChip(idx)}
+                <Text
+                  numberOfLines={1}
                   style={[
-                    styles.pageChip,
+                    styles.scopeTabText,
                     {
-                      backgroundColor: selected ? palette.accent : palette.bgSurface,
-                      borderColor: selected ? palette.accent : palette.border,
+                      color: active ? palette.accent : palette.textSecondary,
+                      fontWeight: active ? typography.weight.semibold : typography.weight.regular,
                     },
                   ]}
                 >
-                  {selected ? <Check size={12} color="#FFFFFF" strokeWidth={2.8} /> : null}
-                  <Text
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {totalPages > 0 && previewIndex !== undefined && !(scope === 'custom' && parsedCustom.error) && (
+          <ExportPreview key={previewIndex} index={previewIndex} />
+        )}
+
+        {/* Custom page range controls */}
+        {scope === 'custom' ? (
+          <View style={styles.customSection}>
+            <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+              Page range (e.g. 1-3, 5)
+            </Text>
+            <TextInput
+              value={rangeText}
+              onChangeText={setRangeText}
+              placeholder={`1-${totalPages}`}
+              placeholderTextColor={palette.textMuted}
+              autoCorrect={false}
+              keyboardType="numbers-and-punctuation"
+              style={[
+                styles.rangeInput,
+                {
+                  backgroundColor: palette.bgSurface,
+                  borderColor: parsedCustom.error ? palette.danger : palette.border,
+                  color: palette.textPrimary,
+                },
+              ]}
+            />
+            {parsedCustom.error ? (
+              <Text style={[styles.errorText, { color: palette.danger }]}>
+                {parsedCustom.error}
+              </Text>
+            ) : (
+              <Text style={[styles.helperText, { color: palette.textSecondary }]}>
+                Tap page numbers below to toggle them quickly:
+              </Text>
+            )}
+
+            <ScrollView
+              nestedScrollEnabled
+              style={styles.chipsScroll}
+              contentContainerStyle={styles.chipsWrap}
+              showsVerticalScrollIndicator={false}
+            >
+              {Array.from({ length: totalPages }).map((_, idx) => {
+                const selected = selectedCustomSet.has(idx);
+                return (
+                  <Pressable
+                    key={idx}
+                    onPress={() => togglePageChip(idx)}
                     style={[
-                      styles.pageChipText,
+                      styles.pageChip,
                       {
-                        color: selected ? '#FFFFFF' : palette.textBody,
-                        fontWeight: selected ? typography.weight.semibold : typography.weight.regular,
+                        backgroundColor: selected ? palette.accent : palette.bgSurface,
+                        borderColor: selected ? palette.accent : palette.border,
                       },
                     ]}
                   >
-                    {idx + 1}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      ) : null}
+                    {selected ? <Check size={12} color="#FFFFFF" strokeWidth={2.8} /> : null}
+                    <Text
+                      style={[
+                        styles.pageChipText,
+                        {
+                          color: selected ? '#FFFFFF' : palette.textBody,
+                          fontWeight: selected ? typography.weight.semibold : typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {idx + 1}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+
+      </ScrollView>
 
       {/* Summary & Primary CTA */}
       <View style={[styles.footer, { borderTopColor: palette.borderSubtle }]}>
@@ -316,8 +327,10 @@ const styles = StyleSheet.create({
   dialogWrap: {
     width: '100%',
     maxWidth: 440,
+    maxHeight: '100%',
   },
   card: {
+    maxHeight: '100%',
     borderRadius: radii.xl,
     borderWidth: 1,
     padding: spacing.lg,

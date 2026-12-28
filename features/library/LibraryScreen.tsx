@@ -834,11 +834,13 @@ export function LibraryScreen() {
                 style={({ pressed }) => [
                   styles.control,
                   styles.sort,
+                  metrics.narrow && styles.narrowSort,
                   pressed && { backgroundColor: palette.control },
                 ]}
               >
                 <Text
                   numberOfLines={1}
+                  adjustsFontSizeToFit
                   style={[styles.controlText, { color: palette.textPrimary }]}
                 >
                   {metrics.narrow && sortField === 'updatedAt' ? 'Modified' : activeSortLabel}
@@ -864,7 +866,7 @@ export function LibraryScreen() {
                 ]}
               >
                 <CardStyleIcon size={16} color={palette.accent} />
-                <Text numberOfLines={1} style={[styles.controlText, { color: palette.accent }]}>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.controlText, { color: palette.accent }]}>
                   {activeCardStyleLabel}
                 </Text>
               </Pressable>
@@ -1140,8 +1142,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  sort: { paddingHorizontal: 5, flexShrink: 1, minWidth: 44 },
-  preview: { minWidth: 94, paddingHorizontal: 10 },
+  sort: { width: 128, paddingHorizontal: 5, flexShrink: 1, minWidth: 44 },
+  narrowSort: { width: 96 },
+  preview: { width: 98, paddingHorizontal: 10 },
   controlText: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
   segments: { flexDirection: 'row', borderRadius: 12 },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },

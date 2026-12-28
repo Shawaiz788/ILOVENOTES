@@ -9,7 +9,7 @@ The Node service keeps active room membership in memory and forwards WebRTC offe
 | `GET /health` | Returns `ok` when the process is running. This does not test peer connectivity. |
 | `/meet` | WebSocket for creating and joining rooms, membership events, and WebRTC negotiation. |
 
-The host creates a room and shares a 10-character code. The app converts the configured HTTPS origin to a secure WebSocket URL and adds the meeting path. Display names, microphone permissions, page snapshots and handwriting updates travel over the peer data channels. Participants who opt in save copies on their own devices.
+The host creates a room and shares a 10-character code. The app converts the configured HTTPS origin to a secure WebSocket URL and adds the meeting path. The server holds display names in room memory. A one-shot `preview` request with the 10-character code returns the mode, capacity, names and host marker. It never adds a peer or opens a media connection. Redeploy the server to enable previews. Older clients appear as Host or Guest. Microphone permissions, page snapshots and handwriting updates travel over the peer data channels. Participants who opt in save copies on their own devices.
 
 For user instructions, see [Meet in the app guide](../README.md#meet).
 
@@ -43,7 +43,7 @@ For a same-computer test, put `EXPO_PUBLIC_MEET_URL=http://localhost:10000` in t
 
 ## Operating limits
 
-- Display names are stored on the device and sent to the host. They are unverified. In class, audio starts muted. Hosts can disable or restore speaking permission individually or for everyone currently connected. Restoring permission leaves the mic off.
+- Display names are saved on the device, sent to the server and visible to anyone with the code. They are unverified. In class, audio starts muted. Hosts can disable or restore speaking permission individually or for everyone currently connected. Restoring permission leaves the mic off.
 - Use with trusted participants. A random 10-character code grants access. There is no account check, waiting room or individual removal. End the room to revoke access. WebRTC peers can learn one another's network addresses. The server sees connection metadata. No connection is made for regular private note-taking.
 - In a class, up to 6 people including the teacher have direct audio connections to each other. In shared notes, up to 12 people including the host connect to the host for data only. These are initial limits, not measured capacity. Google public STUN is configured. No TURN service is included, so restrictive networks can block connections. No video is requested.
 - Keep the app in the foreground. The signaling connection stays open for membership and session lifetime. A free service can wake slowly. Rejoin after a lost connection. No automatic host handoff or offline merging.

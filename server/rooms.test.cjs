@@ -101,3 +101,48 @@ test('shared notes isolate guests and rooms', { timeout: 5000 }, async (t) => {
   assert.equal((await a.read()).from, host.ready.id);
   assert.equal((await connect({ type: 'join', code: 'wrong' })).ready.type, 'error');
 });
+
+test(
+  'preview lists names without joining, exposing peer IDs or occupying a seat',
+  { timeout: 5000 },
+  async (t) => {
+    const connect = await setup(t);
+    const host = await connect({ type: 'create', mode: 'class', name: '  Sara ' });
+    const code = host.ready.code;
+    const preview = async () => (await connect({ type: 'preview', code })).ready;
+    assert.deepEqual(await preview(), {
+      type: 'preview',
+      mode: 'class',
+      limit: 6,
+      participants: [{ name: 'Sara', host: true }],
+    });
+    const guest = await connect({ type: 'join', code, name: 'Ali' });
+    assert.deepEqual(guest.ready.others, [host.ready.id]);
+    assert.deepEqual(await host.read(), { type: 'peer', id: guest.ready.id });
+    assert.deepEqual((await preview()).participants, [
+      { name: 'Sara', host: true },
+      { name: 'Ali', host: false },
+    ]);
+    guest.ws.close();
+    assert.equal((await host.read()).type, 'left');
+    assert.equal((await preview()).participants.length, 1);
+    for (let i = 0; i < 5; i++)
+      assert.equal((await connect({ type: 'join', code })).ready.type, 'ready');
+    assert.equal((await preview()).participants.length, 6);
+    assert.equal((await connect({ type: 'join', code })).ready.type, 'error');
+    assert.deepEqual((await connect({ type: 'preview', code: 'XXXXXXXXXX' })).ready, {
+      type: 'unavailable',
+    });
+  },
+);
+test('shared notes preview handles unnamed and long names', { timeout: 5000 }, async (t) => {
+  const connect = await setup(t);
+  const { code } = (await connect({ type: 'create', mode: 'notes' })).ready;
+  await connect({ type: 'join', code, name: 'A'.repeat(100) });
+  const roster = (await connect({ type: 'preview', code })).ready;
+  assert.equal(roster.limit, 12);
+  assert.deepEqual(roster.participants, [
+    { name: 'Host', host: true },
+    { name: 'A'.repeat(40), host: false },
+  ]);
+});

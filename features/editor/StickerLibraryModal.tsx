@@ -88,7 +88,8 @@ const SUGGESTED_TAGS = ['washi', 'heart', 'todo', 'sticky', 'star', 'arrow'] as 
 function parseStickerPrefs(raw: string | null): StickerPrefs {
   if (!raw) return { recentIds: [], favoriteIds: [] };
   try {
-    const parsed = JSON.parse(raw) as Partial<StickerPrefs>;
+    const parsed = JSON.parse(raw) as Partial<StickerPrefs> | null;
+    if (!parsed) return { recentIds: [], favoriteIds: [] };
     const recentIds = Array.isArray(parsed.recentIds)
       ? parsed.recentIds.filter((id): id is string => typeof id === 'string' && Boolean(getStickerById(id)))
       : [];
@@ -156,33 +157,6 @@ const StickerGridTile = React.memo(function StickerGridTile({
             opacity={opacity}
             flipX={flipX}
           />
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onToggleFavorite(sticker.id);
-            }}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={
-              isFavorite ? `Remove ${sticker.label} from favorites` : `Favorite ${sticker.label}`
-            }
-            style={[
-              styles.favBadgeBtn,
-              {
-                backgroundColor: isFavorite
-                  ? palette.accentSoft
-                  : isDark
-                    ? 'rgba(20, 22, 30, 0.56)'
-                    : 'rgba(255, 255, 255, 0.86)',
-              },
-            ]}
-          >
-            <Star
-              size={13}
-              color={isFavorite ? palette.accent : palette.textMuted}
-              fill={isFavorite ? palette.accent : 'none'}
-            />
-          </Pressable>
         </View>
         <Text
           numberOfLines={1}
@@ -190,6 +164,33 @@ const StickerGridTile = React.memo(function StickerGridTile({
         >
           {sticker.label}
         </Text>
+      </Pressable>
+      <Pressable
+        onPress={(e) => {
+          e.stopPropagation();
+          onToggleFavorite(sticker.id);
+        }}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={
+          isFavorite ? `Remove ${sticker.label} from favorites` : `Favorite ${sticker.label}`
+        }
+        style={[
+          styles.favBadgeBtn,
+          {
+            backgroundColor: isFavorite
+              ? palette.accentSoft
+              : isDark
+                ? 'rgba(20, 22, 30, 0.56)'
+                : 'rgba(255, 255, 255, 0.86)',
+          },
+        ]}
+      >
+        <Star
+          size={13}
+          color={isFavorite ? palette.accent : palette.textMuted}
+          fill={isFavorite ? palette.accent : 'none'}
+        />
       </Pressable>
     </View>
   );
@@ -244,16 +245,13 @@ function StickerLibraryBody({
   const handleToggleFavorite = useCallback(
     (stickerId: string) => {
       void hapticSelection();
-      setFavoriteIds((prev) => {
-        const exists = prev.includes(stickerId);
-        const next = exists
-          ? prev.filter((id) => id !== stickerId)
-          : [stickerId, ...prev];
-        persistPrefs(recentIds, next);
-        return next;
-      });
+      const next = favoriteIds.includes(stickerId)
+        ? favoriteIds.filter((id) => id !== stickerId)
+        : [stickerId, ...favoriteIds];
+      setFavoriteIds(next);
+      persistPrefs(recentIds, next);
     },
-    [persistPrefs, recentIds],
+    [favoriteIds, persistPrefs, recentIds],
   );
 
   const handleSelectSticker = useCallback(
@@ -918,8 +916,8 @@ const styles = StyleSheet.create({
   },
   favBadgeBtn: {
     position: 'absolute',
-    top: 4,
-    right: 4,
+    top: spacing.xxs + 11,
+    right: spacing.xxs + 11,
     width: 24,
     height: 24,
     borderRadius: radii.pill,

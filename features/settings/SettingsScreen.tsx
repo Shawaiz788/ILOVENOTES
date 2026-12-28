@@ -169,7 +169,10 @@ export function SettingsScreen() {
       >
         <IconButton
           icon={<ChevronLeft size={22} color={palette.textPrimary} />}
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace('/');
+          }}
           accessibilityLabel="Back"
         />
         <Text style={[styles.headerTitle, { color: palette.textPrimary }]}>Settings</Text>
