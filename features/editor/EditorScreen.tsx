@@ -82,7 +82,6 @@ import {
 import { hapticImpact, hapticSelection, hapticSuccess } from '../../ui/utils/haptics';
 import { useLibraryStore } from '../library/libraryStore';
 import { ExportPdfModal } from '../pdf/ExportPdfModal';
-import { exportNotebookToPdf } from '../pdf/pdfExporter';
 import { useSettingsStore } from '../settings/settingsStore';
 import { CanvasObjectOverlay } from './CanvasObjectOverlay';
 import { useEditorStore } from './editorStore';
@@ -315,6 +314,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 .map((idx) => pages[idx])
                 .filter((p): p is NonNullable<typeof p> => Boolean(p))
             : pages;
+        const { exportNotebookToPdf } = await import('../pdf/pdfExporter');
         const result = await exportNotebookToPdf(notebook, pagesToExport, contents);
         void hapticSuccess();
         setExportModalOpen(false);

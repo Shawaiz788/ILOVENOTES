@@ -8,10 +8,10 @@
  *   so even 100+ page textbooks import fast and stay memory-safe.
  */
 
-import { saveBrowserPdf, inspectBrowserPdf, renderBrowserPdf } from '../../data/storage/browserPdf';
+import { saveBrowserPdf, renderBrowserPdf } from '../../data/storage/browserPdf';
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
-import { PDFDocument } from 'pdf-lib';
+import { inspectPdfPages } from './inspectPdfPages';
 import { Platform } from 'react-native';
 import { notesDb } from '../../data/db/database';
 import { createId } from '../../data/models/id';
@@ -24,9 +24,7 @@ import {
 } from '../../data/storage/mediaPaths';
 import {
   copyIncomingPdf,
-  getPdfInfo,
   renderPdfPageToPng,
-  type PdfPageDimensions,
 } from '../../modules/pdf-page-renderer';
 
 const ROOT_FOLDER = 'ilovenotes';
@@ -93,40 +91,6 @@ async function persistPickedPdfFile(sourceUri: string): Promise<string> {
   throw new Error(
     'Unable to copy the selected PDF into permanent app storage. Please try importing it again.',
   );
-}
-
-async function inspectPdfPages(pdfUri: string): Promise<PdfPageDimensions[]> {
-  if (Platform.OS === 'web') return inspectBrowserPdf(pdfUri);
-  // 1. Prefer native PDFKit / PdfRenderer (handles rotated & encrypted PDFs accurately)
-  try {
-    const info = await getPdfInfo(pdfUri);
-    if (info && info.pages.length > 0) {
-      return info.pages;
-    }
-  } catch {
-    // Fall back to pdf-lib inspection
-  }
-
-  // Fall back to pdf-lib if the native module is unavailable.
-  try {
-    const file = new File(pdfUri);
-    if (file.exists) {
-      const bytes = await file.bytes();
-      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-      const count = doc.getPageCount();
-      const dims: PdfPageDimensions[] = [];
-      for (let i = 0; i < count; i++) {
-        const p = doc.getPage(i);
-        const { width, height } = p.getSize();
-        dims.push({ width: Math.max(width, 200), height: Math.max(height, 200) });
-      }
-      if (dims.length > 0) return dims;
-    }
-  } catch {
-    // Fallback to single A4 placeholder page
-  }
-
-  return [{ width: 595, height: 842 }];
 }
 
 const inFlightRenders = new Map<string, Promise<string | null>>();
