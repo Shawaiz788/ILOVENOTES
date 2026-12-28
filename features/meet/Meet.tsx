@@ -88,10 +88,12 @@ export function Meet({
   notebookId,
   stacked,
   compact,
+  iconOnly,
 }: {
   notebookId?: string;
   stacked?: boolean;
   compact?: boolean;
+  iconOnly?: boolean;
 }) {
   const { palette: p, isDark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -315,6 +317,7 @@ export function Meet({
             styles.button,
             styles.launch,
             compact && { paddingHorizontal: 6, gap: 4, maxWidth: 76 },
+            iconOnly && { width: 44, paddingHorizontal: 0 },
             {
               backgroundColor: fill,
               opacity: pressed ? 0.84 : 1,
@@ -322,19 +325,23 @@ export function Meet({
             },
           ]}
         >
-          {live ? (
+          {iconOnly ? (
+            <Users size={20} color={ink} />
+          ) : live ? (
             <View style={styles.liveDot} />
           ) : host ? null : (
             <Users size={compact ? 17 : 20} color={ink} />
           )}
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            maxFontSizeMultiplier={1.2}
-            style={{ color: ink, fontWeight: '600', fontSize: compact ? 14 : 15, flexShrink: 1 }}
-          >
-            {compactLabel}
-          </Text>
+          {!iconOnly && (
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.2}
+              style={{ color: ink, fontWeight: '600', fontSize: compact ? 14 : 15, flexShrink: 1 }}
+            >
+              {compactLabel}
+            </Text>
+          )}
           {attention ? <Text style={styles.alert}>!</Text> : null}
         </Pressable>
         {!stacked && <HostMic />}

@@ -19,6 +19,7 @@ import type {
   PenToolType,
   ViewMode,
 } from '../../data/models/types';
+import { readToolbarPlacement } from '../../ui/responsive/editorToolbar';
 import type { AccentColorId, DeskToneId, ThemeMode, ToolbarPlacement } from '../../ui/theme/tokens';
 
 const SETTINGS_KEY = 'user_settings_v2';
@@ -120,7 +121,7 @@ export const DEFAULT_SETTINGS_PAYLOAD: PersistedSettingsPayload = {
   themeMode: 'system',
   accentColorId: 'rose',
   deskToneId: 'linen',
-  toolbarPlacement: 'top',
+  toolbarPlacement: 'fixed',
   smartDarkMode: false,
   stylusOnlyMode: false,
   autoDetectStylus: true,
@@ -204,7 +205,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     themeMode: 'system',
     accentColorId: 'rose',
     deskToneId: 'linen',
-    toolbarPlacement: 'top',
+    toolbarPlacement: 'fixed',
     smartDarkMode: false,
     stylusOnlyMode: false,
     autoDetectStylus: true,
@@ -248,10 +249,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
           const parsed = JSON.parse(raw) as Partial<PersistedSettingsPayload>;
           set({
             ...parsed,
+            toolbarPlacement: readToolbarPlacement(parsed.toolbarPlacement),
             // Older editor toggles saved single-page view as a scroll direction.
             defaultViewMode: parsed.defaultViewMode === 'horizontal' ? 'horizontal' : 'vertical',
             favoritePens:
-              Array.isArray(parsed.favoritePens) && parsed.favoritePens.length > 0
+              Array.isArray(parsed.favoritePens)
                 ? parsed.favoritePens
                 : DEFAULT_FAVORITE_PENS,
             hydrated: true,

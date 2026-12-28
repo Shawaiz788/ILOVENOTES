@@ -29,6 +29,7 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardCopy,
@@ -85,6 +86,7 @@ import { exportNotebookToPdf } from '../pdf/pdfExporter';
 import { useSettingsStore } from '../settings/settingsStore';
 import { CanvasObjectOverlay } from './CanvasObjectOverlay';
 import { useEditorStore } from './editorStore';
+import { fixedHeaderLayout } from '../../ui/responsive/editorToolbar';
 import { EditorToolbar } from './EditorToolbar';
 import { preview } from '../meet/session';
 import { Meet, HostMic } from '../meet/Meet';
@@ -215,7 +217,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
   const refreshLibrary = useLibraryStore((s) => s.refresh);
 
-  const [zoomOpen,setZoomOpen]=useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
@@ -543,186 +545,315 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       : palette.mode === 'dark' || smartDarkMode
         ? deskPreset.darkBg
         : deskPreset.lightBg;
-  const isToolbarTop = toolbarPlacement === 'top';
 
+  const fixed = toolbarPlacement === 'fixed';
+  const floating = toolbarPlacement === 'floating';
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => setCollapsed(false), [toolbarPlacement]);
   const safeWidth = layout.width - insets.left - insets.right;
-  const stackHeader = safeWidth < 650;
-  const hudBottom = (isToolbarTop ? insets.bottom : 0) + 12;
+  const stackHeader = !fixed && safeWidth < 650;
   const workspaceWidth = canvasMeta?.viewport.width || layout.width;
-  const compactZoom=workspaceWidth-insets.left-insets.right<370;
+  const workspaceHeight = canvasMeta?.viewport.height || layout.height - 100;
+  const side = floating && workspaceWidth >= 650 && workspaceHeight >= 460;
+  const rightSide = showFavoriteDock && favoriteDockPosition.endsWith('left');
+  const bottomDock = floating && !side;
+  const hudBottom = insets.bottom + (bottomDock ? 72 : 12);
+  const compactZoom = workspaceWidth - insets.left - insets.right < 370;
   const footer = pageHintLayout(workspaceWidth - insets.left - insets.right, hudBottom);
-
   const ViewModeIcon = defaultViewMode === 'horizontal' ? ArrowLeftRight : ArrowUpDown;
+  const {
+    wing,
+    center,
+    inset,
+    showTitle,
+    showQuick,
+    showRedo,
+    showExport,
+    showOptions,
+    modeWidth,
+    iconMeet,
+  } = fixedHeaderLayout(layout.width, insets.left, insets.right);
+
+  const back = (
+    <IconButton
+      testID="editor-back-btn"
+      icon={<ChevronLeft size={22} color={palette.textPrimary} />}
+      onPress={() => {
+        void handleBack();
+      }}
+      accessibilityLabel="Back to Library"
+    />
+  );
+  const quick = (
+    <IconButton
+      testID="editor-quick-options-btn"
+      active={quickMenuOpen || smartDarkMode}
+      style={{
+        borderWidth: 0,
+        backgroundColor: quickMenuOpen || smartDarkMode ? palette.accentSoft : undefined,
+      }}
+      icon={
+        <View style={styles.quickBtnWrap}>
+          <SlidersHorizontal
+            size={19}
+            color={quickMenuOpen || smartDarkMode ? palette.accent : palette.textSecondary}
+          />
+          {smartDarkMode ? (
+            <View
+              style={[
+                styles.smartDarkBadgeDot,
+                { backgroundColor: palette.accent, borderColor: palette.bgSurface },
+              ]}
+            />
+          ) : null}
+        </View>
+      }
+      onPress={() => {
+        void hapticSelection();
+        setQuickMenuOpen((v) => !v);
+      }}
+      accessibilityLabel="Quick options and Smart Dark Mode"
+    />
+  );
+  const pagesButton = (
+    <IconButton
+      testID="editor-thumbnails-btn"
+      active={thumbnailsOpen}
+      style={{
+        borderWidth: 0,
+        backgroundColor: thumbnailsOpen ? palette.accentSoft : undefined,
+      }}
+      icon={<Grid2x2 size={20} color={thumbnailsOpen ? palette.accent : palette.textSecondary} />}
+      onPress={() => setThumbnailsOpen((v) => !v)}
+      accessibilityLabel="Toggle page thumbnails"
+    />
+  );
+  const title = (
+    <View style={styles.titleBlock}>
+      <Text numberOfLines={1} style={[styles.nbTitle, { color: palette.textPrimary }]}>
+        {notebook?.title ?? 'Loading...'}
+      </Text>
+      <View style={styles.statusRow}>
+        <View
+          style={[
+            styles.statusDot,
+            {
+              backgroundColor:
+                saveStatus === 'saved'
+                  ? palette.success
+                  : saveStatus === 'saving'
+                    ? palette.warning
+                    : palette.accent,
+            },
+          ]}
+        />
+        <Text numberOfLines={1} style={[styles.statusText, { color: palette.textSecondary }]}>
+          {saveStatus === 'saved' ? 'Saved' : saveStatus === 'saving' ? 'Saving...' : 'Unsaved'}
+          {smartDarkMode ? ' · Night' : ''}
+          {stylusOnlyMode ? ' · Pen only' : ''}
+        </Text>
+      </View>
+    </View>
+  );
+  const viewButton = (
+    <Pressable
+      testID="editor-viewmode-btn"
+      onPress={handleCycleViewMode}
+      accessibilityRole="button"
+      accessibilityLabel={`Page view mode: ${defaultViewMode} (tap to switch)`}
+      style={[
+        styles.viewModePill,
+        fixed && modeWidth > 0 && { width: modeWidth },
+        { backgroundColor: palette.group },
+      ]}
+    >
+      <ViewModeIcon size={15} color={palette.textSecondary} />
+      {(fixed ? modeWidth !== 44 : safeWidth >= 420) ? (
+        <Text style={[styles.viewModePillText, { color: palette.textPrimary }]}>
+          {defaultViewMode[0]!.toUpperCase()}
+          {defaultViewMode.slice(1)}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+  const undoButton = (
+    <IconButton
+      testID="editor-undo-btn"
+      disabled={!canUndo}
+      icon={<Undo2 size={19} color={palette.textPrimary} />}
+      onPress={undo}
+      accessibilityLabel="Undo"
+    />
+  );
+  const redoButton = (
+    <IconButton
+      testID="editor-redo-btn"
+      disabled={!canRedo}
+      icon={<Redo2 size={19} color={palette.textPrimary} />}
+      onPress={redo}
+      accessibilityLabel="Redo"
+    />
+  );
+  const exportButton = (
+    <IconButton
+      testID="editor-export-btn"
+      disabled={isExporting}
+      icon={<FileDown size={20} color={palette.textPrimary} />}
+      onPress={() => setExportModalOpen(true)}
+      accessibilityLabel="Export PDF"
+    />
+  );
+  const optionsButton = (
+    <IconButton
+      testID="editor-options-btn"
+      icon={<MoreHorizontal size={20} color={palette.textPrimary} />}
+      onPress={() => setOptionsOpen(true)}
+      accessibilityLabel="Page and export options"
+    />
+  );
+  const toolbar = (
+    <EditorToolbar
+      mode={fixed ? 'inline' : side ? 'side' : floating ? 'bottom' : 'docked-top'}
+      available={
+        fixed
+          ? center
+          : side
+            ? workspaceHeight - 96
+            : workspaceWidth - insets.left - insets.right - 26
+      }
+      modeWidth={fixed ? modeWidth : 0}
+      viewButton={fixed && modeWidth ? viewButton : null}
+      rightSide={rightSide}
+      bottomInset={insets.bottom}
+      collapsed={!fixed && collapsed}
+      onToggleCollapsed={() => setCollapsed((v) => !v)}
+      extraActions={
+        fixed && !showExport
+          ? (close) => (
+              <>
+                {!showTitle && <View style={{ width: '100%', flexDirection: 'row' }}>{title}</View>}
+                {!showQuick &&
+                  React.cloneElement(quick, {
+                    onPress: () => {
+                      close();
+                      setQuickMenuOpen(true);
+                    },
+                  })}
+                {!showRedo && redoButton}
+                {!showExport &&
+                  React.cloneElement(exportButton, {
+                    onPress: () => {
+                      close();
+                      setExportModalOpen(true);
+                    },
+                  })}
+                {!modeWidth && viewButton}
+                {!showOptions &&
+                  React.cloneElement(optionsButton, {
+                    onPress: () => {
+                      close();
+                      setOptionsOpen(true);
+                    },
+                  })}
+                {!showTitle && <HostMic />}
+              </>
+            )
+          : undefined
+      }
+      rulerVisible={rulerState.visible}
+      onToggleRuler={handleToggleRuler}
+      onInsertShape={() => setShapeStudioMode('insert')}
+      onInsertSticker={() => setStickerModalOpen(true)}
+      onInsertImage={setPhotoAnchor}
+      onInsertTable={() => setInsertTableOpen(true)}
+      onToggleStylusOnly={(isPenOnly) =>
+        showToast(
+          isPenOnly ? 'Pen Only mode — finger scrolls & zooms' : 'Touch + Pen writing enabled',
+        )
+      }
+      onFavoritePinResult={(added) =>
+        showToast(added ? 'Saved pen to global favorites' : 'Already in your favorites')
+      }
+    />
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: palette.bgCanvas }]}>
-      {/* Top Navigation Header */}
       <View
+        testID="editor-header"
         style={[
           styles.topHeader,
           stackHeader && styles.stackedHeader,
           {
             paddingTop: insets.top + spacing.xxs,
-            paddingLeft: insets.left + spacing.xs,
-            paddingRight: insets.right + spacing.xs,
+            paddingLeft: fixed ? inset : insets.left + spacing.xs,
+            paddingRight: fixed ? inset : insets.right + spacing.xs,
             backgroundColor: palette.bgSurface,
           },
         ]}
       >
-        <View style={[styles.headerLeft, stackHeader && styles.stackedLeft]}>
-          <IconButton
-            testID="editor-back-btn"
-            icon={<ChevronLeft size={22} color={palette.textPrimary} />}
-            onPress={() => {
-              void handleBack();
-            }}
-            accessibilityLabel="Back to Library"
-          />
-          <IconButton
-            testID="editor-quick-options-btn"
-            active={quickMenuOpen || smartDarkMode}
-            style={{
-              borderWidth: 0,
-              backgroundColor: quickMenuOpen || smartDarkMode ? palette.accentSoft : undefined,
-            }}
-            icon={
-              <View style={styles.quickBtnWrap}>
-                <SlidersHorizontal
-                  size={19}
-                  color={quickMenuOpen || smartDarkMode ? palette.accent : palette.textSecondary}
-                />
-                {smartDarkMode ? (
-                  <View
-                    style={[
-                      styles.smartDarkBadgeDot,
-                      { backgroundColor: palette.accent, borderColor: palette.bgSurface },
-                    ]}
-                  />
-                ) : null}
-              </View>
-            }
-            onPress={() => {
-              void hapticSelection();
-              setQuickMenuOpen((v) => !v);
-            }}
-            accessibilityLabel="Quick options and Smart Dark Mode"
-          />
-          <IconButton
-            testID="editor-thumbnails-btn"
-            active={thumbnailsOpen}
-            style={{
-              borderWidth: 0,
-              backgroundColor: thumbnailsOpen ? palette.accentSoft : undefined,
-            }}
-            icon={
-              <Grid2x2 size={20} color={thumbnailsOpen ? palette.accent : palette.textSecondary} />
-            }
-            onPress={() => setThumbnailsOpen((v) => !v)}
-            accessibilityLabel="Toggle page thumbnails"
-          />
-          <View style={styles.titleBlock}>
-            <Text numberOfLines={1} style={[styles.nbTitle, { color: palette.textPrimary }]}>
-              {notebook?.title ?? 'Loading...'}
-            </Text>
-            <View style={styles.statusRow}>
-              <View
-                style={[
-                  styles.statusDot,
-                  {
-                    backgroundColor:
-                      saveStatus === 'saved'
-                        ? palette.success
-                        : saveStatus === 'saving'
-                          ? palette.warning
-                          : palette.accent,
-                  },
-                ]}
-              />
-              <Text numberOfLines={1} style={[styles.statusText, { color: palette.textSecondary }]}>
-                {saveStatus === 'saved'
-                  ? 'Saved'
-                  : saveStatus === 'saving'
-                    ? 'Saving...'
-                    : 'Unsaved'}
-                {smartDarkMode ? ' · Night' : ''}
-                {stylusOnlyMode ? ' · Pen only' : ''}
-              </Text>
+        {fixed ? (
+          <>
+            <View style={{ width: wing, flexDirection: 'row', alignItems: 'center' }}>
+              {back}
+              {showQuick && quick}
+              {pagesButton}
+              {showTitle && title}
+              {showTitle && <HostMic />}
             </View>
-          </View>
-          {stackHeader && <HostMic />}
-        </View>
-
-        <View
-          style={[styles.headerRight, stackHeader && styles.spread, safeWidth < 360 && { gap: 0 }]}
-        >
-          <Pressable
-            testID="editor-viewmode-btn"
-            onPress={handleCycleViewMode}
-            accessibilityRole="button"
-            accessibilityLabel={`Page view mode: ${defaultViewMode} (tap to switch)`}
-            style={[styles.viewModePill, { backgroundColor: palette.group }]}
-          >
-            <ViewModeIcon size={15} color={palette.textSecondary} />
-            {safeWidth >= 420 ? (
-              <Text style={[styles.viewModePillText, { color: palette.textPrimary }]}>
-                {defaultViewMode[0]!.toUpperCase()}
-                {defaultViewMode.slice(1)}
-              </Text>
-            ) : null}
-          </Pressable>
-          <View style={[styles.undoGroup, { backgroundColor: palette.group }]}>
-            <IconButton
-              testID="editor-undo-btn"
-              disabled={!canUndo}
-              icon={<Undo2 size={19} color={palette.textPrimary} />}
-              onPress={undo}
-              accessibilityLabel="Undo"
-            />
-            <IconButton
-              testID="editor-redo-btn"
-              disabled={!canRedo}
-              icon={<Redo2 size={19} color={palette.textPrimary} />}
-              onPress={redo}
-              accessibilityLabel="Redo"
-            />
-          </View>
-          <IconButton
-            testID="editor-export-btn"
-            disabled={isExporting}
-            icon={<FileDown size={20} color={palette.textPrimary} />}
-            onPress={() => setExportModalOpen(true)}
-            accessibilityLabel="Export PDF"
-          />
-          <Meet notebookId={notebookId} stacked={stackHeader} compact={safeWidth < 360} />
-          <IconButton
-            testID="editor-options-btn"
-            icon={<MoreHorizontal size={20} color={palette.textPrimary} />}
-            onPress={() => setOptionsOpen(true)}
-            accessibilityLabel="Page and export options"
-          />
-        </View>
+            <View style={{ flex: 1, alignItems: 'center' }}>{toolbar}</View>
+            <View
+              style={{
+                width: wing,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+              }}
+            >
+              {undoButton}
+              {showRedo && redoButton}
+              {showExport && exportButton}
+              <Meet notebookId={notebookId} stacked compact={iconMeet} iconOnly={iconMeet} />
+              {showOptions && optionsButton}
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={[styles.headerLeft, stackHeader && styles.stackedLeft]}>
+              {back}
+              {quick}
+              {pagesButton}
+              {title}
+              {stackHeader && <HostMic />}
+              {!floating && collapsed && (
+                <IconButton
+                  testID="toolbar-collapse"
+                  icon={<ChevronDown size={18} color={palette.textPrimary} />}
+                  accessibilityLabel="Show toolbar"
+                  onPress={() => setCollapsed(false)}
+                />
+              )}
+            </View>
+            <View
+              style={[
+                styles.headerRight,
+                stackHeader && styles.spread,
+                safeWidth < 360 && { gap: 0 },
+              ]}
+            >
+              {viewButton}
+              <View style={[styles.undoGroup, { backgroundColor: palette.group }]}>
+                {undoButton}
+                {redoButton}
+              </View>
+              {exportButton}
+              <Meet notebookId={notebookId} stacked={stackHeader} compact={safeWidth < 360} />
+              {optionsButton}
+            </View>
+          </>
+        )}
       </View>
-
-      {/* Docked Top Toolbar (default) — sits cleanly below header, never covering the page! */}
-      {isToolbarTop ? (
-        <EditorToolbar
-          mode="docked-top"
-          rulerVisible={rulerState.visible}
-          onToggleRuler={handleToggleRuler}
-          onInsertShape={() => setShapeStudioMode('insert')}
-          onInsertSticker={() => setStickerModalOpen(true)}
-          onInsertImage={setPhotoAnchor}
-          onInsertTable={() => setInsertTableOpen(true)}
-          onToggleStylusOnly={(isPenOnly) =>
-            showToast(
-              isPenOnly ? 'Pen Only mode — finger scrolls & zooms' : 'Touch + Pen writing enabled',
-            )
-          }
-          onFavoritePinResult={(added) =>
-            showToast(added ? 'Saved pen to global favorites' : 'Already in your favorites')
-          }
-        />
-      ) : null}
+      {toolbarPlacement === 'collapsible' && !collapsed && toolbar}
 
       {/* Main Workspace */}
       <View style={styles.workspace}>
@@ -915,6 +1046,33 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   onDone={() => setSelectedObject(null)}
                 />
               ) : null}
+
+              {floating && (
+                <View
+                  pointerEvents="box-none"
+                  style={
+                    side
+                      ? {
+                          position: 'absolute',
+                          top: 8,
+                          bottom: 80,
+                          justifyContent: 'center',
+                          ...(rightSide
+                            ? { right: insets.right + 12 }
+                            : { left: insets.left + 12 }),
+                        }
+                      : {
+                          position: 'absolute',
+                          bottom: insets.bottom + 10,
+                          left: insets.left + 10,
+                          right: insets.right + 10,
+                          alignItems: 'center',
+                        }
+                  }
+                >
+                  {toolbar}
+                </View>
+              )}
 
               {/* Floating favorite pens */}
               {showFavoriteDock && !focusMode ? (
@@ -1266,36 +1424,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         </View>
       </View>
 
-      {/* Optional Bottom Toolbar when user prefers Bottom placement in Settings */}
-      {!isToolbarTop ? (
-        <View style={{ backgroundColor: canvasBackdrop }}>
-          <EditorToolbar
-            mode="bottom"
-            bottomInset={insets.bottom}
-            rulerVisible={rulerState.visible}
-            onToggleRuler={handleToggleRuler}
-            onInsertShape={() => setShapeStudioMode('insert')}
-            onInsertSticker={() => setStickerModalOpen(true)}
-            onInsertImage={setPhotoAnchor}
-            onInsertTable={() => setInsertTableOpen(true)}
-            onToggleStylusOnly={(isPenOnly) =>
-              showToast(
-                isPenOnly
-                  ? 'Pen Only mode — finger scrolls & zooms'
-                  : 'Touch + Pen writing enabled',
-              )
-            }
-            onFavoritePinResult={(added) =>
-              showToast(added ? 'Saved pen to global favorites' : 'Already in your favorites')
-            }
-          />
-        </View>
-      ) : null}
-
       {photoAnchor && (
         <PhotoMenu
           anchor={photoAnchor}
-          above={!isToolbarTop}
+          above={bottomDock}
           close={() => setPhotoAnchor(null)}
           pick={handlePickImageFromSource}
           insert={async (uri, ratio) => {

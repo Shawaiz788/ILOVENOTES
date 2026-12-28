@@ -9,6 +9,7 @@
  * - Direct toolbar buttons for Lasso, Insert Image, and Insert Table!
  */
 
+import { visibleToolCount } from '../../ui/responsive/editorToolbar';
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import Svg, {
@@ -20,6 +21,12 @@ import Svg, {
 } from 'react-native-svg';
 import {
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  CircleEllipsis,
+  X,
   Eraser,
   Hand,
   ImagePlus,
@@ -72,13 +79,20 @@ import { useSettingsStore } from '../settings/settingsStore';
 import { useEditorStore } from './editorStore';
 
 interface EditorToolbarProps {
-  mode: 'bottom' | 'docked-top';
+  mode: 'bottom' | 'side' | 'inline' | 'docked-top';
+  available: number;
+  modeWidth: number;
+  viewButton: React.ReactNode;
+  rightSide?: boolean;
+  extraActions?: (close: () => void) => React.ReactNode;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   bottomInset?: number;
   rulerVisible: boolean;
   onToggleRuler: () => void;
   onInsertShape: () => void;
   onInsertSticker: () => void;
-  onInsertImage: (anchor: {x:number;top:number;bottom:number}) => void;
+  onInsertImage: (anchor: { x: number; top: number; bottom: number }) => void;
   onInsertTable: () => void;
   onToggleStylusOnly?: (nextValue: boolean) => void;
   onFavoritePinResult?: (added: boolean) => void;
@@ -394,6 +408,13 @@ const PREVIEW_SAMPLE_POINTS = previewHandwriting();
 
 export function EditorToolbar({
   mode,
+  available,
+  modeWidth,
+  viewButton,
+  rightSide,
+  extraActions,
+  collapsed,
+  onToggleCollapsed,
   bottomInset = 0,
   rulerVisible,
   onToggleRuler,
@@ -408,7 +429,7 @@ export function EditorToolbar({
   const palette = editorPalette(useTheme().palette);
   const insets = useSafeAreaInsets();
   const selectedTool = { borderWidth: 0, backgroundColor: palette.accentSoft };
-  const group = [styles.group, { backgroundColor: palette.group }];
+  const [more, setMore] = useState(false);
   const [popover, setPopover] = useState<
     'pen' | 'highlighter' | 'eraser' | 'laser' | 'lasso' | null
   >(null);
@@ -538,281 +559,448 @@ export function EditorToolbar({
     };
   }, [currentPenKey, activePenWidth]);
 
+  const penButton = (
+    <IconButton
+      testID="tool-pen"
+      active={isPenActive}
+      style={isPenActive ? selectedTool : undefined}
+      onPress={() => {
+        setMore(false);
+        handleTapPen();
+      }}
+      accessibilityLabel="Pen tool (tap again for nib & color options)"
+      icon={
+        <View style={styles.iconWithDot}>
+          <PenToolSymbol
+            tool={currentPenKey}
+            size={20}
+            color={isPenActive ? palette.accent : palette.textPrimary}
+            inkColor={activePenColor}
+          />
+          <View
+            style={[
+              styles.toolColorDot,
+              { backgroundColor: activePenColor, borderColor: palette.bgSurface },
+            ]}
+          />
+        </View>
+      }
+    />
+  );
+  const markerButton = (
+    <IconButton
+      testID="tool-highlighter"
+      active={isHighlighterActive}
+      style={isHighlighterActive ? selectedTool : undefined}
+      onPress={() => {
+        setMore(false);
+        handleTapHighlighter();
+      }}
+      accessibilityLabel="Highlighter tool (tap again for options)"
+      icon={
+        <View style={styles.iconWithDot}>
+          <HighlighterNibIcon
+            size={20}
+            color={isHighlighterActive ? palette.accent : palette.textPrimary}
+            inkColor={activeHiColor}
+          />
+          <View
+            style={[
+              styles.toolColorDot,
+              { backgroundColor: activeHiColor, borderColor: palette.bgSurface },
+            ]}
+          />
+        </View>
+      }
+    />
+  );
+  const eraserButton = (
+    <IconButton
+      testID="tool-eraser"
+      active={isEraserActive}
+      style={isEraserActive ? selectedTool : undefined}
+      onPress={() => {
+        setMore(false);
+        handleTapEraser();
+      }}
+      accessibilityLabel="Eraser tool (tap again for options)"
+      icon={<Eraser size={20} color={isEraserActive ? palette.accent : palette.textPrimary} />}
+    />
+  );
+  const lassoButton = (
+    <IconButton
+      testID="tool-lasso"
+      active={isLassoActive}
+      style={isLassoActive ? selectedTool : undefined}
+      onPress={() => {
+        setMore(false);
+        if (isLassoActive) setPopover('lasso');
+        else {
+          setActiveTool('lasso');
+          setPopover(null);
+        }
+      }}
+      accessibilityLabel="Lasso selection tool (tap again to choose shape)"
+      icon={
+        <LassoLoopIcon size={20} color={isLassoActive ? palette.accent : palette.textPrimary} />
+      }
+    />
+  );
+  const laserButton = (
+    <IconButton
+      testID="tool-laser"
+      active={isLaserActive}
+      style={isLaserActive ? selectedTool : undefined}
+      onPress={() => {
+        setMore(false);
+        handleTapLaser();
+      }}
+      accessibilityLabel="Laser pointer tool (tap again for color & fade options)"
+      icon={
+        <LaserPointerIcon
+          size={20}
+          color={isLaserActive ? palette.accent : palette.textPrimary}
+          beamColor={laserColor}
+        />
+      }
+    />
+  );
+  const shapeButton = (
+    <IconButton
+      testID="tool-shapes"
+      onPress={() => {
+        setMore(false);
+        setPopover(null);
+        onInsertShape();
+      }}
+      accessibilityLabel="Insert customizable shape"
+      icon={<Shapes size={19} color={palette.textPrimary} />}
+    />
+  );
+  const stickerButton = (
+    <IconButton
+      testID="tool-stickers"
+      onPress={() => {
+        setMore(false);
+        setPopover(null);
+        onInsertSticker();
+      }}
+      accessibilityLabel="Insert sticker"
+      icon={<Sticker size={19} color={palette.textPrimary} />}
+    />
+  );
+  const rulerButton = (
+    <IconButton
+      testID="tool-ruler"
+      active={rulerVisible}
+      style={rulerVisible ? selectedTool : undefined}
+      onPress={() => {
+        setMore(false);
+        void hapticSelection();
+        setPopover(null);
+        onToggleRuler();
+      }}
+      accessibilityLabel={rulerVisible ? 'Hide ruler' : 'Show magnetic ruler'}
+      icon={<Ruler size={19} color={rulerVisible ? palette.accent : palette.textPrimary} />}
+    />
+  );
+  const imageButton = (
+    <View ref={imageAnchor} collapsable={false}>
+      <IconButton
+        testID="tool-image"
+        onPress={() => {
+          setPopover(null);
+          imageAnchor.current?.measureInWindow((x, y, w, h) => {
+            setMore(false);
+            onInsertImage({ x: x + w / 2, top: y, bottom: y + h });
+          });
+        }}
+        accessibilityLabel="Insert image"
+        icon={<ImagePlus size={19} color={palette.textPrimary} />}
+      />
+    </View>
+  );
+  const tableButton = (
+    <IconButton
+      testID="tool-table"
+      onPress={() => {
+        setMore(false);
+        setPopover(null);
+        onInsertTable();
+      }}
+      accessibilityLabel="Insert table"
+      icon={<TableIcon size={19} color={palette.textPrimary} />}
+    />
+  );
+  const inputButton = (
+    <Pressable
+      testID="tool-stylus-toggle"
+      onPress={() => {
+        setMore(false);
+        void hapticSelection();
+        const next = !stylusOnlyMode;
+        setStylusOnlyMode(next);
+        if (!next) {
+          // Explicitly allow finger touch writing even if Apple Pencil/S Pen was used earlier!
+          setAutoDetectStylus(false);
+        }
+        onToggleStylusOnly?.(next);
+      }}
+      accessibilityRole="button"
+      accessibilityState={{ selected: stylusOnlyMode }}
+      accessibilityLabel={
+        stylusOnlyMode
+          ? 'Pen Only writing active (tap to allow finger touch writing)'
+          : 'Touch + Pen writing active (tap to switch to Pen Only mode)'
+      }
+      style={({ pressed }) => [
+        styles.inputModePill,
+        modeWidth === 44 && { width: 44, marginHorizontal: 0 },
+        {
+          backgroundColor: stylusOnlyMode
+            ? palette.accentSoft
+            : pressed
+              ? palette.bgSubtle
+              : 'transparent',
+        },
+      ]}
+    >
+      {stylusOnlyMode ? (
+        <StylusOnlyIcon size={16} color={palette.accent} />
+      ) : (
+        <TouchWriteIcon size={16} color={palette.textPrimary} />
+      )}
+      {modeWidth !== 44 && (
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[
+            styles.inputModeLabel,
+            { color: stylusOnlyMode ? palette.accent : palette.textSecondary },
+          ]}
+        >
+          {stylusOnlyMode ? 'Pen only' : 'Touch'}
+        </Text>
+      )}
+    </Pressable>
+  );
+  const panButton = (
+    <IconButton
+      testID="tool-pan"
+      active={isPanActive}
+      style={isPanActive ? selectedTool : undefined}
+      onPress={() => {
+        setMore(false);
+        setActiveTool('pan');
+        setPopover(null);
+      }}
+      accessibilityLabel="Hand pan tool"
+      icon={<Hand size={19} color={isPanActive ? palette.accent : palette.textPrimary} />}
+    />
+  );
+  const swatchesButton = quickSwatches.map((hex) => {
+    const selected =
+      (isPenActive || isHighlighterActive) && activeColor.toLowerCase() === hex.toLowerCase();
+    return (
+      <Pressable
+        key={hex}
+        onPress={() => {
+          setMore(false);
+          void hapticSelection();
+          if (!isPenActive && !isHighlighterActive) {
+            setActiveTool(currentPenKey);
+          }
+          setActiveColor(hex);
+        }}
+        accessibilityLabel={`Quick color ${hex}`}
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        style={styles.quickSwatchHit}
+      >
+        <View
+          style={[
+            styles.quickSwatchDot,
+            {
+              backgroundColor: hex,
+              borderColor: selected ? '#ffffff' : 'transparent',
+              borderWidth: selected ? 2 : 0,
+              transform: [{ scale: selected ? 1.15 : 1 }],
+            },
+          ]}
+        />
+      </Pressable>
+    );
+  });
+  const pickerButton = (
+    <IconButton
+      onPress={() => {
+        setMore(false);
+        const target = isHighlighterActive ? 'highlighter' : 'pen';
+        if (!isPenActive && !isHighlighterActive) {
+          setActiveTool(currentPenKey);
+        }
+        setPopover(target);
+        setShowColorWheel(true);
+      }}
+      accessibilityLabel="Open full color picker"
+      icon={<Palette size={19} color={palette.textPrimary} />}
+    />
+  );
+  const vertical = mode === 'side';
+  const floating = vertical || mode === 'bottom';
+  const separate = mode === 'docked-top';
+  const Collapse = vertical
+    ? collapsed !== !!rightSide
+      ? ChevronRight
+      : ChevronLeft
+    : collapsed !== (mode === 'bottom')
+      ? ChevronDown
+      : ChevronUp;
+  const toggle = (
+    <IconButton
+      testID="toolbar-collapse"
+      icon={<Collapse size={18} color={palette.textSecondary} />}
+      accessibilityLabel={collapsed ? 'Show toolbar' : 'Collapse toolbar'}
+      onPress={onToggleCollapsed}
+    />
+  );
+  const expand = (
+    <IconButton
+      testID="toolbar-more"
+      accessibilityLabel="More tools and editor controls"
+      icon={<CircleEllipsis size={19} color={palette.textPrimary} />}
+      onPress={() => setMore(true)}
+    />
+  );
+  const common = [penButton, markerButton, eraserButton, lassoButton, laserButton];
+  const inserts = [shapeButton, stickerButton, rulerButton, imageButton, tableButton];
+  const colors = [...swatchesButton, pickerButton];
+  const all = [...common, ...inserts, inputButton, panButton, ...colors];
+  const writing = [penButton, markerButton, eraserButton, lassoButton, panButton];
+  const order =
+    mode === 'inline'
+      ? [...writing, ...inserts, laserButton]
+      : [
+          ...(available < 184
+            ? [penButton, eraserButton, markerButton, lassoButton, panButton]
+            : writing),
+          ...(available >= 600 || vertical
+            ? [...inserts, ...swatchesButton.slice(0, 2), pickerButton]
+            : [pickerButton, ...swatchesButton.slice(0, 2), ...inserts]),
+          laserButton,
+          ...swatchesButton.slice(2),
+          inputButton,
+        ];
+  const widths = order.map((item) =>
+    item === inputButton ? 100 : swatchesButton.includes(item) ? 34 : 44,
+  );
+  const visible = order.slice(0, visibleToolCount(available - 2 * modeWidth, mode, widths));
+  if (modeWidth) visible.push(inputButton);
+  const showMore = visible.length < all.length || !!extraActions;
+  React.useEffect(() => {
+    if (!showMore) setMore(false);
+  }, [showMore]);
+  const hidden = all.filter((item) => !visible.includes(item));
+  const items = (nodes: React.ReactNode[]) =>
+    nodes.map((node, i) => <React.Fragment key={i}>{node}</React.Fragment>);
+  const group = [styles.group, { backgroundColor: palette.group }];
   return (
     <>
-      <View
-        pointerEvents="box-none"
-        style={[
-          styles.wrapper,
-          {
+      {separate ? (
+        <View
+          style={{
             backgroundColor: palette.bgSurface,
-            paddingLeft: insets.left,
-            paddingRight: insets.right,
-            paddingBottom: mode === 'bottom' ? Math.max(bottomInset, 8) : 8,
-          },
-        ]}
-      >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.barScroll}
+            paddingLeft: insets.left + 4,
+            paddingRight: insets.right + 4,
+            paddingVertical: 4,
+            flexDirection: 'row',
+            alignItems: 'center',
+          }}
         >
-          <View style={group}>
-            {/* Primary writing & editing tools */}
-            <IconButton
-              testID="tool-pen"
-              active={isPenActive}
-              style={isPenActive ? selectedTool : undefined}
-              onPress={handleTapPen}
-              accessibilityLabel="Pen tool (tap again for nib & color options)"
-              icon={
-                <View style={styles.iconWithDot}>
-                  <PenToolSymbol
-                    tool={currentPenKey}
-                    size={20}
-                    color={isPenActive ? palette.accent : palette.textPrimary}
-                    inkColor={activePenColor}
-                  />
-                  <View
-                    style={[
-                      styles.toolColorDot,
-                      { backgroundColor: activePenColor, borderColor: palette.bgSurface },
-                    ]}
-                  />
-                </View>
-              }
-            />
-            <IconButton
-              testID="tool-highlighter"
-              active={isHighlighterActive}
-              style={isHighlighterActive ? selectedTool : undefined}
-              onPress={handleTapHighlighter}
-              accessibilityLabel="Highlighter tool (tap again for options)"
-              icon={
-                <View style={styles.iconWithDot}>
-                  <HighlighterNibIcon
-                    size={20}
-                    color={isHighlighterActive ? palette.accent : palette.textPrimary}
-                    inkColor={activeHiColor}
-                  />
-                  <View
-                    style={[
-                      styles.toolColorDot,
-                      { backgroundColor: activeHiColor, borderColor: palette.bgSurface },
-                    ]}
-                  />
-                </View>
-              }
-            />
-            <IconButton
-              testID="tool-eraser"
-              active={isEraserActive}
-              style={isEraserActive ? selectedTool : undefined}
-              onPress={handleTapEraser}
-              accessibilityLabel="Eraser tool (tap again for options)"
-              icon={
-                <Eraser size={20} color={isEraserActive ? palette.accent : palette.textPrimary} />
-              }
-            />
-            <IconButton
-              testID="tool-lasso"
-              active={isLassoActive}
-              style={isLassoActive ? selectedTool : undefined}
-              onPress={() => {
-                if (isLassoActive) setPopover('lasso');
-                else {
-                  setActiveTool('lasso');
-                  setPopover(null);
-                }
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.barScroll}
+          >
+            <View style={group}>{items(common)}</View>
+            <View style={group}>{items(inserts)}</View>
+            <View style={group}>
+              {inputButton}
+              {panButton}
+            </View>
+            <View style={group}>{items(colors)}</View>
+          </ScrollView>
+          {toggle}
+        </View>
+      ) : (
+        <View
+          testID="editor-tool-strip"
+          style={[
+            group,
+            { padding: 4, flexDirection: vertical ? 'column' : 'row' },
+            floating && { borderWidth: 1, borderColor: palette.border },
+          ]}
+        >
+          {!collapsed && items(visible)}
+          {viewButton}
+          {!collapsed && showMore ? expand : null}
+          {floating && toggle}
+        </View>
+      )}
+      <Modal
+        transparent
+        visible={more && showMore}
+        animationType="none"
+        onRequestClose={() => setMore(false)}
+      >
+        <Pressable
+          style={[styles.popoverBackdrop, { justifyContent: 'center' }]}
+          onPress={() => setMore(false)}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={[
+              styles.popoverCard,
+              { backgroundColor: palette.bgElevated, borderColor: palette.border },
+            ]}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
               }}
-              accessibilityLabel="Lasso selection tool (tap again to choose shape)"
-              icon={
-                <LassoLoopIcon
-                  size={20}
-                  color={isLassoActive ? palette.accent : palette.textPrimary}
-                />
-              }
-            />
-            <IconButton
-              testID="tool-laser"
-              active={isLaserActive}
-              style={isLaserActive ? selectedTool : undefined}
-              onPress={handleTapLaser}
-              accessibilityLabel="Laser pointer tool (tap again for color & fade options)"
-              icon={
-                <LaserPointerIcon
-                  size={20}
-                  color={isLaserActive ? palette.accent : palette.textPrimary}
-                  beamColor={laserColor}
-                />
-              }
-            />
-          </View>
-          <View style={group}>
-            {/* Insert objects & studio tools: Shapes, Sticker, Ruler, Image, Table */}
-            <IconButton
-              testID="tool-shapes"
-              onPress={() => {
-                setPopover(null);
-                onInsertShape();
-              }}
-              accessibilityLabel="Insert customizable shape"
-              icon={<Shapes size={19} color={palette.textPrimary} />}
-            />
-            <IconButton
-              testID="tool-stickers"
-              onPress={() => {
-                setPopover(null);
-                onInsertSticker();
-              }}
-              accessibilityLabel="Insert sticker"
-              icon={<Sticker size={19} color={palette.textPrimary} />}
-            />
-            <IconButton
-              testID="tool-ruler"
-              active={rulerVisible}
-              style={rulerVisible ? selectedTool : undefined}
-              onPress={() => {
-                void hapticSelection();
-                setPopover(null);
-                onToggleRuler();
-              }}
-              accessibilityLabel={rulerVisible ? 'Hide ruler' : 'Show magnetic ruler'}
-              icon={<Ruler size={19} color={rulerVisible ? palette.accent : palette.textPrimary} />}
-            />
-            <View ref={imageAnchor} collapsable={false}>
+            >
+              <Text style={{ color: palette.textPrimary, fontWeight: '600', fontSize: 16 }}>
+                More tools
+              </Text>
               <IconButton
-                testID="tool-image"
-                onPress={() => {
-                  setPopover(null);
-                  imageAnchor.current?.measureInWindow((x, y, w, h) =>
-                    onInsertImage({ x: x + w / 2, top: y, bottom: y + h }),
-                  );
-                }}
-                accessibilityLabel="Insert image"
-                icon={<ImagePlus size={19} color={palette.textPrimary} />}
+                icon={<X size={18} color={palette.textPrimary} />}
+                accessibilityLabel="Close more tools"
+                onPress={() => setMore(false)}
               />
             </View>
-            <IconButton
-              testID="tool-table"
-              onPress={() => {
-                setPopover(null);
-                onInsertTable();
-              }}
-              accessibilityLabel="Insert table"
-              icon={<TableIcon size={19} color={palette.textPrimary} />}
-            />
-          </View>
-          <View style={group}>
-            <Pressable
-              testID="tool-stylus-toggle"
-              onPress={() => {
-                void hapticSelection();
-                const next = !stylusOnlyMode;
-                setStylusOnlyMode(next);
-                if (!next) {
-                  // Explicitly allow finger touch writing even if Apple Pencil/S Pen was used earlier!
-                  setAutoDetectStylus(false);
-                }
-                onToggleStylusOnly?.(next);
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ selected: stylusOnlyMode }}
-              accessibilityLabel={
-                stylusOnlyMode
-                  ? 'Pen Only writing active (tap to allow finger touch writing)'
-                  : 'Touch + Pen writing active (tap to switch to Pen Only mode)'
-              }
-              style={({ pressed }) => [
-                styles.inputModePill,
-                {
-                  backgroundColor: stylusOnlyMode
-                    ? palette.accentSoft
-                    : pressed
-                      ? palette.bgSubtle
-                      : 'transparent',
-                },
-              ]}
-            >
-              {stylusOnlyMode ? (
-                <StylusOnlyIcon size={16} color={palette.accent} />
-              ) : (
-                <TouchWriteIcon size={16} color={palette.textPrimary} />
+            <ScrollView>
+              {hidden.length > 0 && (
+                <View style={[group, { flexWrap: 'wrap', padding: 6 }]}>{items(hidden)}</View>
               )}
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={[
-                  styles.inputModeLabel,
-                  { color: stylusOnlyMode ? palette.accent : palette.textSecondary },
-                ]}
-              >
-                {stylusOnlyMode ? 'Pen only' : 'Touch'}
-              </Text>
-            </Pressable>
-            <IconButton
-              testID="tool-pan"
-              active={isPanActive}
-              style={isPanActive ? selectedTool : undefined}
-              onPress={() => {
-                setActiveTool('pan');
-                setPopover(null);
-              }}
-              accessibilityLabel="Hand pan tool"
-              icon={<Hand size={19} color={isPanActive ? palette.accent : palette.textPrimary} />}
-            />
-          </View>
-          <View style={group}>
-            {/* Quick color dots + full color selector shortcut */}
-            {quickSwatches.map((hex) => {
-              const selected =
-                (isPenActive || isHighlighterActive) &&
-                activeColor.toLowerCase() === hex.toLowerCase();
-              return (
-                <Pressable
-                  key={hex}
-                  onPress={() => {
-                    void hapticSelection();
-                    if (!isPenActive && !isHighlighterActive) {
-                      setActiveTool(currentPenKey);
-                    }
-                    setActiveColor(hex);
+              {extraActions && (
+                <View
+                  style={{
+                    marginTop: 10,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 4,
                   }}
-                  accessibilityLabel={`Quick color ${hex}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={styles.quickSwatchHit}
                 >
-                  <View
-                    style={[
-                      styles.quickSwatchDot,
-                      {
-                        backgroundColor: hex,
-                        borderColor: selected ? '#ffffff' : 'transparent',
-                        borderWidth: selected ? 2 : 0,
-                        transform: [{ scale: selected ? 1.15 : 1 }],
-                      },
-                    ]}
-                  />
-                </Pressable>
-              );
-            })}
-
-            <IconButton
-              onPress={() => {
-                const target = isHighlighterActive ? 'highlighter' : 'pen';
-                if (!isPenActive && !isHighlighterActive) {
-                  setActiveTool(currentPenKey);
-                }
-                setPopover(target);
-                setShowColorWheel(true);
-              }}
-              accessibilityLabel="Open full color picker"
-              icon={<Palette size={19} color={palette.textPrimary} />}
-            />
-          </View>
-        </ScrollView>
-      </View>
+                  {extraActions(() => setMore(false))}
+                </View>
+              )}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Transparent backdrop modal so tapping ANY outside space collapses the popover cleanly! */}
       <Modal
@@ -838,7 +1026,7 @@ export function EditorToolbar({
                 backgroundColor: palette.bgSurface,
                 borderColor: palette.border,
                 marginBottom: mode === 'bottom' ? Math.max(bottomInset, 12) + 64 : 0,
-                marginTop: mode === 'docked-top' ? 116 : 0,
+                marginTop: insets.top + (mode === 'docked-top' ? 116 : mode === 'bottom' ? 0 : 60),
               },
             ]}
           >
@@ -1774,7 +1962,6 @@ export function EditorToolbar({
 }
 
 const styles = StyleSheet.create({
-  wrapper: { width: '100%', zIndex: 20, paddingTop: 4 },
   barScroll: {
     flexGrow: 1,
     flexDirection: 'row',

@@ -9,7 +9,17 @@
  */
 
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import {
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { Move, Plus } from 'lucide-react-native';
 import type { FavoriteDockPosition, FavoritePenPreset, InkEffectId } from '../../data/models/types';
 import { PenToolSymbol } from '../../ui/components/ToolIcons';
@@ -103,6 +113,7 @@ export function FavoritePensDock({
 }: FavoritePensDockProps) {
   const palette = editorPalette(useTheme().palette);
   const insets = useSafeAreaInsets();
+  const [pendingRemoval, setPendingRemoval] = useState<FavoritePenPreset | null>(null);
   const [posMenuOpen, setPosMenuOpen] = useState(false);
 
   const isVertical = position === 'mid-left' || position === 'mid-right';
@@ -137,6 +148,10 @@ export function FavoritePensDock({
 
   const handleLongPress = (preset: FavoritePenPreset) => {
     void hapticImpact('medium');
+    if (Platform.OS === 'web') {
+      setPendingRemoval(preset);
+      return;
+    }
     Alert.alert('Remove Favorite Pen?', `Remove "${preset.label}" from your quick dock?`, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -182,6 +197,8 @@ export function FavoritePensDock({
                     void hapticSelection();
                     onSelectPreset(preset);
                   }}
+                  accessibilityRole="button"
+                  accessibilityHint="Press and hold to remove from favorites"
                   onLongPress={() => handleLongPress(preset)}
                   accessibilityLabel={`Favorite pen ${preset.label}`}
                   style={[
@@ -243,6 +260,55 @@ export function FavoritePensDock({
           </Pressable>
         </View>
       </View>
+      {pendingRemoval && (
+        <Modal transparent visible onRequestClose={() => setPendingRemoval(null)}>
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+            <Pressable
+              accessibilityLabel="Dismiss removal"
+              onPress={() => setPendingRemoval(null)}
+              style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]}
+            />
+            <View
+              style={{
+                width: '100%',
+                maxWidth: 340,
+                padding: 20,
+                borderRadius: 16,
+                backgroundColor: palette.bgSurface,
+              }}
+            >
+              <Text
+                accessibilityRole="header"
+                style={{ color: palette.textPrimary, fontSize: 18, fontWeight: '600' }}
+              >
+                Remove favorite pen?
+              </Text>
+              <Text style={{ color: palette.textSecondary, marginVertical: 14 }}>
+                Remove &quot;{pendingRemoval.label}&quot; from your favorites dock?
+              </Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.confirmButton}
+                  onPress={() => setPendingRemoval(null)}
+                >
+                  <Text style={{ color: palette.textPrimary }}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  style={[styles.confirmButton, { backgroundColor: '#BC2946' }]}
+                  onPress={() => {
+                    onRemovePreset(pendingRemoval.id);
+                    setPendingRemoval(null);
+                  }}
+                >
+                  <Text style={{ color: '#fff', fontWeight: '600' }}>Remove</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
       {posMenuOpen ? (
         <View style={styles.positionOverlay} pointerEvents="box-none">
           <Pressable
@@ -307,6 +373,12 @@ export function FavoritePensDock({
 }
 
 const styles = StyleSheet.create({
+  confirmButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 10,
+  },
   anchor: {
     position: 'absolute',
     zIndex: 15,

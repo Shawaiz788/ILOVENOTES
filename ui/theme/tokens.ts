@@ -11,7 +11,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
 export type AccentColorId = 'rose' | 'sage' | 'cobalt' | 'plum' | 'amber' | 'graphite';
 export type DeskToneId = 'linen' | 'slate' | 'sand';
-export type ToolbarPlacement = 'top' | 'bottom';
+export type ToolbarPlacement = 'fixed' | 'collapsible' | 'floating';
 
 export interface AccentPreset {
   id: AccentColorId;

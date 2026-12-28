@@ -70,9 +70,18 @@ const THEME_MODES: { id: ThemeMode; label: string }[] = [
 
 const ACCENT_IDS: AccentColorId[] = ['rose', 'sage', 'cobalt', 'plum', 'amber', 'graphite'];
 const DESK_TONE_IDS: DeskToneId[] = ['linen', 'slate', 'sand'];
-const TOOLBAR_PLACEMENTS: { id: ToolbarPlacement; label: string }[] = [
-  { id: 'top', label: 'Docked Top' },
-  { id: 'bottom', label: 'Bottom Bar' },
+const TOOLBAR_PLACEMENTS: { id: ToolbarPlacement; label: string; detail: string }[] = [
+  { id: 'fixed', label: 'Fixed header', detail: 'Keep tools centered in the top bar.' },
+  {
+    id: 'collapsible',
+    label: 'Collapsible row',
+    detail: 'Show or hide a separate row below the title.',
+  },
+  {
+    id: 'floating',
+    label: 'Floating dock',
+    detail: 'Keep tools at the side on tablets or near the bottom on phones.',
+  },
 ];
 
 const PAPER_TONES: PaperBackgroundId[] = ['cream', 'white', 'dark'];
@@ -85,6 +94,7 @@ export function SettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const layout = useLayout();
+  const sidePreview = layout.width >= 650 && layout.height >= 520;
   const { palette, resolvedTheme, themeMode, setThemeMode } = useTheme();
   const [isSliding, setIsSliding] = useState(false);
 
@@ -239,11 +249,33 @@ export function SettingsScreen() {
               >
                 <View style={[styles.miniDot, { backgroundColor: palette.accent }]} />
                 <View style={[styles.miniTitleBar, { backgroundColor: palette.border }]} />
+                {toolbarPlacement === 'fixed' && (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      flexDirection: 'row',
+                      justifyContent: 'center',
+                      gap: 7,
+                    }}
+                  >
+                    {[0, 1, 2, 3].map((i) => (
+                      <View
+                        key={i}
+                        style={[
+                          styles.miniToolDot,
+                          { backgroundColor: i ? palette.border : palette.accent },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                )}
                 <View style={[styles.miniPill, { backgroundColor: palette.accentSoft }]} />
               </View>
 
-              {/* Docked Top Toolbar preview */}
-              {toolbarPlacement === 'top' ? (
+              {/* Collapsible row preview */}
+              {toolbarPlacement === 'collapsible' ? (
                 <View
                   style={[
                     styles.miniTopToolbar,
@@ -419,12 +451,25 @@ export function SettingsScreen() {
                 </View>
               </View>
 
-              {/* Optional Bottom Toolbar preview */}
-              {toolbarPlacement === 'bottom' ? (
-                <View style={styles.miniBottomBarWrap}>
+              {/* Floating toolbar preview */}
+              {toolbarPlacement === 'floating' ? (
+                <View
+                  style={
+                    sidePreview
+                      ? { position: 'absolute', left: 10, top: 38 }
+                      : styles.miniBottomBarWrap
+                  }
+                >
                   <View
                     style={[
                       styles.miniBottomToolbar,
+                      sidePreview && {
+                        flexDirection: 'column',
+                        height: 76,
+                        width: 20,
+                        paddingHorizontal: 0,
+                        justifyContent: 'center',
+                      },
                       {
                         backgroundColor: palette.bgSurface,
                         borderColor: palette.border,
@@ -441,10 +486,10 @@ export function SettingsScreen() {
             </View>
           </View>
 
-          {/* GROUP 1: APPEARANCE & CUSTOMIZATION */}
+          {/* GROUP 1: PERSONALISATION */}
           <SectionHeader
             icon={<Palette size={15} color={palette.accent} />}
-            title="APPEARANCE & CUSTOMIZATION"
+            title="PERSONALISATION"
           />
           <View
             style={[
@@ -602,48 +647,68 @@ export function SettingsScreen() {
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
-            {/* Toolbar Placement */}
             <Text style={[styles.groupFieldLabel, { color: palette.textPrimary }]}>
-              Editor Toolbar Position
+              Editor toolbar
             </Text>
-            <View style={styles.segmentedRow}>
-              {TOOLBAR_PLACEMENTS.map((pl) => {
-                const active = toolbarPlacement === pl.id;
+            <View style={{ gap: 8 }}>
+              {TOOLBAR_PLACEMENTS.map(({ id, label, detail }) => {
+                const active = toolbarPlacement === id;
                 return (
                   <Pressable
-                    key={pl.id}
+                    key={id}
+                    testID={`toolbar-layout-${id}`}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    aria-checked={active}
+                    accessibilityState={{ checked: active }}
                     onPress={() => {
                       void hapticSelection();
-                      setToolbarPlacement(pl.id);
+                      setToolbarPlacement(id);
                     }}
-                    style={[
-                      styles.segment,
-                      {
-                        backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
-                        borderColor: active ? palette.accent : palette.border,
-                      },
-                    ]}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: 12,
+                      borderWidth: 1,
+                      borderRadius: 12,
+                      backgroundColor: active ? palette.accentSoft : palette.bgCanvas,
+                      borderColor: active ? palette.accent : palette.border,
+                    }}
                   >
-                    <Text
-                      style={[
-                        styles.segmentText,
-                        {
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={{
                           color: active ? palette.accent : palette.textPrimary,
-                          fontWeight: active
-                            ? typography.weight.semibold
-                            : typography.weight.regular,
-                        },
-                      ]}
+                          fontWeight: '600',
+                        }}
+                      >
+                        {label}
+                      </Text>
+                      <Text style={{ color: palette.textSecondary, fontSize: 13, marginTop: 3 }}>
+                        {detail}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        padding: 3,
+                        borderWidth: 2,
+                        borderColor: active ? palette.accent : palette.border,
+                      }}
                     >
-                      {pl.label}
-                    </Text>
+                      {active && (
+                        <View
+                          style={{ flex: 1, borderRadius: 6, backgroundColor: palette.accent }}
+                        />
+                      )}
+                    </View>
                   </Pressable>
                 );
               })}
             </View>
-            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
-              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
-            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
