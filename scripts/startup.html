@@ -23,7 +23,7 @@
   #notes-start small {display:block;color:var(--rose);font-weight:650;letter-spacing:.12em;margin-top:10px}
   #notes-start footer {flex:none;min-height:46px;width:min(260px,100%);font-size:14px;color:var(--muted)}
   #ns-track {height:5px;background:var(--line);border-radius:6px;overflow:hidden;margin:12px 0}
-  #ns-fill {height:100%;background:var(--rose);transition:width .3s;position:relative;overflow:hidden}
+  #ns-fill {height:100%;background:var(--rose);transform-origin:left;transform:scaleX(.05);position:relative;overflow:hidden}
   #ns-fill:after {content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ffffff90,transparent);animation:ns-shine 1.6s infinite}
   #notes-start #ns-mark {font: bold 28px Georgia,serif;margin-bottom:24px;color:var(--ink)}
   @keyframes ns-shine {from{transform:translateX(-100%)}to{transform:translateX(100%)}}
@@ -46,7 +46,7 @@
     #notes-start svg {display:none}
   }
   @media(prefers-color-scheme:dark){#notes-start {--paper:#1c191f;--ink:#fff7ee;--muted:#cbbfc7;--rose:#ff8fa3;--line:#493944}}
-  @media(prefers-reduced-motion:reduce){#ns-fill:after{display:none}#ns-fill{transition:none}}
+  @media(prefers-reduced-motion:reduce){#ns-fill:after{display:none}}
 </style>
 <dialog id="notes-start" aria-label="I Love Notes">
   <main>
@@ -142,9 +142,33 @@
   find('#ns-skip').onclick = finish;
   shell.oncancel = event => { event.preventDefault(); finish(); };
   retry.onclick = () => location.reload();
+  const fill = find('#ns-fill');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const started = performance.now();
+  let motion;
+  // Animate the fill on the compositor even while the main thread parses JS.
+  // Intermediate positions are estimates. Only actual readiness can finish it.
+  function advance(target, ceiling, duration) {
+    const current = fill.getBoundingClientRect().width / find('#ns-track').clientWidth || 0;
+    motion?.cancel();
+    const start = Math.max(.05, current);
+    const goal = Math.max(start, target);
+    fill.style.transform = 'scaleX(' + goal + ')';
+    if (reducedMotion.matches || !fill.animate) return;
+    const frames = [
+      { transform: 'scaleX(' + start + ')', offset: 0, easing: 'ease-out' },
+      { transform: 'scaleX(' + goal + ')', offset: 340 / duration },
+      { transform: 'scaleX(' + (goal + .48 * (ceiling - goal)) + ')', offset: .14 },
+      { transform: 'scaleX(' + (goal + .8 * (ceiling - goal)) + ')', offset: .44 },
+      { transform: 'scaleX(' + ceiling + ')', offset: 1 }
+    ];
+    motion = fill.animate(frames, {duration, fill:'forwards'});
+  }
   function progress(step, message) {
     if (failed || ready) return;
-    find('#ns-fill').style.width = (100 * step / (total + 3)) + '%';
+    if (step === total + 2) advance(.94, .985, 12000);
+    else if (step === total + 1) advance(.86, .93, 15000);
+    else advance(.1 + .48 * loaded / total, .84, 32000);
     status.textContent = message;
   }
   function scriptEvent(event) {
@@ -161,12 +185,22 @@
     else if (event.detail === 'ready') {
       ready = true;
       clearTimeout(timeout);
-      retry.hidden = find('#ns-track').hidden = true;
+      retry.hidden = true;
+      const current = getComputedStyle(fill).transform;
+      motion?.cancel();
+      fill.style.transform = 'scaleX(1)';
       status.textContent = 'Ready to open';
-      if (!tour) closeShell();
+      // Fast cached launches should never wait just to show an animation.
+      if (!reducedMotion.matches && fill.animate && performance.now() - started > 600) {
+        motion = fill.animate([{transform:current}, {transform:'scaleX(1)'}], {
+          duration: 160, easing: 'ease-out'
+        });
+        if (!tour) setTimeout(closeShell, 160);
+      } else if (!tour) closeShell();
     } else if (event.detail === 'error') {
       if (ready) return;
       failed = true;
+      motion?.cancel();
       clearTimeout(timeout);
       status.textContent = 'Couldn’t open I Love Notes. Check your connection or browser storage and try again.';
       find('#ns-track').hidden = true;
@@ -174,6 +208,7 @@
     }
   }
   function closeShell() {
+    motion?.cancel();
     document.removeEventListener('load', scriptEvent, true);
     document.removeEventListener('error', scriptEvent, true);
     window.removeEventListener('notes:startup', stage);
@@ -187,8 +222,8 @@
   document.addEventListener('load', scriptEvent, true);
   document.addEventListener('error', scriptEvent, true);
   window.addEventListener('notes:startup', stage);
-  progress(1, 'Loading app…');
   render();
   shell.showModal();
+  progress(1, 'Loading app…');
 })();
 </script>
