@@ -16,6 +16,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   AppState,
+  Animated,
+  Easing,
+  Platform,
+  type PressableStateCallbackType,
   Pressable,
   StyleSheet,
   Text,
@@ -101,6 +105,40 @@ import { EditTableModal, InsertTableModal } from './TableModals';
 
 interface EditorScreenProps {
   notebookId: string;
+}
+
+function FeedbackView({ style, ...props }: React.ComponentProps<typeof View>) {
+  const { reduceMotion } = useTheme();
+  const [progress] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
+  useEffect(() => {
+    if (reduceMotion) {
+      progress.setValue(1);
+      return;
+    }
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 150,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== 'web',
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [progress, reduceMotion]);
+
+  return (
+    <Animated.View
+      {...props}
+      style={[
+        style,
+        !reduceMotion && {
+          opacity: progress,
+          transform: [
+            { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-4, 0] }) },
+          ],
+        },
+      ]}
+    />
+  );
 }
 
 export function EditorScreen({ notebookId }: EditorScreenProps) {
@@ -251,11 +289,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     [],
   );
 
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((msg: string) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
     setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 2600);
+    toastTimer.current = setTimeout(() => setToastMessage(null), 2600);
   }, []);
 
   const handleActivePageScrollChange = useCallback(
@@ -274,6 +312,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
   useEffect(() => {
     return () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
       if (pageIndicatorTimerRef.current) clearTimeout(pageIndicatorTimerRef.current);
     };
   }, []);
@@ -556,8 +595,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
   const fixed = toolbarPlacement === 'fixed';
   const floating = toolbarPlacement === 'floating';
-  const [collapsed, setCollapsed] = useState(false);
-  useEffect(() => setCollapsed(false), [toolbarPlacement]);
+  const [collapsedPlacement, setCollapsedPlacement] = useState<typeof toolbarPlacement | null>(null);
+  const collapsed = collapsedPlacement === toolbarPlacement;
+  if (collapsedPlacement && !collapsed) setCollapsedPlacement(null);
   const safeWidth = layout.width - insets.left - insets.right;
   const stackHeader = !fixed && safeWidth < 650;
   const workspaceWidth = canvasMeta?.viewport.width || layout.width;
@@ -566,6 +606,13 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const rightSide = showFavoriteDock && favoriteDockPosition.endsWith('left');
   const bottomDock = floating && !side;
   const hudBottom = insets.bottom + (bottomDock ? 72 : 12);
+  const compactLasso = workspaceWidth < (selectedTableObj ? 474 : 376);
+  const lassoButtonStyle = (state: PressableStateCallbackType) => [
+    styles.lassoBtn,
+    (state.pressed || ('hovered' in state && Boolean(state.hovered))) && {
+      backgroundColor: palette.bgSubtle,
+    },
+  ];
   const compactZoom = workspaceWidth - insets.left - insets.right < 370;
   const footer = pageHintLayout(workspaceWidth - insets.left - insets.right, hudBottom);
   const ViewModeIcon = defaultViewMode === 'horizontal' ? ArrowLeftRight : ArrowUpDown;
@@ -734,7 +781,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
       rightSide={rightSide}
       bottomInset={insets.bottom}
       collapsed={!fixed && collapsed}
-      onToggleCollapsed={() => setCollapsed((v) => !v)}
+      onToggleCollapsed={() => setCollapsedPlacement(collapsed ? null : toolbarPlacement)}
       extraActions={
         fixed && !showExport
           ? (close) => (
@@ -838,7 +885,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                   testID="toolbar-collapse"
                   icon={<ChevronDown size={18} color={palette.textPrimary} />}
                   accessibilityLabel="Show toolbar"
-                  onPress={() => setCollapsed(false)}
+                  onPress={() => setCollapsedPlacement(null)}
                 />
               )}
             </View>
@@ -1119,7 +1166,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
               {/* Floating Lasso Selection Action Bar */}
               {lassoSelection ? (
-                <View style={[styles.lassoBarWrap, { top: spacing.sm }]}>
+                <FeedbackView pointerEvents="box-none" style={styles.lassoBarWrap}>
                   <View
                     style={[
                       styles.lassoBar,
@@ -1133,13 +1180,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                         copyLassoSelection();
                         showToast('Copied selection to clipboard');
                       }}
-                      style={styles.lassoBtn}
+                      accessibilityRole="button"
+                      style={lassoButtonStyle}
                       accessibilityLabel="Copy selection"
                     >
                       <ClipboardCopy size={16} color={palette.textPrimary} />
-                      <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
-                        Copy
-                      </Text>
+                      {!compactLasso && (
+                        <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
+                          Copy
+                        </Text>
+                      )}
                     </Pressable>
 
                     <Pressable
@@ -1147,13 +1197,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                         void hapticImpact('light');
                         duplicateLassoSelection();
                       }}
-                      style={styles.lassoBtn}
+                      accessibilityRole="button"
+                      style={lassoButtonStyle}
                       accessibilityLabel="Duplicate selection"
                     >
                       <CopyPlus size={16} color={palette.textPrimary} />
-                      <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
-                        Duplicate
-                      </Text>
+                      {!compactLasso && (
+                        <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
+                          Duplicate
+                        </Text>
+                      )}
                     </Pressable>
 
                     {lassoSelection.strokeIds.length > 0 ? (
@@ -1162,13 +1215,17 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                           void hapticSelection();
                           setLassoRecolorOpen((v) => !v);
                         }}
-                        style={styles.lassoBtn}
+                        accessibilityRole="button"
+                        style={lassoButtonStyle}
+                        accessibilityState={{ expanded: lassoRecolorOpen }}
                         accessibilityLabel="Recolor selected strokes"
                       >
                         <Palette size={16} color={palette.accent} />
-                        <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
-                          Color
-                        </Text>
+                        {!compactLasso && (
+                          <Text style={[styles.lassoBtnText, { color: palette.textPrimary }]}>
+                            Color
+                          </Text>
+                        )}
                       </Pressable>
                     ) : null}
 
@@ -1178,13 +1235,16 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                           void hapticSelection();
                           setEditingTableId(selectedTableObj.id);
                         }}
-                        style={styles.lassoBtn}
+                        accessibilityRole="button"
+                        style={lassoButtonStyle}
                         accessibilityLabel="Edit selected table cells"
                       >
                         <Edit3 size={16} color={palette.accent} />
-                        <Text style={[styles.lassoBtnText, { color: palette.accent }]}>
-                          Edit Table
-                        </Text>
+                        {!compactLasso && (
+                          <Text style={[styles.lassoBtnText, { color: palette.accent }]}>
+                            Edit Table
+                          </Text>
+                        )}
                       </Pressable>
                     ) : null}
 
@@ -1193,7 +1253,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                         void hapticImpact('medium');
                         deleteLassoSelection();
                       }}
-                      style={styles.lassoBtn}
+                      accessibilityRole="button"
+                      style={lassoButtonStyle}
                       accessibilityLabel="Delete selection"
                     >
                       <Trash2 size={16} color={palette.danger} />
@@ -1201,7 +1262,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
                     <Pressable
                       onPress={() => clearSelection()}
-                      style={styles.lassoBtn}
+                      accessibilityRole="button"
+                      style={lassoButtonStyle}
                       accessibilityLabel="Clear selection"
                     >
                       <X size={16} color={palette.textSecondary} />
@@ -1224,7 +1286,9 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                             recolorLassoSelection(hex);
                             setLassoRecolorOpen(false);
                           }}
-                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Recolor selection ${hex}`}
+                          hitSlop={4}
                           style={[
                             styles.recolorDot,
                             { backgroundColor: hex, borderColor: palette.border },
@@ -1233,10 +1297,11 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                       ))}
                     </View>
                   ) : null}
-                </View>
+                </FeedbackView>
               ) : activeTool === 'lasso' && clipboard ? (
-                <View style={[styles.lassoBarWrap, { top: spacing.sm }]}>
+                <FeedbackView pointerEvents="box-none" style={styles.lassoBarWrap}>
                   <Pressable
+                    accessibilityRole="button"
                     onPress={() => {
                       void hapticImpact('light');
                       pasteClipboard();
@@ -1252,7 +1317,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                       Paste Selection
                     </Text>
                   </Pressable>
-                </View>
+                </FeedbackView>
               ) : null}
 
               {/* Bottom Page Stepper & Zoom Pill (or subtle Exit Focus pill) */}
@@ -1413,7 +1478,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
 
           {/* Feedback Toast */}
           {toastMessage ? (
-            <View
+            <FeedbackView
+              accessibilityLiveRegion="polite"
               pointerEvents="none"
               style={[
                 styles.toast,
@@ -1421,7 +1487,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 {
                   backgroundColor: palette.bgSurface,
                   borderColor: palette.accentBorder,
-                  top: lassoSelection ? 64 : spacing.sm,
+                  top: lassoSelection ? 72 : spacing.sm,
                 },
               ]}
             >
@@ -1431,7 +1497,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
                 <Sparkles size={16} color={palette.accent} />
               )}
               <Text style={[styles.toastText, { color: palette.textPrimary }]}>{toastMessage}</Text>
-            </View>
+            </FeedbackView>
           ) : null}
         </View>
       </View>
@@ -1732,6 +1798,7 @@ const styles = StyleSheet.create({
   },
   lassoBarWrap: {
     position: 'absolute',
+    top: spacing.sm,
     left: spacing.md,
     right: spacing.md,
     alignItems: 'center',
@@ -1747,6 +1814,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
   },
   lassoBtn: {
+    minWidth: touchTarget.minSize,
+    justifyContent: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -1767,6 +1836,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
   },
   recolorStrip: {
+    flexWrap: 'wrap',
+    justifyContent: 'center',
     flexDirection: 'row',
     gap: spacing.xs,
     marginTop: spacing.xs,
@@ -1828,6 +1899,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 2,
   },
   toast: {
+    maxWidth: '94%',
     position: 'absolute',
     alignSelf: 'center',
     flexDirection: 'row',
@@ -1840,6 +1912,7 @@ const styles = StyleSheet.create({
     zIndex: 25,
   },
   toastText: {
+    flexShrink: 1,
     fontSize: typography.size.caption,
     fontWeight: typography.weight.semibold,
   },

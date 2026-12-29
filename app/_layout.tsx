@@ -10,7 +10,7 @@ import { useSettingsStore } from '../features/settings/settingsStore';
 import { ThemeProvider, useTheme } from '../ui/theme/ThemeProvider';
 
 function RootNavigator() {
-  const { isDark, palette } = useTheme();
+  const { isDark, palette, reduceMotion } = useTheme();
   const hydrateSettings = useSettingsStore((s) => s.hydrateSettings);
 
   useEffect(() => {
@@ -19,6 +19,29 @@ function RootNavigator() {
 
   return (
     <>
+      {Platform.OS === 'web' && (
+        <style>{`
+          [role="button"]:focus-visible {
+            outline: 2px solid ${palette.accent};
+            outline-offset: 1px;
+          }
+          [data-testid="new-notebook-title-input"]:focus,
+          [data-testid="library-search"]:focus-within {
+            outline: 2px solid ${palette.accent};
+            outline-offset: -2px;
+          }
+          [data-testid="library-search"] input:focus { outline: none; }
+          @media (prefers-reduced-motion: no-preference) {
+            [role="button"] {
+              transition: transform 120ms ease-out, opacity 120ms ease-out,
+                background-color 140ms ease-out, border-color 140ms ease-out;
+            }
+            @media (hover: hover) and (pointer: fine) {
+              [data-testid^="notebook-card-"]:hover { transform: translateY(-2px); }
+            }
+          }
+        `}</style>
+      )}
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack
         screenLayout={
@@ -34,7 +57,7 @@ function RootNavigator() {
         screenOptions={{
           headerShown: false,
           contentStyle: { backgroundColor: palette.bgCanvas },
-          animation: 'fade',
+          animation: reduceMotion ? 'none' : 'fade',
         }}
       />
       <DepartureToast />

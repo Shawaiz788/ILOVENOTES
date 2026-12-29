@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Check, Sparkles, X } from 'lucide-react-native';
@@ -67,7 +68,13 @@ function CreateNotebookModalContent({
   onClose,
   onCreate,
 }: CreateNotebookModalProps) {
-  const { palette } = useTheme();
+  const { palette, reduceMotion } = useTheme();
+  const { width } = useWindowDimensions();
+  const cardWidth = Math.min(width - spacing.md * 2, 540);
+  const rowWidth = cardWidth - 2 * (spacing.md + StyleSheet.hairlineWidth);
+  const compact = rowWidth < 8 * touchTarget.minSize + 7 * spacing.sm;
+  const columns = rowWidth >= 6 * 76 + 5 * spacing.xs ? 6 : 3;
+  const optionWidth = (count: number) => Math.floor((rowWidth - (count - 1) * spacing.xs) / count);
   const defaults = useSettingsStore();
 
   const [title, setTitle] = useState('');
@@ -97,7 +104,7 @@ function CreateNotebookModalContent({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[styles.backdrop, { backgroundColor: palette.bgOverlay }]}
@@ -143,9 +150,11 @@ function CreateNotebookModalContent({
                   testID="new-notebook-title-input"
                   value={title}
                   onChangeText={setTitle}
-                  placeholder="e.g. Biology Lectures, Daily Journal"
-                  placeholderTextColor={palette.textMuted}
-                  autoFocus={Platform.OS !== 'web'}
+                  accessibilityLabel="Notebook title"
+                  placeholder="Untitled Notebook"
+                  placeholderTextColor={palette.textSecondary}
+                  autoFocus
+                  onSubmitEditing={Platform.OS === 'web' ? handleSubmit : undefined}
                   returnKeyType="done"
                   style={[
                     styles.input,
@@ -161,7 +170,7 @@ function CreateNotebookModalContent({
 
             {/* Cover swatches */}
             <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>Cover</Text>
-            <View style={styles.swatchRow}>
+            <View style={[styles.swatchRow, compact && styles.compactSwatches]}>
               {COVER_KEYS.map((key) => {
                 const theme = NOTEBOOK_COVERS[key];
                 const selected = key === coverId;
@@ -193,14 +202,11 @@ function CreateNotebookModalContent({
             <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
               Paper Template
             </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.paperPreviewRow}
-            >
+            <View style={styles.paperPreviewRow}>
               {PAPER_TEMPLATES.map((tpl) => (
                 <PaperPreviewCard
                   key={tpl.id}
+                  width={optionWidth(columns)}
                   templateId={tpl.id}
                   background={paperBg}
                   label={tpl.label}
@@ -211,7 +217,7 @@ function CreateNotebookModalContent({
                   }}
                 />
               ))}
-            </ScrollView>
+            </View>
 
             {/* Paper Color with live visual previews */}
             <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>Paper Tone</Text>
@@ -225,7 +231,7 @@ function CreateNotebookModalContent({
                     background={bgId}
                     label={bg.label}
                     selected={bgId === paperBg}
-                    width={92}
+                    width={Math.min(100, optionWidth(3))}
                     onPress={() => {
                       void hapticSelection();
                       setPaperBg(bgId);
@@ -244,6 +250,8 @@ function CreateNotebookModalContent({
                 return (
                   <Pressable
                     key={sizeKey}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                     onPress={() => {
                       void hapticSelection();
                       setPaperSize(sizeKey);
@@ -280,6 +288,8 @@ function CreateNotebookModalContent({
                 <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>Folder</Text>
                 <View style={styles.chipGrid}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: folderId === null }}
                     onPress={() => {
                       void hapticSelection();
                       setFolderId(null);
@@ -308,6 +318,8 @@ function CreateNotebookModalContent({
                     return (
                       <Pressable
                         key={f.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                         onPress={() => {
                           void hapticSelection();
                           setFolderId(f.id);
@@ -384,12 +396,12 @@ const styles = StyleSheet.create({
     fontWeight: typography.weight.semibold,
   },
   body: {
-    padding: spacing.lg,
+    padding: spacing.md,
   },
   previewRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: spacing.lg,
+    marginBottom: spacing.xxs,
   },
   previewCover: {
     width: 80,
@@ -421,9 +433,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
+  compactSwatches: {
+    maxWidth: 4 * touchTarget.minSize + 3 * spacing.sm,
+  },
   coverSwatch: {
-    width: 40,
-    height: 40,
+    width: touchTarget.minSize,
+    height: touchTarget.minSize,
     borderRadius: radii.pill,
     borderWidth: 2.5,
     alignItems: 'center',
@@ -436,6 +451,7 @@ const styles = StyleSheet.create({
   },
   paperPreviewRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.xs,
     paddingVertical: 2,
   },

@@ -864,14 +864,6 @@ export function EditorToolbar({
       onPress={onToggleCollapsed}
     />
   );
-  const expand = (
-    <IconButton
-      testID="toolbar-more"
-      accessibilityLabel="More tools and editor controls"
-      icon={<CircleEllipsis size={19} color={palette.textPrimary} />}
-      onPress={() => setMore(true)}
-    />
-  );
   const common = [penButton, markerButton, eraserButton, lassoButton, laserButton];
   const inserts = [shapeButton, stickerButton, rulerButton, imageButton, tableButton];
   const colors = [...swatchesButton, pickerButton];
@@ -897,9 +889,20 @@ export function EditorToolbar({
   const visible = order.slice(0, visibleToolCount(available - 2 * modeWidth, mode, widths));
   if (modeWidth) visible.push(inputButton);
   const showMore = visible.length < all.length || !!extraActions;
-  React.useEffect(() => {
-    if (!showMore) setMore(false);
-  }, [showMore]);
+  if (more && !showMore) setMore(false);
+  // Keep the overflow control highlighted when it holds the active writing tool.
+  const hiddenActiveTool = [...writing, laserButton].some(
+    (button) => button.props.active && !visible.includes(button),
+  );
+  const expand = (
+    <IconButton
+      testID="toolbar-more"
+      accessibilityLabel="More tools and editor controls"
+      active={hiddenActiveTool}
+      icon={<CircleEllipsis size={19} color={hiddenActiveTool ? palette.accent : palette.textPrimary} />}
+      onPress={() => setMore(true)}
+    />
+  );
   const hidden = all.filter((item) => !visible.includes(item));
   const items = (nodes: React.ReactNode[]) =>
     nodes.map((node, i) => <React.Fragment key={i}>{node}</React.Fragment>);

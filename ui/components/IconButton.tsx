@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { radii, touchTarget } from '../theme/tokens';
 import { hapticSelection } from '../utils/haptics';
@@ -30,8 +30,13 @@ export function IconButton({
   style,
   testID,
 }: IconButtonProps) {
-  const { palette } = useTheme();
+  const { palette, reduceMotion } = useTheme();
   const safeSize = Math.max(size, touchTarget.minSize);
+
+  // React Native Web forwards the ref to the button but filters the HTML title prop.
+  const labelButton = React.useCallback((node: React.ComponentRef<typeof Pressable> | null) => {
+    if (Platform.OS === 'web' && node instanceof HTMLElement) node.title = accessibilityLabel;
+  }, [accessibilityLabel]);
 
   const handlePress = () => {
     if (disabled) return;
@@ -41,6 +46,7 @@ export function IconButton({
 
   return (
     <Pressable
+      ref={labelButton}
       testID={testID}
       onPress={handlePress}
       disabled={disabled}
@@ -59,13 +65,13 @@ export function IconButton({
             borderRadius: radii.md,
             backgroundColor: active
               ? palette.accentSoft
-              : pressed || hovered
-                ? palette.bgSubtle
+              : !disabled && (pressed || hovered)
+                ? palette.accentSoft
                 : 'transparent',
             borderWidth: active ? 1 : 0,
             borderColor: active ? palette.accentBorder : 'transparent',
             opacity: disabled ? 0.35 : 1,
-            transform: [{ scale: pressed ? 0.94 : 1 }],
+            transform: pressed && !reduceMotion ? [{ scale: 0.95 }] : undefined,
           },
           style,
         ];

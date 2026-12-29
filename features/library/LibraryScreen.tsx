@@ -80,7 +80,8 @@ export function LibraryScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const layout = useLayout();
-  const palette = libraryPalette(useTheme().palette);
+  const theme = useTheme();
+  const palette = libraryPalette(theme.palette);
   const metrics = libraryMetrics(layout, insets.left + insets.right);
   const searchInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const createFolderAfterDismiss = useRef(false);
@@ -218,9 +219,14 @@ export function LibraryScreen() {
     }, [refresh]),
   );
 
+  const clearSearch = () => {
+    setSearchQuery('');
+    searchInputRef.current?.focus();
+  };
+
   useKeyboardShortcuts({
-    onNew: () => setCreateNbOpen(true),
-    onSearch: () => searchInputRef.current?.focus(),
+    onNew: () => focused && setCreateNbOpen(true),
+    onSearch: () => focused && searchInputRef.current?.focus(),
   });
 
   // Folder breadcrumb chain when viewing nested folders
@@ -505,11 +511,13 @@ export function LibraryScreen() {
                       onLongPress={() => handleDeleteFolderPrompt(folder)}
                       accessibilityRole="button"
                       accessibilityLabel={`Open folder ${folder.name}, ${countLabel}`}
-                      style={({ pressed }) => [
+                      style={(state) => [
                         styles.folderCard,
                         {
                           width: metrics.folderWidth,
-                          backgroundColor: pressed ? palette.bgSubtle : palette.folder,
+                          backgroundColor: state.pressed || ('hovered' in state && state.hovered)
+                          ? palette.bgSubtle
+                          : palette.folder,
                         },
                       ]}
                     >
@@ -560,9 +568,11 @@ export function LibraryScreen() {
           onLongPress={() => setActionNotebook(item)}
           accessibilityRole="button"
           accessibilityLabel={`Open notebook ${item.title}`}
-          style={({ pressed }) => [
+          style={(state) => [
             styles.listRow,
-            { backgroundColor: pressed ? palette.bgSubtle : palette.bgSurface },
+            { backgroundColor: state.pressed || ('hovered' in state && state.hovered)
+              ? palette.bgSubtle
+              : palette.bgSurface },
           ]}
         >
           <View style={styles.listThumb}>
@@ -603,7 +613,8 @@ export function LibraryScreen() {
           accessibilityLabel={`Open notebook ${item.title}`}
           style={({ pressed }) => [
             styles.gridCardPressable,
-            { transform: [{ scale: pressed ? 0.97 : 1 }] },
+            pressed && !theme.reduceMotion && { transform: [{ scale: 0.98 }] },
+            pressed && { opacity: 0.9 },
           ]}
         >
           <NotebookCover
@@ -785,11 +796,14 @@ export function LibraryScreen() {
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Create new notebook"
-                style={({ pressed }) => [
+                style={(state) => [
                   styles.action,
                   styles.newNotebook,
                   metrics.stackActions && styles.grow,
-                  { backgroundColor: palette.accent, opacity: pressed ? 0.82 : 1 },
+                  {
+                    backgroundColor: 'hovered' in state && state.hovered ? palette.accentPressed : palette.accent,
+                    opacity: state.pressed ? 0.82 : 1,
+                  },
                 ]}
               >
                 <Plus size={16} color={palette.textOnAccent} />
@@ -808,20 +822,26 @@ export function LibraryScreen() {
 
           <View style={[styles.tools, metrics.stackSearch && styles.stacked]}>
             <View
+              testID="library-search"
               style={[
                 styles.searchInputBox,
                 !metrics.stackSearch && styles.grow,
                 { backgroundColor: palette.control },
               ]}
             >
-              <Search size={17} color={palette.textMuted} />
+              <Search size={17} color={palette.textSecondary} />
               <TextInput
                 ref={searchInputRef}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
                 placeholder="Search notebooks"
                 accessibilityLabel="Search notebooks"
-                placeholderTextColor={palette.textMuted}
+                placeholderTextColor={palette.textSecondary}
+                onKeyPress={({ nativeEvent }) => {
+                  if (nativeEvent.key !== 'Escape') return;
+                  if (searchQuery) clearSearch();
+                  else searchInputRef.current?.blur();
+                }}
                 returnKeyType="search"
                 underlineColorAndroid="transparent"
                 style={[styles.searchInput, { color: palette.textPrimary }]}
@@ -829,7 +849,7 @@ export function LibraryScreen() {
               {searchQuery.length > 0 && (
                 <IconButton
                   icon={<X size={16} color={palette.textSecondary} />}
-                  onPress={() => setSearchQuery('')}
+                  onPress={clearSearch}
                   accessibilityLabel="Clear search"
                 />
               )}
@@ -925,7 +945,9 @@ export function LibraryScreen() {
             ListEmptyComponent={
               <EmptyState
                 icon={
-                  activeSection === 'trash' ? (
+                  searchQuery.trim() ? (
+                    <Search size={30} color={palette.accent} />
+                  ) : activeSection === 'trash' ? (
                     <Trash2 size={30} color={palette.accent} />
                   ) : activeSection === 'favorites' ? (
                     <Heart size={30} color={palette.accent} />
@@ -940,17 +962,27 @@ export function LibraryScreen() {
                       ? 'Trash is spotless'
                       : activeSection === 'favorites'
                         ? 'No favorite notebooks yet'
-                        : 'Start your first notebook'
+                        : activeSection === 'folder'
+                          ? 'No notebooks in this folder'
+                          : activeSection === 'recents'
+                            ? 'No recent notebooks'
+                            : 'Start your first notebook'
                 }
                 description={
                   searchQuery.trim()
-                    ? `We couldn't find any notebook matching "${searchQuery}".`
+                    ? 'Try a different title or tag.'
                     : activeSection === 'trash'
                       ? 'Deleted notebooks appear here for 30 days before permanent removal.'
                       : activeSection === 'favorites'
                         ? 'Tap the menu on any notebook to heart your favorites for quick access.'
-                        : 'Choose a custom stationery cover and paper template, then write with zero lag.'
+                        : activeSection === 'folder'
+                          ? 'Create a notebook here or move one from your library.'
+                          : activeSection === 'recents'
+                            ? 'Notebooks you open will appear here.'
+                            : 'Choose a cover and paper, then start writing.'
                 }
+                actionLabel={searchQuery.trim() ? 'Clear filter' : undefined}
+                onAction={clearSearch}
               />
             }
             contentContainerStyle={[

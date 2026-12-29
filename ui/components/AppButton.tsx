@@ -50,7 +50,7 @@ export function AppButton({
   accessibilityLabel,
   testID,
 }: AppButtonProps) {
-  const { palette } = useTheme();
+  const { palette, reduceMotion } = useTheme();
   const isDisabled = disabled || loading;
 
   const handlePress = () => {
@@ -76,7 +76,7 @@ export function AppButton({
         let borderWidth = 0;
 
         if (variant === 'primary') {
-          backgroundColor = pressed ? palette.accentPressed : palette.accent;
+          backgroundColor = !isDisabled && (pressed || hovered) ? palette.accentPressed : palette.accent;
           // Subtle inner top sheen simulated via crisp translucent border
           borderColor = 'rgba(255,255,255,0.22)';
           borderWidth = 1;
@@ -87,7 +87,7 @@ export function AppButton({
         } else if (variant === 'ghost') {
           backgroundColor = pressed || hovered ? palette.bgSubtle : 'transparent';
         } else if (variant === 'danger') {
-          backgroundColor = pressed ? palette.danger : palette.dangerSoft;
+          backgroundColor = palette.dangerSoft;
           borderColor = palette.danger;
           borderWidth = 1;
         }
@@ -101,7 +101,7 @@ export function AppButton({
             borderColor,
             borderWidth,
             opacity: isDisabled ? 0.45 : pressed ? 0.92 : 1,
-            transform: [{ scale: pressed ? 0.98 : 1 }],
+            transform: pressed && !reduceMotion ? [{ scale: 0.98 }] : undefined,
           },
           style,
         ];

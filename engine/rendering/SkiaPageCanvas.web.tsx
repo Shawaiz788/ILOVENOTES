@@ -40,7 +40,8 @@ import {
 import { objectAtPoint } from '../gestures/objectTap';
 import { decidePointerAction, isPenTool, type PointerKind } from '../gestures/palmRejection';
 import { createEraserSweep } from '../ink/eraserSweep';
-import { computeSelectionBBox, findLassoSelection } from '../ink/lasso';
+import { computeSelectionBBox, findLassoSelection, scaleSelection, translateSelection } from '../ink/lasso';
+import { lassoTransform, type LassoDrag } from '../gestures/lassoDrag';
 import { useLaserTrails } from './useLaserTrails';
 import { boxLasso, resizeHeldShape, type HeldShape } from '../ink/toolOptions';
 import { detectScribbleToErase } from '../ink/scribbleDetector';
@@ -92,6 +93,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       autoDetectStylus,
       lassoSelection,
       onSelectLasso,
+      onCommitPageState,
       onSelectObject,
       onPrefetchPages,
       onPullAddPage,
@@ -126,8 +128,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       [pages, viewMode, currentPageIndex],
     );
 
+    const selectedLayer = useRef<SVGGElement>(null);
+    const drag = useRef<(LassoDrag & { selection: NonNullable<typeof lassoSelection> }) | null>(null);
     const activeRectRef = useRef<PageWorldRect | null>(null);
-    const activeModeRef = useRef<'draw' | 'laser' | 'erase' | 'lasso' | 'pan' | 'ignore'>('ignore');
+    const activeModeRef = useRef<'draw' | 'laser' | 'erase' | 'lasso' | 'transform' | 'pan' | 'ignore'>('ignore');
     const panOriginRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
     const strokeStartRef = useRef(0);
     const held = useRef<HeldShape | null>(null);
@@ -178,7 +182,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
       };
     }
+    function resetDrag() {
+      drag.current = null;
+      selectedLayer.current?.removeAttribute('transform');
+      if (surface.current) surface.current.style.cursor = '';
+    }
     function cancelTool() {
+      resetDrag();
       tap.current = null;
       clearTimer();
       if (activeModeRef.current === 'erase') eraser.finish(true);
@@ -241,6 +251,28 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       });
       e.currentTarget.setPointerCapture?.(e.pointerId);
 
+      // Hit-test the actual SVG controls before object taps or starting a new lasso.
+      const handle = e.target instanceof SVGElement ? e.target.dataset.lasso : undefined;
+      if (
+        action === 'lasso' && e.button === 0 && lassoSelection && selectionBox &&
+        (handle === 'move' || handle === 'resize')
+      ) {
+        const page = worldLayout.rects.find((r) => r.pageId === lassoSelection.pageId);
+        if (page) {
+          tap.current = null;
+          activeModeRef.current = 'transform';
+          drag.current = {
+            mode: handle,
+            selection: lassoSelection,
+            page,
+            box: selectionBox,
+            screenScale: totalScale,
+            start: { x: e.clientX, y: e.clientY },
+          };
+          e.currentTarget.style.cursor = handle === 'move' ? 'grabbing' : 'nwse-resize';
+          return;
+        }
+      }
       const worldPt = screenToWorld(sx, sy);
       const hit = findPageAtWorldPoint(worldPt.x, worldPt.y, worldLayout.rects, 24);
       if (hit && e.button === 0 && (props.selectedObject || action === 'pan' || action === 'lasso' || isPenTool(tool))) {
@@ -269,6 +301,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         return;
       }
       if (action === 'lasso') {
+        if (lassoSelection) onSelectLasso(null);
         activeModeRef.current = 'lasso';
         setLiveLasso([local]);
         return;
@@ -308,6 +341,17 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           pinch(g.start, g.center, pair.center, pair.distance / g.distance);
           return;
         }
+      }
+      if (primary.current === e.pointerId && drag.current) {
+        if (drag.current.selection !== lassoSelection) {
+          cancelTool();
+          return;
+        }
+        // One SVG transform per sample. Don't rebuild ink paths or write history during preview.
+        const t = lassoTransform(drag.current, { x: e.clientX, y: e.clientY });
+        if (t) selectedLayer.current?.setAttribute('transform', `translate(${t.dx} ${t.dy}) scale(${t.scale})`);
+        else selectedLayer.current?.removeAttribute('transform');
+        return;
       }
       const mode = activeModeRef.current;
       if (primary.current !== e.pointerId || mode === 'ignore') return;
@@ -397,6 +441,25 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       primary.current = null;
       if (event.type !== 'pointerup') {
         cancelTool();
+        return;
+      }
+      if (drag.current) {
+        const finished = drag.current;
+        resetDrag();
+        activeModeRef.current = 'ignore';
+        if (finished.selection !== lassoSelection) return;
+        const t = lassoTransform(finished, { x: event.clientX, y: event.clientY });
+        if (!t) return;
+        const { pageId, strokeIds, objectIds } = finished.selection;
+        // Use the latest page so incoming ink during a drag is preserved.
+        const strokes = strokesByPageId[pageId] ?? [];
+        const objects = objectsByPageId[pageId] ?? [];
+        const resize = finished.mode === 'resize';
+        const after = resize
+          ? scaleSelection(strokes, objects, strokeIds, objectIds, finished.box.minX, finished.box.minY, t.scale)
+          : translateSelection(strokes, objects, strokeIds, objectIds, t.dx, t.dy);
+        onCommitPageState(pageId, strokes, objects, after.strokes, after.objects,
+          resize ? 'Resize Selection' : 'Move Selection');
         return;
       }
       const candidate = tap.current;
@@ -516,6 +579,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const previewPoints = held.current ? livePoints : stabilizeStroke(livePoints, level);
     const previewOutline = isPenTool(tool) && TOOL_DEFAULTS[tool].usesVariableWidth;
     const totalScale = baseScale * zoom;
+    const selectionBox = useMemo(() => lassoSelection && computeSelectionBBox(
+      strokesByPageId[lassoSelection.pageId] ?? [],
+      objectsByPageId[lassoSelection.pageId] ?? [],
+      lassoSelection.strokeIds,
+      lassoSelection.objectIds,
+    ), [lassoSelection, strokesByPageId, objectsByPageId]);
     const ends = useMemo(
       () => pageEnds(worldLayout.rects, viewMode),
       [worldLayout.rects, viewMode],
@@ -552,7 +621,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onLostPointerCapture={handlePointerUp}
-          style={{ width: '100%', height: '100%', touchAction: 'none' }}
+          style={{ width: '100%', height: '100%', touchAction: 'none', userSelect: 'none' }}
         >
           {viewport.width > 0 && viewport.height > 0 ? (
             <Svg width={viewport.width} height={viewport.height}>
@@ -563,15 +632,23 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                   const paper = getEffectivePaperPalette(pageMeta.background, smartDarkMode);
                   const strokes = strokesByPageId[rect.pageId] ?? [];
                   const objects = objectsByPageId[rect.pageId] ?? [];
-                  const selBox =
-                    lassoSelection && lassoSelection.pageId === rect.pageId
-                      ? computeSelectionBBox(
-                          strokes,
-                          objects,
-                          lassoSelection.strokeIds,
-                          lassoSelection.objectIds,
-                        )
-                      : null;
+                  const selection = lassoSelection?.pageId === rect.pageId ? lassoSelection : null;
+                  const selBox = selection && selectionBox;
+                  const selected: React.ReactNode[] = [];
+
+                  // Keep selected objects and ink in a single movable layer, as on native.
+                  function renderItems<T extends { id: string }>(
+                    items: T[], ids: string[] | undefined, render: (item: T) => React.ReactNode,
+                  ) {
+                    if (!ids?.length) return items.map(render);
+                    const picked = new Set(ids);
+                    return items.map((item) => {
+                      const element = render(item);
+                      if (!picked.has(item.id)) return element;
+                      selected.push(element);
+                      return null;
+                    });
+                  }
 
                   return (
                     <G key={rect.pageId} transform={`translate(${rect.x}, ${rect.y})`}>
@@ -592,7 +669,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                           {pageMeta.pdfSourcePath.startsWith('blob:')?'Original PDF unavailable. Import it again.':'Loading PDF page...'}
                         </text>
                       ) : <WebPaper page={pageMeta} dark={smartDarkMode}/>}
-                      {objects.map((obj) => {
+                      {renderItems(objects, selection?.objectIds, (obj) => {
                         if (obj.type === 'sticker') {
                           const payload = obj.payload as unknown as StickerObjectPayload;
                           const sticker = getStickerById(payload.stickerId);
@@ -698,7 +775,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                         return null;
                       })}
 
-                      {strokes.map((st) => {
+                      {renderItems(strokes, selection?.strokeIds, (st) => {
                         const strokeCol = adaptStrokeColorForSmartDark(
                           st.color,
                           pageMeta.background,
@@ -730,16 +807,41 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                       })}
 
                       {selBox ? (
-                        <Rect
-                          x={selBox.minX}
-                          y={selBox.minY}
-                          width={selBox.maxX - selBox.minX}
-                          height={selBox.maxY - selBox.minY}
-                          fill="rgba(226, 85, 110, 0.06)"
-                          stroke="#E2556E"
-                          strokeDasharray="6 4"
-                          strokeWidth={1 / totalScale}
-                        />
+                        <g ref={selectedLayer}>
+                          {selected}
+                          <rect
+                            data-lasso="move"
+                            cursor="grab"
+                            x={selBox.minX}
+                            y={selBox.minY}
+                            width={selBox.maxX - selBox.minX}
+                            height={selBox.maxY - selBox.minY}
+                            fill={hintColor}
+                            fillOpacity={0.07}
+                            stroke={hintColor}
+                            strokeDasharray="5 4"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          <circle
+                            cx={selBox.maxX}
+                            cy={selBox.maxY}
+                            r={5 / totalScale}
+                            fill={hintColor}
+                            stroke="white"
+                            strokeWidth={1.5 / totalScale}
+                            pointerEvents="none"
+                          />
+                          <circle
+                            data-lasso="resize"
+                            cursor="nwse-resize"
+                            cx={selBox.maxX}
+                            cy={selBox.maxY}
+                            r={Math.min(12 / totalScale, Math.hypot(
+                              selBox.maxX - selBox.minX, selBox.maxY - selBox.minY,
+                            ) / 3)}
+                            fill="transparent"
+                          />
+                        </g>
                       ) : null}
                     </G>
                   );
@@ -749,8 +851,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                   <Path
                     transform={`translate(${activeRectRef.current.x}, ${activeRectRef.current.y})`}
                     d={'M ' + liveLasso.map((p) => p.x + ' ' + p.y).join(' L ')}
-                    stroke="#E2556E"
-                    fill="none"
+                    stroke={hintColor}
+                    fill={hintColor}
+                    fillOpacity={0.05}
                     strokeDasharray="6 4"
                     strokeWidth={1 / totalScale}
                   />
