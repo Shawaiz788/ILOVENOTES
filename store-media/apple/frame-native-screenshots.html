@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>I Love Notes · App Store screenshots</title>
+<style>
+@font-face{font-family:Marker;src:url(fonts/caveat.woff2)}
+@font-face{font-family:Display;src:url(fonts/dm-sans.woff2)}
+body{font:16px/1.5 system-ui;background:#fff9f1;color:#272630;max-width:980px;margin:4vh auto;padding:0 5%}
+h1{font:42px/1 Display;letter-spacing:-.05em}
+main{display:flex;gap:6%;flex-wrap:wrap}section{width:min(100%,380px)}
+label,input,select,button{display:block;margin:12px 0}label{font-weight:600}
+input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;border-radius:12px;background:white;border:1px solid #dbcfc4}
+button{background:#9e2742;color:white;cursor:pointer}button:disabled{opacity:.4}
+canvas{width:auto;max-width:100%;max-height:88vh;box-shadow:0 6px 25px #52333722;border-radius:10px}
+</style>
+<main><section><h1>App Store screenshots</h1>
+<p>Select a portrait screenshot from the native app. The framing stays on this computer. Keep the fonts folder beside this page.</p>
+<label>Device<select id="device"><option>iPhone</option><option>iPad</option></select></label>
+<label>Caption<select id="caption"></select></label>
+<label>Native capture<input type="file" id="file" accept="image/jpeg,image/png"></label>
+<p id="result" role="status"></p>
+<button id="save" disabled>Save framed PNG</button>
+</section><section><canvas id="preview" width="430" height="932"></canvas></section></main>
+<script>
+const labels=[
+ ['Mark up PDFs','by hand','#ffded8','#36232c','#b43350'],
+ ['Keep your notes','organized','#d4eee0','#122f30','#126959'],
+ ['Find your','favorite pen','#ffe5ad','#372526','#a53c29'],
+ ['Switch to','dark mode','#242e52','#fffbeb','#ffcda2'],
+ ['Pick your','paper style','#e4defc','#322946','#6444a0']
+];
+
+const byId=id=>document.getElementById(id);
+const device=byId('device'), caption=byId('caption'), file=byId('file'), result=byId('result'),save=byId('save');
+const canvas=byId('preview'),ctx=canvas.getContext('2d',{alpha:false});
+labels.forEach(([a,b])=>caption.add(new Option(a+' '+b)));
+let revision=0;
+async function paint(){
+ const current=++revision;
+ save.disabled=true;
+ const pad=device.selectedIndex===1, i=caption.selectedIndex, [a,b,bg,ink,accent]=labels[i];
+ const w=pad?1032:430,h=pad?1376:932,d=pad?2:3;
+ canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
+ ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+ ctx.fillStyle=ink+'18';
+ for(let y=9;y<h;y+=19)for(let x=9;x<w;x+=19){ctx.beginPath();ctx.arc(x,y,1,0,Math.PI*2);ctx.fill()}
+ const title=(pad?60:42)+'px Display', note=(pad?78:54)+'px Marker';
+ await Promise.all([document.fonts.load(title),document.fonts.load(note)]);
+ if(current!==revision)return;
+ ctx.font=title;ctx.letterSpacing='-0.05em';const aw=ctx.measureText(a).width;
+ ctx.font=note;ctx.letterSpacing='0px';const bw=ctx.measureText(b).width;
+ const x=pad?(w-aw-bw-17)/2:(w-aw)/2;
+ ctx.fillStyle=ink;ctx.font=title;ctx.letterSpacing='-0.05em';ctx.fillText(a,x,pad?110:73);
+ ctx.save();ctx.translate(pad?x+aw+17+bw/2:w/2,pad?111:121);ctx.rotate(-.05);
+ ctx.fillStyle=accent;ctx.font=note;ctx.letterSpacing='0px';ctx.fillText(b,-bw/2,0);
+ ctx.beginPath();ctx.moveTo(-bw*.54,11);ctx.quadraticCurveTo(0,1,bw*.54,9);ctx.quadraticCurveTo(0,6,-bw*.54,15);ctx.fill();ctx.restore();
+ result.textContent='Output '+canvas.width+' × '+canvas.height;
+ if(!file.files.length)return;
+ const img=await createImageBitmap(file.files[0]);
+ if(current!==revision){img.close();return}
+ if(Math.abs(img.width/img.height-w/h)>.025){result.textContent='Choose a portrait capture that matches the selected device.';img.close();return}
+ const y=pad?180:i===4?169:179,iw=w*(pad ? .84 : i===4 ? .85 : .90),ih=iw*img.height/img.width;
+ ctx.beginPath();ctx.roundRect((w-iw)/2,y,iw,ih,pad?31:21);ctx.fillStyle='#fff';ctx.shadowColor=ink+'45';ctx.shadowBlur=32*d;ctx.shadowOffsetY=14*d;ctx.fill();
+ ctx.shadowColor='transparent';ctx.clip();ctx.drawImage(img,(w-iw)/2,y,iw,ih);img.close();
+ save.disabled=false;
+}
+for(const field of [device,caption,file])field.onchange=()=>paint().catch(()=>result.textContent='Could not read this capture or the local fonts.');
+save.onclick=()=>canvas.toBlob(blob=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=device.value+'-0'+(caption.selectedIndex+1)+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)});
+paint();
+</script></html>
