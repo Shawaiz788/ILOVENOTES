@@ -524,32 +524,54 @@ export const HOLD_SNAP_PRESETS: { id: string; label: string; delayMs: number }[]
 ];
 
 /**
- * Once the next sample arrives, settle the middle sample between its
- * original neighbors. Never move the tip or feed filtered points back in.
+ * Settle just the previous sample, leaving the current tip on the pointer.
+ * First attenuate alternating noise, then progressively damp slower wobble
+ * using the already settled point. Limit drag on widely spaced samples.
  */
 export function stabilizeInteriorPoint(
   before: Point2D,
   point: StrokePoint,
   after: Point2D,
   level: number,
+  settledBefore: Point2D = before,
 ): StrokePoint {
   if (level <= 0) return point;
-  const dx = (before.x + after.x) / 2 - point.x;
-  const dy = (before.y + after.y) / 2 - point.y;
-  // Bound corrections on sparse input and preserve tight reversals.
-  const span = distanceBetween(before, after);
-  const weight = 0.5 * clamp(level / 100, 0, 1);
-  const gain = weight * Math.min(1, Math.min(12, span) / Math.max(0.001, Math.hypot(dx, dy)));
-  return { ...point, x: point.x + dx * gain, y: point.y + dy * gain };
+  const strength = clamp(level / 100, 0, 1);
+  const weight = 0.25 * strength;
+  const x = point.x + (before.x + after.x - 2 * point.x) * weight;
+  const y = point.y + (before.y + after.y - 2 * point.y) * weight;
+  const dx = settledBefore.x - x;
+  const dy = settledBefore.y - y;
+  const memory = 0.8 * strength ** 1.25 * Math.min(1, 10 / Math.max(1, Math.hypot(dx, dy)));
+  const offsetX = x + dx * memory - point.x;
+  const offsetY = y + dy * memory - point.y;
+  const limit = Math.min(1, (12 * strength) / Math.max(0.001, Math.hypot(offsetX, offsetY)));
+  return { ...point, x: point.x + offsetX * limit, y: point.y + offsetY * limit };
+}
+
+// The incoming sample and the preceding raw neighbor are never mutated.
+// Only the buffer owned by this stroke is updated. Pen-up needs no final pass.
+export function appendInkPoint(
+  points: StrokePoint[],
+  sample: StrokePoint,
+  before: Point2D | null,
+  level: number,
+) {
+  const i = points.length - 1;
+  const tip = points[i];
+  if (level > 0 && before && tip && i > 0) {
+    points[i] = stabilizeInteriorPoint(before, tip, sample, level, points[i - 1]!);
+  }
+  points.push(sample);
+  return tip ?? null;
 }
 
 export function stabilizeStroke(points: StrokePoint[], level: number): StrokePoint[] {
   if (level <= 0 || points.length < 3) return points;
-  return points.map((point, i) =>
-    i === 0 || i === points.length - 1
-      ? point
-      : stabilizeInteriorPoint(points[i - 1]!, point, points[i + 1]!, level),
-  );
+  const result: StrokePoint[] = [];
+  for (let i = 0; i < points.length; i++)
+    appendInkPoint(result, points[i]!, points[i - 2] ?? null, level);
+  return result;
 }
 
 export type HoldSnapKind =

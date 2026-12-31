@@ -1,3 +1,4 @@
+import { dashIntervals, gradientEndpoints, RAINBOW_SPECTRUM_HEX } from '../ink/inkStyles';
 /**
  * Skia Picture builders for "I Love Notes".
  *
@@ -318,16 +319,6 @@ function drawShapeObject(
   canvas.restore();
 }
 
-const RAINBOW_SPECTRUM_HEX = [
-  '#FF3B5C',
-  '#FF8A2B',
-  '#FFD426',
-  '#2AD17E',
-  '#2E90FF',
-  '#8B5CF6',
-  '#FF4D9D',
-];
-
 function buildGradientTriad(baseHex: string): string[] {
   const { h, s, v } = hexToHsv(baseHex);
   const sat = Math.max(s, 0.55);
@@ -381,11 +372,7 @@ function drawCommittedStroke(
   }
   const centerPath = paths.center;
 
-  const b = stroke.bbox;
-  const spanW = Math.max(b.maxX - b.minX, 36);
-  const spanH = Math.max(b.maxY - b.minY, 36);
-  const gradStart = { x: b.minX, y: b.minY };
-  const gradEnd = { x: b.minX + spanW, y: b.minY + spanH * 0.65 };
+  const { start: gradStart, end: gradEnd } = gradientEndpoints(stroke.bbox, effect === 'rainbow');
 
   const makeRainbowShader = () =>
     Skia.Shader.MakeLinearGradient(
@@ -415,14 +402,7 @@ function drawCommittedStroke(
     paint.setStrokeWidth(stroke.width);
     paint.setStrokeCap(StrokeCap.Round);
     paint.setStrokeJoin(StrokeJoin.Round);
-    paint.setPathEffect(
-      effect === 'dotted'
-        ? Skia.PathEffect.MakeDash([0.4, Math.max(stroke.width * 2.25, 4)], 0)
-        : Skia.PathEffect.MakeDash(
-            [Math.max(stroke.width * 3.2, 7), Math.max(stroke.width * 2.0, 5)],
-            0,
-          ),
-    );
+    paint.setPathEffect(Skia.PathEffect.MakeDash(dashIntervals(effect, stroke.width), 0));
     canvas.drawPath(centerPath, paint);
     return;
   }

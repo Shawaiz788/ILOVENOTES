@@ -37,6 +37,7 @@ import {
   Circle,
   ColorMatrix,
   DashPathEffect,
+  LinearGradient,
   Group,
   Image as SkiaImage,
   Path,
@@ -63,6 +64,7 @@ import Animated, {
   type DerivedValue,
 } from 'react-native-reanimated';
 import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindow';
+import { dashIntervals, gradientEndpoints, RAINBOW_SPECTRUM_HEX } from '../ink/inkStyles';
 import { createId } from '../../data/models/id';
 import type {
   BoundingBox,
@@ -121,7 +123,7 @@ import {
   simulatePressureFromVelocity,
   smoothOrSnapHeldStroke,
   snapToStraightLine,
-  stabilizeInteriorPoint,
+  appendInkPoint,
   TOOL_DEFAULTS,
   type HoldSnapKind,
   type Point2D,
@@ -1008,6 +1010,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
     }, []);
 
+    const rainbowStart = useSharedValue({ x: 0, y: 0 });
+    const rainbowEnd = useSharedValue({ x: 1, y: 0 });
     const liveOutline = isPenTool(tool) && TOOL_DEFAULTS[tool].usesVariableWidth &&
       !['neon', 'outline', 'dotted', 'dashed'].includes(inkEffect);
     const updateLivePathWorld = useCallback(
@@ -1029,6 +1033,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         }
 
         const worldPts = localPts.map((p) => ({ ...p, x: p.x + ox, y: p.y + oy }));
+        if (inkEffect === 'rainbow' && tool !== 'highlighter') {
+          const gradient = gradientEndpoints(computeStrokeBBox(worldPts, strokeWidth * 1.5), true);
+          rainbowStart.set(gradient.start);
+          rainbowEnd.set(gradient.end);
+        }
         const useRawPath = !forceSmooth && (!strokeSmoothingEnabled || stabilizerLevel <= 0);
         if (liveOutline && isPenTool(tool)) {
           preview.draw(outlineToSvgPath(
@@ -1041,7 +1050,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           ? buildRawCenterlineSvgPath(worldPts)
           : buildSmoothCenterlineSvgPath(worldPts));
       },
-      [preview, onInkPreview, color, tool, liveOutline, strokeWidth, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
+      [preview, onInkPreview, color, tool, inkEffect, rainbowStart, rainbowEnd, liveOutline, strokeWidth, highlighterStraightAssist, strokeSmoothingEnabled, stabilizerLevel],
     );
 
     const scheduleHoldToSnap = useCallback(() => {
@@ -1449,21 +1458,18 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const dt = sampleTime - strokeStartTimeRef.current;
 
         if (prev && targetLocal.x === prev.x && targetLocal.y === prev.y) return;
-        // The newest point is always raw. Settle only its predecessor.
-        if (prev && pts.length >= 2 && previousRawPointRef.current && strokeSmoothingEnabled &&
-            stabilizerLevel > 0 && activeRulerEdgeRef.current === null) {
-          pts[pts.length - 1] = stabilizeInteriorPoint(
-            previousRawPointRef.current, prev, targetLocal, stabilizerLevel,
-          );
-        }
-        previousRawPointRef.current = prev;
         const pressure = simulatePressureFromVelocity(
           prev,
           { x: targetLocal.x, y: targetLocal.y, t: dt },
           prev?.pressure,
           baseFit.scale * userZoom.value,
         );
-        pts.push({ x: targetLocal.x, y: targetLocal.y, pressure, tilt: 0, t: dt });
+        previousRawPointRef.current = appendInkPoint(
+          pts,
+          { x: targetLocal.x, y: targetLocal.y, pressure, tilt: 0, t: dt },
+          previousRawPointRef.current,
+          strokeSmoothingEnabled && activeRulerEdgeRef.current === null ? stabilizerLevel : 0,
+        );
         updateLivePathWorld(pts, rect);
 
         if (
@@ -2416,15 +2422,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                             : 'srcOver'
                       }
                     >
-                      {inkEffect === 'dotted' && tool !== 'highlighter' ? (
-                        <DashPathEffect intervals={[0.4, Math.max(strokeWidth * 2.25, 4)]} />
-                      ) : inkEffect === 'dashed' && tool !== 'highlighter' ? (
-                        <DashPathEffect
-                          intervals={[
-                            Math.max(strokeWidth * 3.2, 7),
-                            Math.max(strokeWidth * 2.0, 5),
-                          ]}
-                        />
+                      {inkEffect === 'rainbow' && tool !== 'highlighter' ? (
+                        <LinearGradient start={rainbowStart} end={rainbowEnd} colors={RAINBOW_SPECTRUM_HEX} />
+                      ) : (inkEffect === 'dotted' || inkEffect === 'dashed') && tool !== 'highlighter' ? (
+                        <DashPathEffect intervals={dashIntervals(inkEffect, strokeWidth)} />
                       ) : null}
                     </Path>
                   )}

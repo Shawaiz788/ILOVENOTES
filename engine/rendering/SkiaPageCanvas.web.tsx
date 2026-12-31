@@ -21,7 +21,7 @@ import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindo
 import { createId } from '../../data/models/id';
 import type {
   ImageObjectPayload,
-  PenToolType,
+  Stroke,
   ShapeObjectPayload,
   StickerObjectPayload,
   StrokePoint,
@@ -52,7 +52,7 @@ import {
   computeStrokeBBox,
   outlineToSvgPath,
   simulatePressureFromVelocity,
-  stabilizeStroke,
+  appendInkPoint,
   smoothOrSnapHeldStroke,
   snapToStraightLine,
   TOOL_DEFAULTS,
@@ -60,6 +60,48 @@ import {
 } from '../ink/smoothing';
 import type { SkiaPageCanvasHandle, SkiaPageCanvasProps } from './SkiaPageCanvas';
 import { adaptStrokeColorForSmartDark, getEffectivePaperPalette } from './smartDarkMode';
+
+import { dashIntervals, RAINBOW_SPECTRUM_HEX, gradientEndpoints } from '../ink/inkStyles';
+
+// The same SVG geometry and paint are used on both sides of pointer-up.
+const WebInk = React.memo(function WebInk({ ink, color }: { ink: Stroke; color: string }) {
+  const id = React.useId();
+  const { points, tool, width, raw, opacity, inkEffect } = ink;
+  const dashed = inkEffect === 'dotted' || inkEffect === 'dashed';
+  const outline = !dashed && usesPenOutline(ink);
+  const d = outline
+    ? outlineToSvgPath(buildVariableWidthOutline(points, width, tool, raw, ink.nibVersion === 2), !raw)
+    : buildCenterlineSvgPath(points, raw);
+  const gradient = inkEffect === 'rainbow'
+    ? gradientEndpoints(ink.bbox, true)
+    : null;
+  const paint = gradient ? 'url(#' + id + ')' : color;
+  return (
+    <>
+      {gradient && (
+        <defs>
+          <linearGradient id={id} gradientUnits="userSpaceOnUse"
+            x1={gradient.start.x} y1={gradient.start.y} x2={gradient.end.x} y2={gradient.end.y}>
+            {RAINBOW_SPECTRUM_HEX.map((value, i) => (
+              <stop key={value} offset={i / (RAINBOW_SPECTRUM_HEX.length - 1)} stopColor={value} />
+            ))}
+          </linearGradient>
+        </defs>
+      )}
+      <path
+        data-ink={inkEffect ?? 'solid'}
+        d={d}
+        opacity={opacity}
+        fill={outline ? paint : 'none'}
+        stroke={outline ? 'none' : paint}
+        strokeWidth={width}
+        strokeDasharray={dashed ? dashIntervals(inkEffect, width).join(' ') : undefined}
+        strokeLinecap={tool === 'highlighter' ? 'square' : 'round'}
+        strokeLinejoin="round"
+      />
+    </>
+  );
+});
 
 export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCanvasProps>(
   function SkiaPageCanvasWeb(props, ref) {
@@ -118,7 +160,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       trails: laserTrails,
       now: laserFrameNow,
     } = useLaserTrails(laserDurationMs);
-    const [livePoints, setLivePoints] = useState<StrokePoint[]>([]);
+    const [liveStroke, setLiveStroke] = useState<Stroke | null>(null);
     const [liveLasso, setLiveLasso] = useState<Point2D[]>([]);
     const [eraserPos, setEraserPos] = useState<Point2D | null>(null);
     const [hasDetectedStylus, setHasDetectedStylus] = useState(false);
@@ -133,16 +175,43 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const activeRectRef = useRef<PageWorldRect | null>(null);
     const activeModeRef = useRef<'draw' | 'laser' | 'erase' | 'lasso' | 'transform' | 'pan' | 'ignore'>('ignore');
     const panOriginRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
-    const strokeStartRef = useRef(0);
     const held = useRef<HeldShape | null>(null);
     const rawRef = useRef<StrokePoint[]>([]);
-    const {onInkPreview}=props;
-    useEffect(()=>{
-      if(!onInkPreview)return;
-      if(livePoints.length&&activeRectRef.current&&isPenTool(tool))
-        onInkPreview(activeRectRef.current.pageId,livePoints,tool,color,strokeWidth);
+    const inkRef = useRef<Stroke | null>(null);
+    function displayPoints(points: StrokePoint[]) {
+      if (!points.length || !isPenTool(tool)) {
+        inkRef.current = null;
+        setLiveStroke(null);
+        return;
+      }
+      const profile = TOOL_DEFAULTS[tool];
+      const isStraight = held.current?.kind === 'line' ||
+        (tool === 'highlighter' && highlighterStraightAssist && points.length >= 2);
+      const ink: Stroke = {
+        id: inkRef.current?.id ?? createId('stk'),
+        createdAt: inkRef.current?.createdAt ?? Date.now(),
+        tool,
+        color,
+        width: strokeWidth,
+        opacity: profile.opacity,
+        blendMode: profile.blendMode,
+        points,
+        bbox: computeStrokeBBox(points, strokeWidth * 1.5),
+        isStraight,
+        nibVersion: tool === 'highlighter' ? undefined : 2,
+        raw: !held.current && !isStraight && level <= 0 ? true : undefined,
+        inkEffect: tool === 'highlighter' ? 'solid' : inkEffect,
+      };
+      inkRef.current = ink;
+      setLiveStroke(ink);
+    }
+    const { onInkPreview } = props;
+    useEffect(() => {
+      if (!onInkPreview) return;
+      if (liveStroke && activeRectRef.current)
+        onInkPreview(activeRectRef.current.pageId, liveStroke.points, liveStroke.tool, liveStroke.color, liveStroke.width);
       else onInkPreview();
-    },[livePoints,onInkPreview,tool,color,strokeWidth]);
+    }, [liveStroke, onInkPreview]);
     const holdAnchor = useRef<Point2D | null>(null);
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const clearTimer = () => {
@@ -193,7 +262,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       clearTimer();
       if (activeModeRef.current === 'erase') eraser.finish(true);
       if (activeModeRef.current === 'laser') laser.end(true);
-      setLivePoints([]);
+      displayPoints([]);
       setLiveLasso([]);
       setEraserPos(null);
       activeModeRef.current = 'ignore';
@@ -320,13 +389,13 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         return;
       }
       activeModeRef.current = 'draw';
-      strokeStartRef.current = Date.now();
+      inkRef.current = null;
       firstSampleTime.current = e.timeStamp;
       clearTimer();
       held.current = null;
       holdAnchor.current = local;
       rawRef.current = [{ x: local.x, y: local.y, pressure: 0.55, tilt: 0, t: 0 }];
-      setLivePoints(rawRef.current);
+      displayPoints(rawRef.current);
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -390,7 +459,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
       if (held.current) {
         rawRef.current = resizeHeldShape(held.current, local, r);
-        setLivePoints(rawRef.current);
+        displayPoints(rawRef.current);
         return;
       }
       const dt = e.timeStamp - firstSampleTime.current;
@@ -403,8 +472,18 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         last?.pressure,
         totalScale,
       );
-      rawRef.current = [...prev, { ...local, t: dt, tilt: 0, pressure }];
-      setLivePoints(rawRef.current);
+      const sample = { ...local, t: dt, tilt: 0, pressure };
+      const raw = [...prev, sample];
+      rawRef.current = raw;
+      if (tool === 'highlighter' && highlighterStraightAssist) {
+        displayPoints(snapToStraightLine(raw));
+      } else if (level > 0) {
+        const points = (inkRef.current?.points ?? prev).slice();
+        appendInkPoint(points, sample, prev[prev.length - 2] ?? null, level);
+        displayPoints(points);
+      } else {
+        displayPoints(raw);
+      }
       if (
         holdToSmoothEnabled &&
         holdToSnapDelayMs > 0 &&
@@ -425,7 +504,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           if (!snap) return;
           held.current = { ...snap, pointer: rawRef.current[rawRef.current.length - 1]! };
           rawRef.current = snap.points;
-          setLivePoints(snap.points);
+          displayPoints(snap.points);
           onHoldSnapFeedback?.(snap.kind);
         }, holdToSnapDelayMs);
       }
@@ -533,8 +612,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const snapped = held.current;
         held.current = null;
         rawRef.current = [];
-        setLivePoints([]);
-        if (raw.length === 0 || !isPenTool(tool)) return;
+        const ink = inkRef.current;
+        displayPoints([]);
+        if (!ink || !isPenTool(tool)) return;
         if (!snapped && scribbleToEraseEnabled && tool !== 'highlighter') {
           const sc = detectScribbleToErase(raw, strokesByPageId[r.pageId] ?? [], {
             mode: scribbleMode,
@@ -547,37 +627,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
             return;
           }
         }
-        const penTool: PenToolType = tool;
-        const prof = TOOL_DEFAULTS[penTool];
-        const isStraight =
-          snapped?.kind === 'line' ||
-          (penTool === 'highlighter' && highlighterStraightAssist && raw.length >= 2);
-        const pts = snapped
-          ? raw
-          : isStraight
-            ? snapToStraightLine(raw)
-            : stabilizeStroke(raw, level);
-
-        onCommitStroke(r.pageId, {
-          id: createId('stk'),
-          tool: penTool,
-          color,
-          width: strokeWidth,
-          opacity: prof.opacity,
-          blendMode: prof.blendMode,
-          points: pts,
-          bbox: computeStrokeBBox(pts, strokeWidth * 1.5),
-          createdAt: strokeStartRef.current || Date.now(),
-          isStraight,
-          nibVersion: penTool === 'highlighter' ? undefined : 2,
-          raw: !snapped && !isStraight && level <= 0 ? true : undefined,
-          inkEffect: penTool === 'highlighter' ? 'solid' : inkEffect,
-        });
+        onCommitStroke(r.pageId, ink);
       }
     };
 
-    const previewPoints = held.current ? livePoints : stabilizeStroke(livePoints, level);
-    const previewOutline = isPenTool(tool) && TOOL_DEFAULTS[tool].usesVariableWidth;
     const totalScale = baseScale * zoom;
     const selectionBox = useMemo(() => lassoSelection && computeSelectionBBox(
       strokesByPageId[lassoSelection.pageId] ?? [],
@@ -630,7 +683,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                   const pageMeta = pages[rect.pageIndex];
                   if (!pageMeta) return null;
                   const paper = getEffectivePaperPalette(pageMeta.background, smartDarkMode);
-                  const strokes = strokesByPageId[rect.pageId] ?? [];
+                  const saved = strokesByPageId[rect.pageId] ?? [];
+                  // Keep the same keyed SVG node and paint server across pen-up.
+                  const strokes = liveStroke && activeRectRef.current?.pageId === rect.pageId &&
+                    saved[saved.length - 1] !== liveStroke ? [...saved, liveStroke] : saved;
                   const objects = objectsByPageId[rect.pageId] ?? [];
                   const selection = lassoSelection?.pageId === rect.pageId ? lassoSelection : null;
                   const selBox = selection && selectionBox;
@@ -781,29 +837,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                           pageMeta.background,
                           smartDarkMode,
                         );
-                        if (usesPenOutline(st)) {
-                          const outline = buildVariableWidthOutline(
-                            st.points,
-                            st.width,
-                            st.tool,
-                            st.raw,
-                            st.nibVersion === 2,
-                          );
-                          const d = outlineToSvgPath(outline, !st.raw);
-                          return <Path key={st.id} d={d} fill={strokeCol} opacity={st.opacity} />;
-                        }
-                        return (
-                          <Path
-                            key={st.id}
-                            d={buildCenterlineSvgPath(st.points, st.raw)}
-                            fill="none"
-                            stroke={strokeCol}
-                            strokeWidth={st.width}
-                            strokeOpacity={st.opacity}
-                            strokeLinecap={st.tool === 'highlighter' ? 'square' : 'round'}
-                            strokeLinejoin="round"
-                          />
-                        );
+                        return <WebInk key={st.id} ink={st} color={strokeCol} />;
                       })}
 
                       {selBox ? (
@@ -888,26 +922,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                     </G>
                   );
                 })}
-                {livePoints.length > 0 && activeRectRef.current && isPenTool(tool) ? (
-                  <Path
-                    transform={`translate(${activeRectRef.current.x}, ${activeRectRef.current.y})`}
-                    d={
-                      previewOutline
-                        ? outlineToSvgPath(
-                            buildVariableWidthOutline(previewPoints, strokeWidth, tool, level <= 0),
-                            level > 0,
-                          )
-                        : buildCenterlineSvgPath(previewPoints, level <= 0)
-                    }
-                    fill={previewOutline ? color : 'none'}
-                    fillOpacity={TOOL_DEFAULTS[tool].opacity}
-                    stroke={previewOutline ? 'none' : color}
-                    strokeWidth={strokeWidth}
-                    strokeOpacity={TOOL_DEFAULTS[tool].opacity}
-                    strokeLinecap={tool === 'highlighter' ? 'square' : 'round'}
-                    strokeLinejoin="round"
-                  />
-                ) : null}
+
 
                 {eraserPos ? (
                   <Circle
