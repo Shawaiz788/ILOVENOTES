@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  PermissionsAndroid,
   Platform,
   Pressable,
   ScrollView,
@@ -26,25 +25,9 @@ const recent = requireOptionalNativeModule<{
 }>('RecentPhotos');
 
 async function loadPhotos() {
-  if (!recent) return [];
-  if (Platform.OS === 'ios') {
-    const result = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!result.granted) return [];
-  } else if (Platform.OS === 'android') {
-    const { READ_MEDIA_IMAGES, READ_EXTERNAL_STORAGE, READ_MEDIA_VISUAL_USER_SELECTED } =
-      PermissionsAndroid.PERMISSIONS;
-    const permission = Platform.Version >= 33 ? READ_MEDIA_IMAGES : READ_EXTERNAL_STORAGE;
-    const allowed =
-      (await PermissionsAndroid.check(permission)) ||
-      (Platform.Version >= 34 && (await PermissionsAndroid.check(READ_MEDIA_VISUAL_USER_SELECTED)));
-    if (!allowed) {
-      const result = await PermissionsAndroid.requestMultiple(
-        Platform.Version >= 34 ? [permission, READ_MEDIA_VISUAL_USER_SELECTED] : [permission],
-      );
-      if (!Object.values(result).includes(PermissionsAndroid.RESULTS.GRANTED)) return [];
-    }
-  }
-  return recent.list();
+  if (!recent || Platform.OS !== 'ios') return [];
+  const result = await ImagePicker.getMediaLibraryPermissionsAsync();
+  return result.granted ? recent.list() : [];
 }
 
 export function PhotoMenu({
@@ -67,9 +50,15 @@ export function PhotoMenu({
   const palette = editorPalette(useTheme().palette);
   const w = Math.min(342, width - safe.left - safe.right - 16);
   const left = Math.max(safe.left + 8, Math.min(anchor.x - w / 2, width - safe.right - w - 8));
+  const showRecent = !!photos?.length;
+  const offerRecents = Platform.OS === 'ios' && !!recent && !showRecent && photos !== null;
+  const menuHeight = showRecent ? 184 : offerRecents ? 124 : 72;
   const top = Math.max(
     safe.top + 4,
-    Math.min(above ? anchor.top - 188 : anchor.bottom + 6, height - safe.bottom - 184),
+    Math.min(
+      above ? anchor.top - menuHeight - 4 : anchor.bottom + 6,
+      height - safe.bottom - menuHeight,
+    ),
   );
 
   useEffect(() => {
@@ -118,36 +107,61 @@ export function PhotoMenu({
           backgroundColor: palette.bgSurface,
         }}
       >
-        <Text style={{ color: palette.textPrimary, fontWeight: '600' }}>Recent photos</Text>
-        <View style={{ height: 76, justifyContent: 'center' }}>
-          {busy || !photos ? (
-            <ActivityIndicator color={palette.accent} />
-          ) : photos.length ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {photos.map((photo, i) => (
-                <Pressable
-                  key={photo.id}
-                  accessibilityLabel={'Insert recent photo ' + (i + 1)}
-                  onPress={() => void select(photo)}
+        {offerRecents && (
+          <Pressable
+            accessibilityRole="button"
+            style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
+            onPress={async () => {
+              try {
+                const access = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                if (access.granted) {
+                  const items = await loadPhotos();
+                  setPhotos(items);
+                  if (!items.length)
+                    Alert.alert('No recent photos', 'Use Choose photo to select an image.');
+                } else
+                  Alert.alert(
+                    'Recent photos unavailable',
+                    'You can still use Choose photo without granting library access.',
+                  );
+              } catch {
+                Alert.alert('Could not load recent photos', 'Use Choose photo to select an image.');
+              }
+            }}
+          >
+            <Text style={{ color: palette.accent }}>Show recent photos</Text>
+          </Pressable>
+        )}
+        {showRecent && (
+          <>
+            <Text style={{ color: palette.textPrimary, fontWeight: '600' }}>Recent photos</Text>
+            <View style={{ height: 76, justifyContent: 'center' }}>
+              {busy || !photos ? (
+                <ActivityIndicator color={palette.accent} />
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6 }}
                 >
-                  <Image
-                    source={{ uri: photo.uri }}
-                    resizeMethod="resize"
-                    style={{ width: 76, height: 76, borderRadius: 10 }}
-                  />
-                </Pressable>
-              ))}
-            </ScrollView>
-          ) : (
-            <Text style={{ color: palette.textSecondary }}>
-              No recent photos available. Choose an image from the gallery.
-            </Text>
-          )}
-        </View>
+                  {photos.map((photo, i) => (
+                    <Pressable
+                      key={photo.id}
+                      accessibilityLabel={'Insert recent photo ' + (i + 1)}
+                      onPress={() => void select(photo)}
+                    >
+                      <Image
+                        source={{ uri: photo.uri }}
+                        resizeMethod="resize"
+                        style={{ width: 76, height: 76, borderRadius: 10 }}
+                      />
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+          </>
+        )}
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {(['library', 'camera'] as const).map((source) => (
             <Pressable
@@ -167,7 +181,7 @@ export function PhotoMenu({
               }}
             >
               <Text style={{ color: palette.accent }}>
-                {source === 'library' ? 'Full gallery' : 'Camera'}
+                {source === 'library' ? 'Choose photo' : 'Camera'}
               </Text>
             </Pressable>
           ))}

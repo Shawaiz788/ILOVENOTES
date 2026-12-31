@@ -43,7 +43,7 @@ Keep notebooks in nested folders, star the ones you use most, and search by titl
 
 ## Meet
 
-Open **Meet** from the library or editor. Enter a display name once per device. You can edit it before your next session.
+Open **Meet** from the library or editor. Enter a nickname and accept the meeting rules before hosting or joining. Use **Report or block** as a host or **Safety** as a guest. You can change your nickname before your next session.
 
 | Mode | Choose | Who can write? | Audio | Room size including host |
 | --- | --- | --- | --- | --- |
@@ -62,6 +62,12 @@ Open **Meet** from the library or editor. Enter a display name once per device. 
 > While presenting, **every page of each notebook you open** is visible to guests and can be saved. Pause page sharing before opening private material. Returning to the library clears the shared view but keeps class audio connected. Ending the session cannot recall saved copies.
 
 Meet needs an internet connection and the host must stay connected. WebRTC carries notebook data and optional audio directly between devices. There is no video or screen sharing. Some school or office networks may block direct connections. See the [server guide](server/README.md) for setup and limits.
+
+## Store release
+
+For one-time messages and optional or required updates, open the [local editor](scripts/announcements.html) and follow the [publishing guide](server/README.md#announcements-and-release-controls). Meet checks for slow connections only during a session and retries brief signaling interruptions automatically.
+
+See the [submission checklist and listing drafts](store-media/RELEASE.md), [screenshot contact sheet](store-media/overview.png) and [Meet safety operations](server/README.md#meet-safety-operations).
 
 ## Builds
 
@@ -94,7 +100,7 @@ To enable meetings, create `.env.local` in the project root before starting Expo
 EXPO_PUBLIC_MEET_URL=https://ilovenotes-meet.onrender.com
 ```
 
-The address is public and bundled at build time. For GitHub Actions, set the same repository variable. Users only enter their name and room code. Without the variable, the personal notebook features remain available.
+The address is public and bundled at build time. For GitHub Actions, set the same repository variable. Users only enter their name and room code. The app defaults to the Render address above if the variable is empty.
 
 ### Web preview
 

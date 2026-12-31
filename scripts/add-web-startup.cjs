@@ -25,3 +25,7 @@ fs.writeFileSync(
     .replace('</head>', preloads + '</head>')
     .replace(root, () => root + shell.replace('SCRIPT_COUNT', String(scripts.length))),
 );
+fs.copyFileSync(
+  path.join(__dirname, 'announcements.html'),
+  path.join(path.dirname(index), 'announcements.html'),
+);

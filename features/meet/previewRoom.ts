@@ -1,11 +1,16 @@
-import type { Mode } from './transport';
+import type { Mode, Safety } from './transport';
 
 export type RoomPreview =
   | { type: 'preview'; mode: Mode; limit: number; participants: { name: string; host: boolean }[] }
   | { type: 'unavailable' | 'offline' | 'loading' };
 
 // One short-lived socket per lookup. Never create a peer or ask for microphone access.
-export function previewRoom(url: string, code: string, done: (result: RoomPreview) => void) {
+export function previewRoom(
+  url: string,
+  code: string,
+  done: (result: RoomPreview) => void,
+  safety?: Safety,
+) {
   let socket: WebSocket | undefined;
   let finished = false;
   let timeout: ReturnType<typeof setTimeout>;
@@ -26,7 +31,7 @@ export function previewRoom(url: string, code: string, done: (result: RoomPrevie
         ws.close();
         return;
       }
-      ws.send(JSON.stringify({ type: 'preview', code }));
+      ws.send(JSON.stringify({ type: 'preview', code, ...safety }));
     };
     ws.onmessage = (e) => {
       try {

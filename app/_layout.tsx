@@ -1,3 +1,4 @@
+import { Announcements } from '../features/updates/Announcements';
 import { DepartureToast } from '../features/meet/Meet';
 import React, { useEffect } from 'react';
 import { WebScreen } from '../ui/LoadingBar';
@@ -61,6 +62,7 @@ function RootNavigator() {
         }}
       />
       <DepartureToast />
+      <Announcements />
     </>
   );
 }

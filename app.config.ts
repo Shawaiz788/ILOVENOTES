@@ -4,7 +4,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'I Love Notes',
   slug: 'i-love-notes',
-  version: '0.1.0',
+  version: require('./package.json').version,
   scheme: 'ilovenotes',
   orientation: 'default',
   userInterfaceStyle: 'automatic',
@@ -14,8 +14,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     requireFullScreen: false,
     bundleIdentifier: 'com.ilovenotes.app',
     infoPlist: {
-      UIApplicationSupportsMultipleScenes: true,
-      NSMicrophoneUsageDescription: 'Use your microphone when you unmute in a live class.',
       CFBundleDocumentTypes: [
         {
           CFBundleTypeName: 'PDF Document',
@@ -25,17 +23,21 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
       ],
       LSSupportsOpeningDocumentsInPlace: true,
-      NSPhotoLibraryUsageDescription:
-        'I Love Notes accesses your photos so you can insert images directly onto your notebook pages.',
-      NSCameraUsageDescription:
-        'I Love Notes uses the camera so you can capture photos and notes directly onto your pages.',
     },
   },
   android: {
     permissions: [
-      'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
-      'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS',
-      'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET',
+      'android.permission.RECORD_AUDIO',
+      'android.permission.MODIFY_AUDIO_SETTINGS',
+      'android.permission.ACCESS_NETWORK_STATE',
+      'android.permission.INTERNET',
+    ],
+    blockedPermissions: [
+      'android.permission.READ_MEDIA_IMAGES',
+      'android.permission.READ_MEDIA_VIDEO',
+      'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.SYSTEM_ALERT_WINDOW',
     ],
     package: 'com.ilovenotes.app',
     adaptiveIcon: {
@@ -51,6 +53,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     favicon: './assets/favicon.png',
   },
   plugins: [
+    './scripts/with-camera-permissions.cjs',
     'expo-router',
     'expo-sqlite',
     'expo-font',
@@ -59,7 +62,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       'expo-image-picker',
       {
-        photosPermission: 'Allow I Love Notes to insert photos onto your notebook pages.',
+        microphonePermission: 'Share your voice with participants when you unmute in a live class.',
+        photosPermission: 'Show recent photos you allow so you can insert one into a notebook.',
         cameraPermission: 'Allow I Love Notes to take photos for your notebook pages.',
       },
     ],

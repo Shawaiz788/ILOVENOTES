@@ -1,5 +1,7 @@
+import { version } from '../../package.json';
+import type { Safety } from './transport';
 import React, { useEffect, useState } from 'react';
-import { Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
 import { Check, RefreshCw, Users } from 'lucide-react-native';
 import { useTheme } from '../../ui/theme/ThemeProvider';
 import { configuredUrl, signalUrl, type LastMeeting } from './session';
@@ -13,8 +15,9 @@ type Props = {
   toggleSave: () => void;
   join: () => void;
   active: boolean;
+  safety: Safety;
 };
-export function JoinRoom({ code, change, last, save, toggleSave, join, active }: Props) {
+export function JoinRoom({ code, change, last, save, toggleSave, join, active, safety }: Props) {
   const { palette: p } = useTheme();
   const [refresh, reload] = useState(0);
   const [result, setResult] = useState<{ code: string; data: RoomPreview } | null>(null);
@@ -26,7 +29,12 @@ export function JoinRoom({ code, change, last, save, toggleSave, join, active }:
     let cancel: (() => void) | undefined;
     const timer = setTimeout(() => {
       try {
-        cancel = previewRoom(signalUrl(configuredUrl), code, (data) => setResult({ code, data }));
+        cancel = previewRoom(
+          signalUrl(configuredUrl),
+          code,
+          (data) => setResult({ code, data }),
+          { ...safety, version, platform: Platform.OS },
+        );
       } catch {
         setResult({ code, data: { type: 'offline' } });
       }
@@ -35,7 +43,7 @@ export function JoinRoom({ code, change, last, save, toggleSave, join, active }:
       clearTimeout(timer);
       cancel?.();
     };
-  }, [code, ready, active, refresh]);
+  }, [code, ready, active, refresh, safety]);
   const info = preview?.type === 'preview' ? preview : null;
   const full = info && info.participants.length >= info.limit;
   const disabled = !ready || !!full || preview?.type === 'unavailable';

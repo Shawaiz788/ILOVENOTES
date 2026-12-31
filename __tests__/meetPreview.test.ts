@@ -46,3 +46,15 @@ test('old servers and timeouts fall back to manual joining', () => {
   jest.advanceTimersByTime(15000);
   expect(slow.done).toHaveBeenCalledWith({ type: 'offline' });
 });
+
+test('room lookup sends the block list without a display name', () => {
+  const ws = { close: jest.fn(), send: jest.fn() } as unknown as WebSocket;
+  globalThis.WebSocket = jest.fn(() => ws) as unknown as typeof WebSocket;
+  const safety = { install: 'a'.repeat(36), blocks: ['b'.repeat(32)] };
+  const cancel = previewRoom('wss://example.org/meet', 'ABCDEFGH23', jest.fn(), safety);
+  ws.onopen!({} as Event);
+  expect(ws.send).toHaveBeenCalledWith(
+    JSON.stringify({ type: 'preview', code: 'ABCDEFGH23', ...safety }),
+  );
+  cancel();
+});

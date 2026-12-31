@@ -1,3 +1,4 @@
+import { version } from '../../package.json';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -46,10 +47,11 @@ import {
   startRoom,
   toggleMic,
 } from './session';
-import type { Start } from './transport';
+import { MeetingSafety, getSafety } from './MeetingSafety';
+import type { Safety, Start } from './transport';
 
 export function DepartureToast({ inPanel = false }: { inPanel?: boolean }) {
-  const message = useMeet((s) => (s.panelOpen === inPanel ? s.departure : ''));
+  const message = useMeet((s) => (s.panelOpen === inPanel ? s.network || s.departure : ''));
   const insets = useSafeAreaInsets();
   if (!message) return null;
   return (
@@ -59,7 +61,7 @@ export function DepartureToast({ inPanel = false }: { inPanel?: boolean }) {
     >
       <Text
         accessibilityLiveRegion="polite"
-        numberOfLines={2}
+        numberOfLines={3}
         style={{ color: 'white', fontSize: 14, fontWeight: '500' }}
       >
         {message}
@@ -97,6 +99,8 @@ export function Meet({
 }) {
   const { palette: p, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const [safety, setSafety] = useState<Safety | null>(null);
+  const [showSafety, toggleSafety] = useState(false);
   const [visible, show] = useState(false);
   const [role, selectRole] = useState<'Host' | 'Join' | null>(null);
   const [draft, input] = useState<string | null>(null);
@@ -119,10 +123,10 @@ export function Meet({
   const panelVisible = focused && (visible || !!error || guest);
   // Native modals sit above the root navigator. Mount a single toast in the visible layer.
   useEffect(() => {
-    if (!panelVisible || !host) return;
+    if (!panelVisible) return;
     useMeet.setState({ panelOpen: true });
     return () => useMeet.setState({ panelOpen: false });
-  }, [panelVisible, host]);
+  }, [panelVisible]);
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
@@ -135,8 +139,16 @@ export function Meet({
     }, [host, notebookId, paused]),
   );
   useEffect(() => {
-    if (!visible) return;
+    if (!panelVisible || room || pending) return;
     let active = true;
+    void getSafety(false)
+      .then((value) => {
+        if (active) setSafety(value);
+      })
+      .catch(() => {
+        if (active)
+          useMeet.setState({ error: 'Meet needs local storage. Please check available space.' });
+      });
     if (!useMeet.getState().lastMeeting) {
       void notesDb
         .getSetting(lastMeetingKey)
@@ -156,9 +168,11 @@ export function Meet({
     return () => {
       active = false;
     };
-  }, [visible]);
+  }, [panelVisible, room, pending]);
 
   const start = (request: Start) => {
+    if (!safety) return;
+    toggleSafety(false);
     show(true);
     setCopied(false);
     setConfirm(false);
@@ -168,10 +182,12 @@ export function Meet({
     }
     void notesDb.setSetting(nameKey, name.trim()).catch(() => {});
     selectRole('code' in request ? 'Join' : 'Host');
-    startRoom(request, name, 'code' in request && save);
+    startRoom(request, name, 'code' in request && save, { ...safety, version, platform: Platform.OS });
+    setSafety(null);
   };
   const close = () => {
     if (guest) {
+      setSafety(null);
       leave();
       selectRole('Join');
       input(null);
@@ -179,6 +195,7 @@ export function Meet({
       return;
     }
     if (!room) {
+      setSafety(null);
       leave();
       input(null);
       selectRole(null);
@@ -288,7 +305,7 @@ export function Meet({
   const live = host && !!board;
   const ink = isDark && !live ? '#072F2C' : '#FFFFFF';
   const fill = live ? '#146447' : isDark ? '#80DACA' : '#096E67';
-  const attention = blocked || notice || board?.missing;
+  const attention = state.network || blocked || notice || board?.missing;
   return (
     <>
       <View
@@ -376,6 +393,15 @@ export function Meet({
                       : 'Connecting...'}
                   </Text>
                 </View>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.button}
+                  onPress={() => toggleSafety(!showSafety)}
+                >
+                  <Text style={{ color: p.accent, fontWeight: '600' }}>
+                    {showSafety ? 'Back' : 'Safety'}
+                  </Text>
+                </Pressable>
                 {micButton}
                 <Pressable
                   onPress={close}
@@ -409,7 +435,11 @@ export function Meet({
                   </Pressable>
                 )}
               </View>
-              {boards.length ? (
+              {showSafety ? (
+                <ScrollView contentContainerStyle={{ padding: 16 }}>
+                  <MeetingSafety />
+                </ScrollView>
+              ) : boards.length ? (
                 <GuestPage boards={boards} focus={focus} edit={!voice} />
               ) : (
                 <View style={styles.wait}>
@@ -500,6 +530,10 @@ export function Meet({
                       <Text style={{ fontWeight: '600', color: p.textPrimary }}>
                         Participants ({members.length + 1})
                       </Text>
+                      {row(showSafety ? 'Hide safety controls' : 'Report or block', () =>
+                        toggleSafety(!showSafety),
+                      )}
+                      {showSafety && <MeetingSafety />}
                       <Text style={hint}>{hostName} (host)</Text>
                       {voice &&
                         members.length > 0 &&
@@ -682,7 +716,35 @@ export function Meet({
                       <Text style={hint}>
                         Saved on this device. Anyone with the room code can preview your name.
                       </Text>
-                      {tab === 'Host' ? (
+                      <Text style={{ color: p.textPrimary, fontWeight: '700' }}>Meeting rules</Text>
+                      <Text style={hint}>
+                        Use a nickname and invite only people you trust. No harassment, hate,
+                        threats, sexual or violent content, spam, or sharing material without
+                        permission. Report or block anyone who breaks these rules. Violations can
+                        lead to removal or suspension.
+                      </Text>
+                      <Text style={hint}>
+                        Meet sends your name, a random installation ID and block list to the room
+                        service. People with the code can preview names. Participants can see each
+                        other’s network addresses, hear unmuted audio and keep copies of all shared
+                        pages. Hosting shares each notebook you open. See Settings for privacy
+                        details.
+                      </Text>
+                      {!safety ? (
+                        row(
+                          'Agree and continue',
+                          () => {
+                            void getSafety()
+                              .then(setSafety)
+                              .catch(() =>
+                                useMeet.setState({ error: 'Unable to save meeting preferences.' }),
+                              );
+                          },
+                          undefined,
+                          undefined,
+                          'primary',
+                        )
+                      ) : tab === 'Host' ? (
                         <>
                           {row(
                             'Start class',
@@ -711,6 +773,7 @@ export function Meet({
                           last={last}
                           save={save}
                           toggleSave={() => setSave(!save)}
+                          safety={safety}
                           active={panelVisible}
                           join={() => start({ code })}
                         />

@@ -5,7 +5,7 @@ import { createId } from '../../data/models/id';
 import { create } from 'zustand';
 import type { Stroke } from '../../data/models/types';
 import { useEditorStore } from '../editor/editorStore';
-import { connect, type Ready, type Start } from './transport';
+import { connect, type Participant, type Safety, type Ready, type Start } from './transport';
 import { applyUpdate, guestStroke, update, type Board, type Update } from './protocol';
 
 export const lastMeetingKey = 'meet_last_joined';
@@ -28,7 +28,9 @@ type Member = { id: string; name: string };
 type State = {
   lastMeeting: LastMeeting | null;
   panelOpen: boolean;
+  network: string;
   departure: string;
+  participants: Participant[];
   members: Member[];
   denied: string[];
   boards: Board[];
@@ -53,7 +55,9 @@ type State = {
 const initial: State = {
   lastMeeting: null,
   panelOpen: false,
+  network: '',
   departure: '',
+  participants: [],
   members: [],
   denied: [],
   boards: [],
@@ -233,7 +237,7 @@ function receive(value: unknown, host: string) {
     const boards = ids.map((id) => retained.get(id)).filter((b): b is Board => !!b);
     set({
       boards,
-      hostName: msg.name,
+      hostName: state.participants.find((p) => p.id === host)?.name ?? msg.name,
       focus: msg.focus,
       total: ids.length,
       board: retained.get(msg.focus) ?? null,
@@ -263,7 +267,8 @@ function receive(value: unknown, host: string) {
 }
 
 const own = new Map<string, Set<string>>();
-export const configuredUrl: string = process.env.EXPO_PUBLIC_MEET_URL?.trim() || '';
+export const configuredUrl: string =
+  process.env.EXPO_PUBLIC_MEET_URL?.trim() || 'https://ilovenotes-meet.onrender.com';
 export function signalUrl(base: string) {
   const url = base
     .trim()
@@ -274,7 +279,7 @@ export function signalUrl(base: string) {
     !/^wss:\/\/[a-z0-9.-]+(:\d+)?(\/meet)?$/i.test(url) &&
     !/^ws:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/meet)?$/i.test(url)
   )
-    throw Error('Meet is unavailable in this build. Check EXPO_PUBLIC_MEET_URL.');
+    throw Error('Meet is currently unavailable. You can still use your personal notebooks.');
   return url.endsWith('/meet') ? url : url + '/meet';
 }
 
@@ -295,9 +300,13 @@ export function leave(error = '') {
   for (const copy of copies.values()) void copy.flush();
   copies.clear();
   own.clear();
-  set({ ...initial, lastMeeting: get().lastMeeting, error });
+  set({ ...initial, panelOpen: get().panelOpen, lastMeeting: get().lastMeeting, error });
 }
-export function startRoom(start: Start, displayName: string, saving = false) {
+export function moderate(type: 'block' | 'report', to: string, reason?: string) {
+  connection?.moderate(type, to, reason);
+}
+
+export function startRoom(start: Start, displayName: string, saving = false, safety?: Safety) {
   leave();
   let url;
   try {
@@ -308,15 +317,18 @@ export function startRoom(start: Start, displayName: string, saving = false) {
     }
     url = signalUrl(configuredUrl);
   } catch {
-    set({ error: 'Meet is unavailable in this build. Check EXPO_PUBLIC_MEET_URL.' });
+    set({ error: 'Meet is currently unavailable. You can still use your personal notebooks.' });
     return;
   }
   set({ pending: true, hostName: name, saving, status: saving ? 'Waiting for pages...' : '' });
   try {
     connection = connect(
       url,
-      { ...start, name },
+      { ...start, name, ...safety },
       {
+        network: (network) => set({ network }),
+        roster: (participants) => set({ participants }),
+        reported: () => set({ notice: 'Report received. Thank you for letting us know.' }),
         ready: (room) => set({ room, pending: false }),
         count: (count) => set({ count }),
         open: (id) => {
@@ -337,6 +349,7 @@ export function startRoom(start: Start, displayName: string, saving = false) {
           }
         },
         left: (id) => {
+          set({ participants: get().participants.filter((p) => p.id !== id) });
           transfers.delete(id);
           own.delete(id);
           const member = get().members.find((m) => m.id === id);
@@ -368,7 +381,14 @@ export function startRoom(start: Start, displayName: string, saving = false) {
           if (msg.type === 'hello' && typeof msg.name === 'string') {
             set({
               members: get().members.map((m) =>
-                m.id === id ? { id, name: msg.name.trim().slice(0, 40) || 'Guest' } : m,
+                m.id === id
+                  ? {
+                      id,
+                      name:
+                        get().participants.find((p) => p.id === id)?.name ??
+                        (msg.name.trim().slice(0, 40) || 'Guest'),
+                    }
+                  : m,
               ),
             });
             return;

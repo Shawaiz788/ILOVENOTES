@@ -4,6 +4,6 @@
     "modules": ["PdfPageRendererModule", "RecentPhotosModule"]
   },
   "android": {
-    "modules": ["com.ilovenotes.pdfrenderer.PdfPageRendererModule", "com.ilovenotes.pdfrenderer.RecentPhotosModule"]
+    "modules": ["com.ilovenotes.pdfrenderer.PdfPageRendererModule"]
   }
 }

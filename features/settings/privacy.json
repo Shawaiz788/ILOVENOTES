@@ -1,0 +1,37 @@
+{
+  "supportEmail": "shawaizali788@gmail.com",
+  "sections": [
+    [
+      "Personal notebooks",
+      "I Love Notes works without an account. Your notebooks, ink, imported PDFs, images, preferences and stickers are stored on this device or in this browser. We do not operate a notebook cloud backup, sell your data, show ads or use cross-app tracking. Device backups and file providers may keep their own copies."
+    ],
+    [
+      "Photos, files and exports",
+      "Choose files and images with the system picker. On iOS, you can allow access to show recent photos in the image menu. The camera is used only when you choose to take a photo. Exports go to the apps or recipients you select. Revoke camera, photo or microphone access in device settings."
+    ],
+    [
+      "App updates and announcements",
+      "When you open or return to the app, it checks our Render service for messages and updates using your platform and app version. The service receives your network address. No notebook data or meeting identifier is included in this check. Dismissed message IDs are saved locally until you clear app data."
+    ],
+    [
+      "Optional meetings",
+      "When you accept the meeting rules, we store a random installation identifier and block list locally. Room lookups and connections send these to our signaling service on Render to enforce blocks and suspensions. Hosting or joining also sends your display name and connection details. Anyone with the code can preview names. Meeting participants receive names and pseudonymous safety identifiers. We save your name and last joined room locally."
+    ],
+    [
+      "Live sharing",
+      "WebRTC connects participants directly. Google STUN servers help establish connections and can see network addresses. Other participants can see your IP address. Your microphone starts muted and is used when you unmute in a class. While presenting, all pages of each notebook you open are shared. Invitees may save copies. We do not record audio or store shared pages on the signaling server."
+    ],
+    [
+      "Reports and providers",
+      "A report sends the reason, meeting type, time and both safety IDs to the operator’s service logs for abuse review. No pages or recordings are attached. Support email includes your address and whatever you send. Render hosts signaling, Vercel hosts the website and Google provides email and connection services. These providers may process technical data such as IP addresses to deliver and protect their services. We require equivalent protection from providers handling personal data for us."
+    ],
+    [
+      "Retention and choices",
+      "Room state is cleared when the meeting ends. Reports remain for the hosting log retention period. Safety IDs used to enforce suspensions remain while a suspension is active. We retain support correspondence while needed to resolve the issue or meet legal obligations. Stop sharing by leaving or ending the session. Delete notebooks in the library. To remove all local data including cached files and meeting settings, clear app or site data or delete the app. Export anything you need first. Copies saved by recipients are outside our control."
+    ],
+    [
+      "Contact and deletion",
+      "Email us about privacy, safety, access or deletion requests. Include the approximate date and context so we can find any records. Never include a live room code or private notebook."
+    ]
+  ]
+}

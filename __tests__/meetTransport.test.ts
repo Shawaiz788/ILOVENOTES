@@ -6,12 +6,13 @@ const original = globalThis.WebSocket;
 afterEach(() => {
   globalThis.WebSocket = original;
   jest.clearAllMocks();
+  jest.useRealTimers();
 });
 async function flush() {
   for (let i = 0; i < 15; i++) await Promise.resolve();
 }
 
-function setup(voice = true, guest = false) {
+function setup(voice = true, guest = false, token = '') {
   const socket = { readyState: 1, send: jest.fn(), close: jest.fn() } as unknown as WebSocket;
   globalThis.WebSocket = jest.fn(() => socket) as unknown as typeof WebSocket;
   const track = { enabled: true, stop: jest.fn() };
@@ -45,6 +46,7 @@ function setup(voice = true, guest = false) {
     listen: () => ({ stop: jest.fn(), play: jest.fn() }),
   });
   const events = {
+    network: jest.fn(),
     left: jest.fn(),
     ready: jest.fn(),
     open: jest.fn(),
@@ -60,13 +62,15 @@ function setup(voice = true, guest = false) {
   socket.onopen!({} as Event);
   push({
     type: 'ready',
+    token,
+    code: 'ABCDEFGH23',
     id: guest ? 'student' : 'teacher',
     host: 'teacher',
     mode,
     others: guest ? ['teacher'] : [],
   });
   if (!guest) push({ type: 'peer', id: 'student' });
-  return { pc, channel, link, events, track, transceiver, push, microphone };
+  return { socket, pc, channel, link, events, track, transceiver, push, microphone };
 }
 test('class starts muted, queues early ICE and releases microphone and connections', async () => {
   const { pc, channel, link, events, track, transceiver, push, microphone } = setup();
@@ -163,4 +167,75 @@ test('remote audio needs explicit unmute and duplicate departures stay quiet', a
   } finally {
     link.close();
   }
+});
+
+test('slow page delivery warns without dropping the room and clears after recovery', async () => {
+  jest.useFakeTimers();
+  const { channel, link, events, push } = setup(false, false, 'secret');
+  try {
+    await flush();
+    Object.assign(channel, { readyState: 'open', bufferedAmount: 0 });
+    channel.onopen!({} as Event);
+    jest.advanceTimersByTime(7000);
+    expect(events.network).toHaveBeenCalledWith(expect.stringContaining('Sharing'));
+    expect(channel.send).toHaveBeenCalledWith('.{"type":"pulse"}');
+    channel.onmessage!({ data: '.{"type":"echo"}' } as MessageEvent);
+    push({ type: 'pong' });
+    jest.advanceTimersByTime(6000);
+    expect(events.network).toHaveBeenLastCalledWith('');
+    expect(events.message).not.toHaveBeenCalled();
+    expect(events.end).not.toHaveBeenCalled();
+  } finally {
+    link.close();
+  }
+});
+test('guest gets a host-specific warning during transient peer disconnect', () => {
+  const { pc, events, link } = setup(false, true);
+  try {
+    const peer = pc as unknown as RTCPeerConnection;
+    Object.assign(peer, { connectionState: 'disconnected' });
+    peer.onconnectionstatechange!({} as Event);
+    expect(events.network).toHaveBeenCalledWith(expect.stringContaining('host'));
+    Object.assign(peer, { connectionState: 'connected' });
+    peer.onconnectionstatechange!({} as Event);
+    expect(events.network).toHaveBeenLastCalledWith('');
+    expect(events.end).not.toHaveBeenCalled();
+  } finally {
+    link.close();
+  }
+});
+test('socket recovery keeps peers active, ignores stale events and retries queued reports', () => {
+  jest.useFakeTimers();
+  const { socket, events, link, pc } = setup(false, false, 'secret');
+  try {
+    const next = { send: jest.fn(), close: jest.fn(), readyState: 1 } as unknown as WebSocket;
+    globalThis.WebSocket = jest.fn(() => next) as unknown as typeof WebSocket;
+    socket.onclose!({} as CloseEvent);
+    expect(events.network).toHaveBeenCalledWith(expect.stringContaining('Reconnecting'));
+    link.moderate('report', 'student', 'Spam');
+    jest.advanceTimersByTime(1300);
+    socket.onerror!({} as Event);
+    next.onopen!({} as Event);
+    expect(next.send).toHaveBeenCalledWith(expect.stringContaining('"token":"secret"'));
+    next.onmessage!({ data: '{"type":"resumed","participants":[]}' } as MessageEvent);
+    expect(events.network).toHaveBeenLastCalledWith('');
+    expect(next.send).toHaveBeenCalledWith(expect.stringContaining('"reason":"Spam"'));
+    expect(pc.close).not.toHaveBeenCalled();
+    expect(events.end).not.toHaveBeenCalled();
+  } finally {
+    link.close();
+  }
+  expect(jest.getTimerCount()).toBe(0);
+});
+test('silent server times out and releases audio after bounded retries', async () => {
+  jest.useFakeTimers();
+  const { events, link, track } = setup(true, false, 'secret');
+  await flush();
+  await link.microphone(true);
+  jest.advanceTimersByTime(8000);
+  expect(events.network).toHaveBeenCalledWith(expect.stringContaining('Weak'));
+  jest.advanceTimersByTime(27000);
+  expect(events.end).toHaveBeenCalledTimes(1);
+  expect(track.stop).toHaveBeenCalled();
+  expect(jest.getTimerCount()).toBe(0);
 });

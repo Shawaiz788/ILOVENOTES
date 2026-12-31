@@ -162,3 +162,15 @@ test('only a successful guest connection replaces the rejoin shortcut', () => {
   expect(session.parseLastMeeting(JSON.stringify(last))).toEqual(last);
   expect(session.parseLastMeeting('{')).toBeNull();
 });
+
+test('uses the server roster over a peer-supplied name and acknowledges reports', () => {
+  const events = setup('h', 'notes');
+  const participant = { id: 'g', name: 'Robin', ref: '1'.repeat(32) };
+  events.roster?.([participant]);
+  events.message('g', { type: 'hello', name: 'Unfiltered name' });
+  expect(session.useMeet.getState().members[0]?.name).toBe('Robin');
+  events.reported?.();
+  expect(session.useMeet.getState().notice).toContain('Report received');
+  events.left?.('g');
+  expect(session.useMeet.getState().participants).toEqual([]);
+});

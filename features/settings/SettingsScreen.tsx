@@ -12,7 +12,9 @@
  */
 
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { version } from '../../package.json';
+import { sections, supportEmail } from './privacy.json';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path as SvgPath, Rect } from 'react-native-svg';
@@ -96,6 +98,7 @@ export function SettingsScreen() {
   const layout = useLayout();
   const sidePreview = layout.width >= 650 && layout.height >= 520;
   const { palette, resolvedTheme, themeMode, setThemeMode } = useTheme();
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [isSliding, setIsSliding] = useState(false);
 
   const {
@@ -533,9 +536,6 @@ export function SettingsScreen() {
                 );
               })}
             </View>
-            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
-              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
-            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -588,9 +588,6 @@ export function SettingsScreen() {
                 );
               })}
             </View>
-            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
-              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
-            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -641,9 +638,6 @@ export function SettingsScreen() {
                 );
               })}
             </View>
-            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
-              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
-            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -778,9 +772,6 @@ export function SettingsScreen() {
                 );
               })}
             </View>
-            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
-              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
-            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -948,9 +939,6 @@ export function SettingsScreen() {
                 );
               })}
             </View>
-            <Text style={[styles.helperCaption, { color: palette.textSecondary }]}>
-              0% raw instant · 35% natural handwriting · 70–100% silky calligraphy
-            </Text>
 
             <View style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />
 
@@ -1042,9 +1030,31 @@ export function SettingsScreen() {
             <View style={{ marginLeft: spacing.md, flex: 1 }}>
               <Text style={[styles.brandName, { color: palette.textPrimary }]}>I Love Notes</Text>
               <Text style={[styles.brandSub, { color: palette.textSecondary }]}>
-                Local-first GPU Skia handwriting engine · Vector PDF export
+                Created by Shawaiz Ali Rehman · v{version}
               </Text>
             </View>
+          </View>
+
+          <View style={{ gap: spacing.sm, marginVertical: spacing.md }}>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: privacyOpen }}
+              onPress={() => setPrivacyOpen(!privacyOpen)}
+              style={{ minHeight: 48, justifyContent: 'center' }}>
+              <Text style={{ color: palette.accent, fontSize: 17, fontWeight: '600' }}>
+                {privacyOpen ? 'Hide privacy policy' : 'Privacy policy'}
+              </Text>
+            </Pressable>
+            {privacyOpen && sections.map(([heading, body]) => (
+              <View key={heading} style={{ gap: spacing.xs }}>
+                <Text accessibilityRole="header" style={{ color: palette.textPrimary, fontWeight: '700' }}>{heading}</Text>
+                <Text selectable style={{ color: palette.textSecondary, lineHeight: 21 }}>{body}</Text>
+              </View>
+            ))}
+            <Text style={{ color: palette.textPrimary, lineHeight: 22 }}>Hi, I’m Shawaiz. I built I Love Notes for people who think on paper. If you have an idea, need help or want to report a problem, I’d love to hear from you.</Text>
+            <Text style={{ color: palette.textPrimary, fontWeight: '600' }}>Support, safety and privacy</Text>
+            <Pressable accessibilityRole="link" style={{ minHeight: 44, justifyContent: 'center' }}
+              onPress={() => void Linking.openURL('mailto:' + supportEmail).catch(() => Alert.alert('Email support', supportEmail))}>
+              <Text selectable style={{ color: palette.accent }}>{supportEmail}</Text>
+            </Pressable>
           </View>
 
           <Pressable
