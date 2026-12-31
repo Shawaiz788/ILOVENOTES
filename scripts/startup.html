@@ -47,10 +47,15 @@
   }
   @media(prefers-color-scheme:dark){#notes-start {--paper:#1c191f;--ink:#fff7ee;--muted:#cbbfc7;--rose:#ff8fa3;--line:#493944}}
   @media(prefers-reduced-motion:reduce){#ns-fill:after{display:none}}
+  #notes-start .ns-links{margin-top:12px;font-size:14px;color:var(--muted)}
+  #notes-start a{color:var(--rose);text-underline-offset:3px}
 </style>
-<dialog id="notes-start" aria-label="I Love Notes">
+<noscript><style>
+  #root,#ns-folder,#ns-class,#ns-pages,#notes-start button,#notes-start nav,#ns-mark,#ns-track{display:none}
+</style></noscript>
+<dialog open id="notes-start" aria-label="I Love Notes">
   <main>
-    <header><span>I <b>♥</b> Notes</span><button id="ns-skip">Skip tour</button></header>
+    <header><span>I Love Notes</span><button id="ns-skip">Skip tour</button></header>
     <section>
       <svg viewBox="0 0 360 230" aria-hidden="true">
         <path fill="#f7bd68" d="M52 50q1 14 14 15-13 2-14 16-2-14-15-16 13-1 15-15M302 137q1 14 14 15-13 2-14 16-2-14-15-16 13-1 15-15"/>
@@ -80,11 +85,12 @@
           <circle cx="301" cy="68" r="12" fill="#68c69d" stroke="#fff" stroke-width="4"/>
         </g>
       </svg>
-      <div aria-live="polite"><small></small><h1></h1><p></p></div>
+      <div aria-live="polite"><small>HANDWRITING &amp; PDF ANNOTATION</small><h1>Welcome to I Love Notes</h1><p>Write by hand, highlight imported PDFs and organize your notebooks. Notes stay in this browser. Download a backup in Settings before clearing site data.</p><div class="ns-links"><a href="/privacy.html">Privacy</a> · <a href="mailto:shawaizali788@gmail.com?subject=I%20Love%20Notes%20feedback">Send feedback</a></div></div>
       <nav><button id="ns-back">Back</button><button id="ns-next">Next →</button></nav>
     </section>
     <footer role="status">
-      <div id="ns-mark">I <b>♥</b> Notes</div>
+      <noscript>Enable JavaScript to open your notebooks.</noscript>
+      <div id="ns-mark">I Love Notes</div>
       <div id="ns-track"><div id="ns-fill"></div></div>
       <span></span>
       <button id="ns-retry" hidden>Reload</button>
@@ -101,7 +107,7 @@
   const find = selector => shell.querySelector(selector);
   const key = 'ilovenotes.tour.v1';
   const slides = [
-    ['Welcome to I Love Notes', 'Start with a blank notebook or import a PDF you want to mark up.'],
+    ['Welcome to I Love Notes', 'Write by hand, highlight imported PDFs and organize your notebooks. Notes stay in this browser. Download a backup in Settings before clearing site data.'],
     ['Make the page yours', 'Write with a pen, highlight a key idea or use the lasso to move a sketch.'],
     ['Keep a shelf for each class', 'Group notebooks in folders and give each subject a cover you can spot at a glance.'],
     ['Take notes together', 'Open Meet to start a live class or join one with a code.']
@@ -223,6 +229,7 @@
   document.addEventListener('error', scriptEvent, true);
   window.addEventListener('notes:startup', stage);
   render();
+  shell.removeAttribute('open');
   shell.showModal();
   progress(1, 'Loading app…');
 })();

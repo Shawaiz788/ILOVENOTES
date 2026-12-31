@@ -5,6 +5,7 @@
  */
 
 import { create } from 'zustand';
+import { Platform } from 'react-native';
 import { prefetchOrder } from '../../engine/gestures/pageWindow';
 import { createPagePrefetcher } from './pagePrefetch';
 import { notesDb } from '../../data/db/database';
@@ -40,7 +41,7 @@ import {
   resolveExistingPdfPageImageUri,
 } from '../pdf/pdfImporter';
 
-export type SaveStatus = 'saved' | 'saving' | 'dirty';
+export type SaveStatus = 'saved' | 'saving' | 'dirty' | 'failed';
 
 interface ToolInkSetting {
   color: string;
@@ -328,6 +329,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const sessionId = ++activeOpenSessionId;
       await get().flushSaveNow();
       if (sessionId !== activeOpenSessionId) return;
+      // Failed browser writes are held in pageStorage's in-memory fallback.
+      // Never retry them from a different notebook's empty page map.
+      if (Platform.OS === 'web') dirtyPageIds.clear();
 
       set({
         isLoadingNotebook: true,
@@ -1369,6 +1373,30 @@ export const useEditorStore = create<EditorState>((set, get) => {
         autosaveTimer = null;
       }
       if (dirtyPageIds.size === 0) return;
+
+      // A browser may stop running promises as soon as pagehide returns.
+      // Start every localStorage write in this turn, including edits on other pages.
+      if (Platform.OS === 'web') {
+        const { strokesByPageId, objectsByPageId } = get();
+        const pending = [...dirtyPageIds];
+        dirtyPageIds.clear();
+        set({ saveStatus: 'saving' });
+        const results = await Promise.all(pending.map(async pageId => {
+          const strokes = strokesByPageId[pageId] ?? [];
+          try {
+            await savePageContentAtomic({
+              version: 1, pageId, strokes, objects: objectsByPageId[pageId] ?? [], updatedAt: Date.now(),
+            }, true);
+            await notesDb.updatePageMeta(pageId, { strokeCount: strokes.length }, true);
+            return true;
+          } catch {
+            dirtyPageIds.add(pageId);
+            return false;
+          }
+        }));
+        set({ saveStatus: results.includes(false) ? 'failed' : dirtyPageIds.size ? 'dirty' : 'saved' });
+        return;
+      }
 
       const toFlush = Array.from(dirtyPageIds);
       dirtyPageIds.clear();

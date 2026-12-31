@@ -35,7 +35,7 @@ import {
 import { buildWelcomeStrokes } from '../storage/seedTutorial';
 
 const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const WEB_DB_KEY = 'iln_metadata_v1';
+export const WEB_DB_KEY = 'iln_metadata_v1';
 
 export interface CreateNotebookInput {
   title: string;
@@ -1170,8 +1170,9 @@ class WebNotesDatabase implements NotesDatabase {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(WEB_DB_KEY, JSON.stringify(this.state));
-      }
+      } else if (requireStorage) throw Error('Storage unavailable');
     } catch {
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('notes:storage-error'));
       if(requireStorage) throw Error('Unable to save notebook');
     }
   }

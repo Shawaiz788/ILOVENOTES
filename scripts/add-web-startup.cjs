@@ -22,10 +22,42 @@ const preloads = chunks
 fs.writeFileSync(
   index,
   html
-    .replace('</head>', preloads + '</head>')
+    .replace(
+      '</head>',
+      fs.readFileSync(path.join(__dirname, 'web-head.html'), 'utf8') + preloads + '</head>',
+    )
+    .replace('<noscript> You need to enable JavaScript to run this app. </noscript>', '')
     .replace(root, () => root + shell.replace('SCRIPT_COUNT', String(scripts.length))),
 );
 fs.copyFileSync(
   path.join(__dirname, 'announcements.html'),
   path.join(path.dirname(index), 'announcements.html'),
+);
+
+const dist = path.dirname(index);
+const offlineFiles = [
+  '/',
+  '/privacy.html',
+  '/favicon.ico',
+  '/pdfjs/pdf.min.js',
+  '/pdfjs/pdf.worker.min.js',
+];
+for (const filename of fs.readdirSync(dist, { recursive: true })) {
+  const asset = filename.split(path.sep).join('/');
+  if (
+    (asset.startsWith('_expo/static/js/web/') || asset.startsWith('assets/')) &&
+    fs.statSync(path.join(dist, filename)).isFile()
+  )
+    offlineFiles.push('/' + asset);
+}
+const worker = fs.readFileSync(path.join(__dirname, 'offline-worker.cjs'), 'utf8');
+const hash = require('node:crypto').createHash('sha256').update(worker);
+for (const asset of offlineFiles) {
+  hash.update(asset).update(fs.readFileSync(asset === '/' ? index : path.join(dist, asset)));
+}
+fs.writeFileSync(
+  path.join(dist, 'sw.js'),
+  worker
+    .replace('BUILD_ID', hash.digest('hex').slice(0, 16))
+    .replace("'ASSET_LIST'", JSON.stringify(offlineFiles)),
 );

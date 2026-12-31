@@ -21,6 +21,11 @@ const WEB_PREFIX = 'iln_page_';
 
 const memoryFallback = new Map<string, string>();
 
+export function browserPageSnapshot(pageId: string) {
+  const key = WEB_PREFIX + pageId;
+  return memoryFallback.get(key) ?? window.localStorage.getItem(key);
+}
+
 function getPagesDirectory(): Directory {
   const dir = new Directory(Paths.document, ROOT_FOLDER, PAGES_FOLDER);
   if (!dir.exists) {
@@ -64,7 +69,7 @@ export async function savePageContentAtomic(content: PageContent, requireStorage
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(key, serialized);
-      }
+      } else if (requireStorage) throw Error('Storage unavailable');
     } catch {
       if(requireStorage) throw Error('Unable to save page');
     }

@@ -13,6 +13,7 @@
 
 import React, { useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { BrowserBackup } from './BrowserBackup';
 import { version } from '../../package.json';
 import { sections, supportEmail } from './privacy.json';
 import { useRouter } from 'expo-router';
@@ -1019,6 +1020,7 @@ export function SettingsScreen() {
             />
           </View>
 
+          <BrowserBackup />
           {/* GROUP 5: ABOUT */}
           <View
             style={[
@@ -1050,6 +1052,10 @@ export function SettingsScreen() {
               </View>
             ))}
             <Text style={{ color: palette.textPrimary, lineHeight: 22 }}>Hi, I’m Shawaiz. I built I Love Notes for people who think on paper. If you have an idea, need help or want to report a problem, I’d love to hear from you.</Text>
+            <Pressable accessibilityRole="link" style={{ minHeight: 44, justifyContent: 'center' }}
+              onPress={() => void Linking.openURL('mailto:' + supportEmail + '?subject=' + encodeURIComponent('I Love Notes feedback · ' + version)).catch(() => Alert.alert('Feedback', supportEmail))}>
+              <Text style={{ color: palette.accent, fontWeight: '600' }}>Send feedback</Text>
+            </Pressable>
             <Text style={{ color: palette.textPrimary, fontWeight: '600' }}>Support, safety and privacy</Text>
             <Pressable accessibilityRole="link" style={{ minHeight: 44, justifyContent: 'center' }}
               onPress={() => void Linking.openURL('mailto:' + supportEmail).catch(() => Alert.alert('Email support', supportEmail))}>

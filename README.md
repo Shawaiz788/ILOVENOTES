@@ -106,6 +106,12 @@ The address is public and bundled at build time. For GitHub Actions, set the sam
 
 Run `npm run web` for local development or `npm run build:web` to generate `dist/` with the first-visit tour and startup loader. The tour runs in the exported HTML before Expo starts. Vercel caches hashed JavaScript for a year and revalidates HTML on each visit. To replay the tour, remove only `ilovenotes.tour.v1` from localStorage. Serve the export over HTTPS for microphone access. The browser uses an SVG canvas for paper and ink. Imported PDF files stay in IndexedDB and render locally with the bundled PDF.js viewer. Notebook metadata and ink use localStorage. Clearing site data removes both. If an older import opens as a blank placeholder, import the original PDF again.
 
+### Browser backups and offline use
+
+In **Settings → Browser backup**, choose **Download backup** to save a private, unencrypted `.ilnbackup` file. It contains active notebooks, editable pages, folders and their original PDFs. Store it somewhere safe outside the browser. Trash, preferences and Meet identities are excluded. **Restore backup** adds new copies without replacing existing notebooks. Close other tabs of the app first and only open files you trust.
+
+To reopen the site without a network connection, visit **Settings → Offline access** while online and select **Enable offline access**. Wait for **Ready for offline use**. The app stores a copy of its interface and PDF viewer in the browser. It never places notebook data, Meet traffic or announcements in the offline app cache. Clearing site data removes the local library and offline access. Meet still needs a connection.
+
 ### Deploy the web app to Vercel
 
 1. Import the GitHub repository into Vercel and select `main` as the production branch.

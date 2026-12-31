@@ -269,7 +269,10 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
   const [croppingImageOpen, setCroppingImageOpen] = useState(false);
   const [lassoRecolorOpen, setLassoRecolorOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [temporaryMessage, setToastMessage] = useState<string | null>(null);
+  const toastMessage = temporaryMessage ?? (saveStatus === 'failed'
+    ? 'Could not save. Free browser space or export a PDF before closing.'
+    : null);
   const [pageIndicatorVisible, setPageIndicatorVisible] = useState(false);
   const pageIndicatorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [canvasMeta, setCanvasMeta] = useState<{
@@ -338,7 +341,21 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
         void flushSaveNow();
       }
     });
-    return () => sub.remove();
+    if (Platform.OS !== 'web') return () => sub.remove();
+    const save = () => void flushSaveNow();
+    const warn = (event: BeforeUnloadEvent) => {
+      if (useEditorStore.getState().saveStatus === 'failed') {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
+    window.addEventListener('pagehide', save);
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('pagehide', save);
+      window.removeEventListener('beforeunload', warn);
+      sub.remove();
+    };
   }, [flushSaveNow]);
 
   const handleExportPdf = useCallback(
@@ -533,6 +550,8 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
     leavingRef.current = true;
     try {
       await flushSaveNow();
+      if (Platform.OS === 'web' && useEditorStore.getState().saveStatus === 'failed' &&
+          !window.confirm('Changes could not be saved. Export a PDF before closing. Leave anyway?')) return;
       await refreshLibrary();
       // Browser Back may have already removed this screen during the save.
       if (!navigation.isFocused()) return;
@@ -703,7 +722,7 @@ export function EditorScreen({ notebookId }: EditorScreenProps) {
           ]}
         />
         <Text numberOfLines={1} style={[styles.statusText, { color: palette.textSecondary }]}>
-          {saveStatus === 'saved' ? 'Saved' : saveStatus === 'saving' ? 'Saving...' : 'Unsaved'}
+          {saveStatus === 'saved' ? 'Saved' : saveStatus === 'saving' ? 'Saving...' : saveStatus === 'failed' ? 'Save failed' : 'Unsaved'}
           {smartDarkMode ? ' · Night' : ''}
           {stylusOnlyMode ? ' · Pen only' : ''}
         </Text>

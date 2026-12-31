@@ -6,6 +6,10 @@
       "I Love Notes works without an account. Your notebooks, ink, imported PDFs, images, preferences and stickers are stored on this device or in this browser. We do not operate a notebook cloud backup, sell your data, show ads or use cross-app tracking. Device backups and file providers may keep their own copies."
     ],
     [
+      "Backups and offline access",
+      "Web backups are unencrypted files that include editable notebooks and their original PDFs. Keep them private. Downloaded files stay wherever you save them, even after clearing browser data. Enabling offline access stores app files in this browser. Clearing site data removes offline access and local notebooks. Error reports are sent only if you choose to email us."
+    ],
+    [
       "Photos, files and exports",
       "Choose files and images with the system picker. On iOS, you can allow access to show recent photos in the image menu. The camera is used only when you choose to take a photo. Exports go to the apps or recipients you select. Revoke camera, photo or microphone access in device settings."
     ],
