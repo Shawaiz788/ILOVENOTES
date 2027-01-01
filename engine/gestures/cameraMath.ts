@@ -319,7 +319,9 @@ export interface PullAddPageInput {
 
 // The selected page follows the viewport center and can lag behind a drag.
 // Measure the actual end of the notebook in screen points at every zoom.
+// Native one- and two-finger pans call this synchronously on the UI thread.
 export function shouldTriggerPullAddPage(input: PullAddPageInput): boolean {
+  'worklet';
   if (input.viewMode === 'single' || input.pageCount <= 0 || input.wasPinch) return false;
   const vertical = input.viewMode === 'vertical';
   const along = vertical ? input.dragDeltaY : input.dragDeltaX;
