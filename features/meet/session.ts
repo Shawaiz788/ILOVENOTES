@@ -35,6 +35,7 @@ type State = {
   denied: string[];
   boards: Board[];
   focus: string;
+  followHost: boolean;
   total: number;
   hostName: string;
   saving: boolean;
@@ -62,6 +63,7 @@ const initial: State = {
   denied: [],
   boards: [],
   focus: '',
+  followHost: false,
   total: 0,
   hostName: '',
   saving: false,

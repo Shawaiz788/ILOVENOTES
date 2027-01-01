@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, ScrollView } from 'react-native';
 import { ZoomPanel } from '../../ui/components/ZoomPanel';
 import {
   SlidersHorizontal,
   Hand,
+  Lock,
+  Unlock,
   Highlighter,
   PenLine,
   Undo2,
@@ -23,16 +25,31 @@ export function GuestPage({
   boards,
   focus,
   edit,
+  followHost,
+  onFollowHost,
 }: {
   boards: Board[];
   focus: string;
   edit: boolean;
+  followHost: boolean;
+  onFollowHost: (enabled: boolean) => void;
 }) {
   const { palette: p } = useTheme();
   const [zoomOpen, setZoomOpen] = useState(false);
   const [percent, setPercent] = useState(100);
-  const [index, setIndex] = useState(0);
-  const board = boards[index] ?? boards[0]!;
+  // Earlier pages may still be arriving. Keep the reader on the same page by ID.
+  const [pageId, setPageId] = useState(followHost ? focus : boards[0]!.page.id);
+  const index = Math.max(
+    0,
+    boards.findIndex((b) => b.page.id === pageId),
+  );
+  const board = boards[index]!;
+  const setIndex = useCallback(
+    (i: number) => {
+      if (boards[i]) setPageId(boards[i].page.id);
+    },
+    [boards],
+  );
   const live = usePreview();
   const [tool, select] = useState<'pan' | 'ballpoint' | 'highlighter'>(edit ? 'ballpoint' : 'pan');
   const [color, change] = useState(board.page.background === 'dark' ? '#9ecaff' : '#2557c3');
@@ -53,6 +70,22 @@ export function GuestPage({
     [boards],
   );
   const hostIndex = boards.findIndex((b) => b.page.id === focus);
+  const target = hostIndex >= 0 ? focus : null;
+  const jumpToHost = useCallback(() => {
+    if (!target) return;
+    setPageId(target);
+    canvas.current?.scrollToPage(hostIndex);
+  }, [target, hostIndex]);
+  // A manual scroll lasts until the host changes pages, even as ink arrives.
+  const followed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!followHost || !target) {
+      followed.current = null;
+    } else if (followed.current !== target) {
+      followed.current = target;
+      jumpToHost();
+    }
+  }, [followHost, target, jumpToHost]);
   const { id } = board.page;
   const undo = () => draw(id);
   const highlight = tool === 'highlighter';
@@ -141,19 +174,37 @@ export function GuestPage({
       <View style={{ alignItems: 'center' }}>
         <ScrollView horizontal contentContainerStyle={{ alignItems: 'center', padding: 3 }}>
           {hostIndex >= 0 && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setIndex(hostIndex);
-                canvas.current?.scrollToPage(hostIndex);
-              }}
-              style={{ padding: 12 }}
-            >
+            <Pressable accessibilityRole="button" onPress={jumpToHost} style={{ padding: 12 }}>
               <Text style={{ color: p.accent, fontWeight: '600' }}>
                 Host p. {boards[hostIndex]!.number}
               </Text>
             </Pressable>
           )}
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="Follow host"
+            accessibilityHint="Jump to the host’s page whenever they change pages"
+            accessibilityState={{ checked: followHost }}
+            onPress={() => onFollowHost(!followHost)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              minHeight: 44,
+              paddingHorizontal: 10,
+              borderRadius: 12,
+              backgroundColor: followHost ? p.accentSoft : 'transparent',
+            }}
+          >
+            {followHost ? (
+              <Lock size={16} color={p.accent} />
+            ) : (
+              <Unlock size={16} color={p.textPrimary} />
+            )}
+            <Text style={{ color: followHost ? p.accent : p.textPrimary, fontWeight: '600' }}>
+              {followHost ? 'Following host' : 'Follow host'}
+            </Text>
+          </Pressable>
           {edit && (
             <>
               {action('Pan', Hand, () => select('pan'), tool === 'pan')}

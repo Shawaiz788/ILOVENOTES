@@ -3,6 +3,7 @@
  * Native iOS and Android builds always use `SkiaPageCanvas.tsx` (GPU Skia).
  */
 
+import { createPreviewFrame } from '../ink/previewFrame';
 import { useWebCamera } from './useWebCamera';
 import { WebPaper } from './WebPaper';
 import { pageHintInset, pageHintLayout, pageHintOffset } from '../../ui/responsive/pageHint';
@@ -21,6 +22,7 @@ import { bufferedPages, pageEnds, visiblePageRange } from '../gestures/pageWindo
 import { createId } from '../../data/models/id';
 import type {
   ImageObjectPayload,
+  PaperBackgroundId,
   Stroke,
   ShapeObjectPayload,
   StickerObjectPayload,
@@ -103,6 +105,23 @@ const WebInk = React.memo(function WebInk({ ink, color }: { ink: Stroke; color: 
   );
 });
 
+// A camera move only changes the parent SVG transform. Reuse the saved
+// elements while drawing, and keep the live key in the same list on pen-up.
+const WebInkLayer = React.memo(function WebInkLayer({
+  saved, live, background, dark,
+}: {
+  saved: Stroke[];
+  live: Stroke | null;
+  background: PaperBackgroundId;
+  dark: boolean;
+}) {
+  const render = useCallback((ink: Stroke) => (
+    <WebInk key={ink.id} ink={ink} color={adaptStrokeColorForSmartDark(ink.color, background, dark)} />
+  ), [background, dark]);
+  const elements = useMemo(() => saved.map(render), [saved, render]);
+  return live && saved[saved.length - 1] !== live ? [...elements, render(live)] : elements;
+});
+
 export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCanvasProps>(
   function SkiaPageCanvasWeb(props, ref) {
     const {
@@ -165,9 +184,10 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const [eraserPos, setEraserPos] = useState<Point2D | null>(null);
     const [hasDetectedStylus, setHasDetectedStylus] = useState(false);
 
+    const layoutIndex = viewMode === 'single' ? currentPageIndex : 0;
     const worldLayout = useMemo(
-      () => computeMultiPageLayout(pages, viewMode, currentPageIndex),
-      [pages, viewMode, currentPageIndex],
+      () => computeMultiPageLayout(pages, viewMode, layoutIndex),
+      [pages, viewMode, layoutIndex],
     );
 
     const selectedLayer = useRef<SVGGElement>(null);
@@ -177,9 +197,12 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const panOriginRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
     const held = useRef<HeldShape | null>(null);
     const rawRef = useRef<StrokePoint[]>([]);
+    const [inkFrame] = useState(createPreviewFrame);
+    useEffect(() => inkFrame.cancel, [inkFrame]);
     const inkRef = useRef<Stroke | null>(null);
     function displayPoints(points: StrokePoint[]) {
       if (!points.length || !isPenTool(tool)) {
+        inkFrame.cancel();
         inkRef.current = null;
         setLiveStroke(null);
         return;
@@ -203,7 +226,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         inkEffect: tool === 'highlighter' ? 'solid' : inkEffect,
       };
       inkRef.current = ink;
-      setLiveStroke(ink);
+      inkFrame.draw(() => setLiveStroke(ink));
     }
     const { onInkPreview } = props;
     useEffect(() => {
@@ -231,13 +254,16 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       viewport.width - insets.left - insets.right,
       controlsBottom,
     ).height;
-    const { surface, current, apply, pinch, thumb, baseScale, zoom, originX, originY } =
+    const thumbDrag = useRef<{ id: number; y: number; offset: number } | null>(null);
+    const { surface, current, apply, pinch, thumb, moveThumb, beginScroll, sampleScroll,
+      coast, baseScale, zoom, originX, originY } =
       useWebCamera(ref, props, worldLayout, viewport, props.hideAddPage ? 0 : required);
     const contacts = useRef(new Map<number, Point2D>());
     const gesture = useRef<{
       start: CameraTransformResult;
       center: Point2D;
       distance: number;
+      zoomed: boolean;
     } | null>(null);
     const tap = useRef<{
       x: number; y: number; time: number; pageId: string; objectId?: string;
@@ -287,6 +313,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      beginScroll(e.timeStamp);
       onCanvasTapOutside?.();
       const rectEl = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rectEl.left;
@@ -301,7 +328,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const pair = fingers();
         if (pair) {
           cancelTool();
-          gesture.current = { ...pair, start: current.current };
+          gesture.current = { ...pair, start: current.current, zoomed: false };
           return;
         }
       }
@@ -407,7 +434,11 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
         const pair = fingers(),
           g = gesture.current;
         if (g && pair) {
-          pinch(g.start, g.center, pair.center, pair.distance / g.distance);
+          const before = current.current;
+          const factor = pair.distance / g.distance;
+          if (Math.abs(factor - 1) > 0.035) g.zoomed = true;
+          pinch(g.start, g.center, pair.center, g.zoomed ? factor : 1);
+          sampleScroll(before, e.timeStamp);
           return;
         }
       }
@@ -429,7 +460,9 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
       }
       if (mode === 'pan' && panOriginRef.current) {
         const start = panOriginRef.current;
+        const before = current.current;
         apply({ zoom, panX: start.px + sx - start.x, panY: start.py + sy - start.y });
+        if (e.pointerType === 'touch') sampleScroll(before, e.timeStamp);
         return;
       }
       const r = activeRectRef.current;
@@ -513,7 +546,8 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
     const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
       if (contacts.current.delete(event.pointerId) && gesture.current) {
         const pair = fingers();
-        gesture.current = pair ? { ...pair, start: current.current } : null;
+        if (!pair && !gesture.current.zoomed && event.type === 'pointerup') coast(event.timeStamp);
+        gesture.current = pair ? { ...pair, start: current.current, zoomed: false } : null;
         return;
       }
       if (primary.current !== event.pointerId) return;
@@ -583,6 +617,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           })
         )
           onPullAddPage();
+        else if (event.pointerType === 'touch') coast(event.timeStamp);
         return;
       }
       const r = activeRectRef.current;
@@ -684,9 +719,7 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                   if (!pageMeta) return null;
                   const paper = getEffectivePaperPalette(pageMeta.background, smartDarkMode);
                   const saved = strokesByPageId[rect.pageId] ?? [];
-                  // Keep the same keyed SVG node and paint server across pen-up.
-                  const strokes = liveStroke && activeRectRef.current?.pageId === rect.pageId &&
-                    saved[saved.length - 1] !== liveStroke ? [...saved, liveStroke] : saved;
+                  const live = activeRectRef.current?.pageId === rect.pageId ? liveStroke : null;
                   const objects = objectsByPageId[rect.pageId] ?? [];
                   const selection = lassoSelection?.pageId === rect.pageId ? lassoSelection : null;
                   const selBox = selection && selectionBox;
@@ -831,14 +864,17 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
                         return null;
                       })}
 
-                      {renderItems(strokes, selection?.strokeIds, (st) => {
-                        const strokeCol = adaptStrokeColorForSmartDark(
-                          st.color,
-                          pageMeta.background,
-                          smartDarkMode,
-                        );
-                        return <WebInk key={st.id} ink={st} color={strokeCol} />;
-                      })}
+                      {selection?.strokeIds.length ? (
+                        renderItems(live ? [...saved, live] : saved, selection.strokeIds, (st) => (
+                          <WebInk
+                            key={st.id}
+                            ink={st}
+                            color={adaptStrokeColorForSmartDark(st.color, pageMeta.background, smartDarkMode)}
+                          />
+                        ))
+                      ) : (
+                        <WebInkLayer saved={saved} live={live} background={pageMeta.background} dark={smartDarkMode} />
+                      )}
 
                       {selBox ? (
                         <g ref={selectedLayer}>
@@ -939,14 +975,44 @@ export const SkiaPageCanvas = React.forwardRef<SkiaPageCanvasHandle, SkiaPageCan
           ) : null}
         </div>
         {thumb.height > 0 && (
-          <View
-            testID="scroll-thumb"
-            pointerEvents="none"
-            style={{
-              position: 'absolute', right: insets.right + 4, top: 12 + thumb.offset,
-              width: 5, height: thumb.height, borderRadius: 4, backgroundColor: hintColor, opacity: 0.75,
+          <div
+            data-testid="scroll-thumb"
+            role="scrollbar"
+            aria-label="Scroll pages"
+            aria-orientation="vertical"
+            aria-valuemin={1}
+            aria-valuemax={pages.length}
+            aria-valuenow={currentPageIndex + 1}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              const steps: Record<string, number> = {
+                ArrowDown: 5, ArrowUp: -5, PageDown: thumb.height, PageUp: -thumb.height,
+                Home: -viewport.height, End: viewport.height,
+              };
+              const step = steps[e.key];
+              if (typeof step !== 'number') return;
+              e.preventDefault();
+              moveThumb(thumb.offset + step);
             }}
-          />
+            onPointerDown={(e) => {
+              if (e.button !== 0 || thumbDrag.current) return;
+              beginScroll(e.timeStamp);
+              e.currentTarget.setPointerCapture(e.pointerId);
+              thumbDrag.current = { id: e.pointerId, y: e.clientY, offset: thumb.offset };
+            }}
+            onPointerMove={(e) => {
+              const drag = thumbDrag.current;
+              if (drag?.id === e.pointerId) moveThumb(drag.offset + e.clientY - drag.y);
+            }}
+            onLostPointerCapture={() => { thumbDrag.current = null; }}
+            style={{
+              position: 'absolute', right: insets.right, top: 12 + thumb.offset,
+              width: 36, height: thumb.height, display: 'flex', justifyContent: 'flex-end',
+              touchAction: 'none', userSelect: 'none', cursor: 'grab',
+            }}
+          >
+            <div style={{ width: 7, marginRight: 5, background: hintColor, opacity: 0.8, borderRadius: 4 }} />
+          </div>
         )}
         {!props.hideAddPage && finalRect && (viewMode === 'vertical' || currentPageIndex === pages.length - 1) ? (
           <View pointerEvents="box-none" style={[

@@ -4,8 +4,9 @@
  * and edit cell contents or add/remove rows & columns anytime!
  */
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -232,6 +233,47 @@ interface EditTableModalProps {
   onDelete: (pageId: string, objectId: string) => void;
 }
 
+// Keep keystrokes local to the active input. A burst of typing creates one
+// page history entry, without rebuilding the editor and every other cell.
+function TableCellInput({ value, onChangeText, ...props }: React.ComponentProps<typeof TextInput>) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const pending = useRef<(() => void) | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    const save = pending.current;
+    pending.current = null;
+    save?.();
+  }, []);
+  useEffect(() => flush, [flush]);
+  const commit = () => {
+    flush();
+    setDraft(null);
+  };
+  const editing = draft !== null;
+  useEffect(() => {
+    if (!editing) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') flush();
+    });
+    return () => subscription.remove();
+  }, [editing, flush]);
+  return (
+    <TextInput
+      {...props}
+      value={draft ?? value}
+      onBlur={commit}
+      onChangeText={(text) => {
+        setDraft(text);
+        if (timer.current !== null) clearTimeout(timer.current);
+        pending.current = () => onChangeText?.(text);
+        timer.current = setTimeout(commit, 250);
+      }}
+    />
+  );
+}
+
 export function EditTableModal({
   visible,
   pageId,
@@ -299,8 +341,8 @@ export function EditTableModal({
             {payload.cells.map((row, rIdx) => (
               <View key={rIdx} style={styles.editRow}>
                 {row.map((val, cIdx) => (
-                  <TextInput
-                    key={cIdx}
+                  <TableCellInput
+                    key={tableObject.id + '-' + cIdx}
                     value={val}
                     onChangeText={(txt) => onUpdateCell(pageId, tableObject.id, rIdx, cIdx, txt)}
                     placeholder={payload.headerRow && rIdx === 0 ? `Col ${cIdx + 1}` : ''}

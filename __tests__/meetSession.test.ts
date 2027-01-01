@@ -174,3 +174,14 @@ test('uses the server roster over a peer-supplied name and acknowledges reports'
   events.left?.('g');
   expect(session.useMeet.getState().participants).toEqual([]);
 });
+
+test('guest follow preference lasts across notebooks and resets when leaving the meeting', () => {
+  const events = setup('g', 'notes');
+  expect(session.useMeet.getState().followHost).toBe(false);
+  session.useMeet.setState({ followHost: true });
+  events.message('h', { type: 'layout', ids: ['a'], focus: 'a', book: 'one' });
+  events.message('h', { type: 'layout', ids: ['b'], focus: 'b', book: 'two' });
+  expect(session.useMeet.getState()).toMatchObject({ focus: 'b', followHost: true });
+  session.leave();
+  expect(session.useMeet.getState().followHost).toBe(false);
+});

@@ -26,6 +26,7 @@ export interface PalmRejectionContext {
  * Enum values: TOUCH = 0, STYLUS = 1, MOUSE = 2, KEY = 3, OTHER = 4.
  */
 export function classifyPointerType(pointerType?: number): PointerKind {
+  'worklet';
   switch (pointerType) {
     case 0:
       return 'touch';
@@ -52,8 +53,14 @@ export function isPenTool(tool: ToolType): tool is PenToolType {
   );
 }
 
+export function isPanPointer(ctx: PalmRejectionContext) {
+  'worklet';
+  return ctx.tool === 'pan' || (ctx.pointerKind === 'touch' &&
+    (ctx.stylusOnlyMode || (ctx.autoDetectStylus && ctx.hasDetectedStylus)));
+}
+
 export function decidePointerAction(ctx: PalmRejectionContext): PointerAction {
-  if (ctx.tool === 'pan') {
+  if (isPanPointer(ctx)) {
     return 'pan';
   }
 
@@ -68,13 +75,7 @@ export function decidePointerAction(ctx: PalmRejectionContext): PointerAction {
     return resolveToolAction();
   }
 
-  // Finger touch: reject drawing when stylus-only is enabled or stylus was auto-detected
-  if (ctx.pointerKind === 'touch') {
-    if (ctx.stylusOnlyMode || (ctx.autoDetectStylus && ctx.hasDetectedStylus)) {
-      return 'pan';
-    }
-    return resolveToolAction();
-  }
+  if (ctx.pointerKind === 'touch') return resolveToolAction();
 
   // Fallback for simulators/devices that emit OTHER (4)
   if (ctx.stylusOnlyMode) {

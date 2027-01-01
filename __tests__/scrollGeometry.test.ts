@@ -1,8 +1,9 @@
-import { webBounds, scrollThumb } from '../engine/gestures/scrollGeometry';
+import { webBounds, scrollThumb, panFromThumb } from '../engine/gestures/scrollGeometry';
 import {
   clampPanToBounds,
   computeMultiPageLayout,
   computePinchCameraUpdate,
+  pageFitScale,
 } from '../engine/gestures/cameraMath';
 import type { PageMetadata } from '../data/models/types';
 const pages = [0, 1, 2].map(
@@ -41,4 +42,26 @@ test('zoom keeps the cursor over the same ink point', () => {
   });
   expect((300 - result.panY) / (result.zoom * 0.5)).toBe(2200);
   expect((245 - result.panX) / (result.zoom * 0.5)).toBe(410);
+});
+
+test.each([2000, 200000])('thumb drags invert the camera bounds for extent %i', (extent) => {
+  const start = 160,
+    end = 500 - extent - 180;
+  const mid = (start + end) / 2;
+  const { offset, height } = scrollThumb(400, 500, extent, mid, start, end);
+  expect(height).toBeGreaterThanOrEqual(44);
+  expect(panFromThumb(offset, 400, height, start, end)).toBeCloseTo(mid);
+  expect(panFromThumb(-200, 400, height, start, end)).toBe(start);
+  expect(panFromThumb(500, 400, height, start, end)).toBe(end);
+  expect(panFromThumb(offset + 1, 400, height, start, end)).toBeLessThan(mid);
+});
+test('mixed-size sheets preserve scroll scale while single-page mode fits each sheet', () => {
+  const mixed = [pages[0]!, { ...pages[1]!, height: 1600 }];
+  const viewport = { width: 960, height: 750 };
+  expect(pageFitScale(mixed, 1, 'vertical', viewport)).toBe(
+    pageFitScale(mixed, 0, 'vertical', viewport),
+  );
+  expect(pageFitScale(mixed, 1, 'single', viewport)).toBeLessThan(
+    pageFitScale(mixed, 0, 'single', viewport),
+  );
 });

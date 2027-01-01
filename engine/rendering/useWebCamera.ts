@@ -14,7 +14,7 @@ import {
   type MultiPageWorldLayout,
   type CameraTransformResult,
 } from '../gestures/cameraMath';
-import { webBounds, scrollThumb } from '../gestures/scrollGeometry';
+import { webBounds, scrollThumb, panFromThumb } from '../gestures/scrollGeometry';
 import { pageEnds, visiblePageRange } from '../gestures/pageWindow';
 import type { SkiaPageCanvasHandle, SkiaPageCanvasProps } from './SkiaPageCanvas';
 
@@ -48,6 +48,16 @@ export function useWebCamera(
   const { zoom, panX: originX, panY: originY } = camera;
   const scale = baseScale * zoom;
   const bounds = webBounds(layout, mode, width, height, scale, footer);
+  const momentum = useRef<number | null>(null);
+  const stopMomentum = useCallback(() => {
+    if (momentum.current !== null) cancelAnimationFrame(momentum.current);
+    momentum.current = null;
+  }, []);
+  useEffect(() => stopMomentum, [stopMomentum]);
+  const activeIndex = useRef(index);
+  useLayoutEffect(() => {
+    activeIndex.current = index;
+  }, [index]);
   const apply = useCallback(
     (next: CameraTransformResult, follow = true) => {
       const limits = webBounds(layout, mode, width, height, baseScale * next.zoom, footer);
@@ -60,13 +70,55 @@ export function useWebCamera(
       if (follow && layout.rects.length > 1) {
         const center = horizontal ? width / 2 - panX : height / 2 - panY;
         const nextIndex = visiblePageRange(ends, -center, 0, baseScale * next.zoom).first;
-        if (nextIndex !== index) onActivePageChange(nextIndex);
+        if (nextIndex !== activeIndex.current) {
+          activeIndex.current = nextIndex;
+          onActivePageChange(nextIndex);
+        }
       }
     },
-    [baseScale, layout, mode, width, height, footer, index, horizontal, ends, onActivePageChange],
+    [baseScale, layout, mode, width, height, footer, horizontal, ends, onActivePageChange],
   );
+  const velocity = useRef({ x: 0, y: 0, time: 0 });
+  function beginScroll(time: number) {
+    stopMomentum();
+    velocity.current = { x: 0, y: 0, time };
+  }
+  function sampleScroll(previous: CameraTransformResult, time: number) {
+    const c = current.current,
+      v = velocity.current;
+    const dt = time - v.time;
+    if (dt <= 0) return;
+    const blend = Math.min(1, dt / 32);
+    velocity.current = {
+      x: v.x * (1 - blend) + ((c.panX - previous.panX) / dt) * blend,
+      y: v.y * (1 - blend) + ((c.panY - previous.panY) / dt) * blend,
+      time,
+    };
+  }
+  function coast(time: number) {
+    let { x, y } = velocity.current;
+    if (time - velocity.current.time > 80 || Math.hypot(x, y) < 0.12) return;
+    stopMomentum();
+    let last = performance.now();
+    function frame(now: number) {
+      const dt = Math.min(64, Math.max(0, now - last));
+      last = now;
+      const decay = Math.exp(-dt / 320);
+      const c = current.current;
+      const step = 320 * (1 - decay);
+      apply({ zoom: c.zoom, panX: c.panX + x * step, panY: c.panY + y * step });
+      x *= decay;
+      y *= decay;
+      momentum.current =
+        (dt === 0 || current.current !== c) && Math.hypot(x, y) > 0.02
+          ? requestAnimationFrame(frame)
+          : null;
+    }
+    momentum.current = requestAnimationFrame(frame);
+  }
   const go = useCallback(
     (i: number, z = 1) => {
+      stopMomentum();
       const page = layout.rects.find((r) => r.pageIndex === i) ?? layout.rects[0];
       if (!page) return;
       const s = z * baseScale;
@@ -83,7 +135,7 @@ export function useWebCamera(
         false,
       );
     },
-    [layout, baseScale, width, height, mode, apply],
+    [layout, baseScale, width, height, mode, apply, stopMomentum],
   );
   const sequence = useMemo(() => layout.rects.map((p) => p.pageId).join('|'), [layout]);
   const previous = useRef('');
@@ -98,11 +150,21 @@ export function useWebCamera(
   useEffect(() => {
     onZoomChange?.(Math.round(zoom * 100));
   }, [zoom, onZoomChange]);
-  useEffect(() => {
-    if (width && height) onCameraChange?.({ ...camera, fitScale: baseScale }, layout, viewport);
-  }, [camera, layout, baseScale, viewport, width, height, onCameraChange]);
+  // Only the direct object overlay needs live coordinates. Keep the editor
+  // toolbar and dialogs out of the render loop during ordinary scrolling.
+  const overlayCamera = props.selectedObject ? camera : null;
+  useLayoutEffect(() => {
+    if (width && height) {
+      onCameraChange?.(
+        { ...(overlayCamera ?? current.current), fitScale: baseScale },
+        layout,
+        viewport,
+      );
+    }
+  }, [overlayCamera, layout, baseScale, viewport, width, height, onCameraChange]);
   const pinch = useCallback(
     (start: CameraTransformResult, from: Point, to: Point, factor: number) => {
+      stopMomentum();
       apply(
         computePinchCameraUpdate({
           startZoom: start.zoom,
@@ -117,7 +179,7 @@ export function useWebCamera(
         }),
       );
     },
-    [apply, baseScale],
+    [apply, baseScale, stopMomentum],
   );
   const zoomBy = useCallback(
     (factor: number, at = { x: width / 2, y: height / 2 }) =>
@@ -139,7 +201,8 @@ export function useWebCamera(
     if (!node) return;
     function wheel(event: WheelEvent) {
       event.preventDefault();
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
+      stopMomentum();
+      const unit = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? height : 1;
       const dy = event.deltaY * unit,
         dx = event.deltaX * unit;
       if (event.ctrlKey || event.metaKey) {
@@ -150,22 +213,46 @@ export function useWebCamera(
       const c = current.current;
       const across =
         event.shiftKey || (horizontal && !dx && layout.totalHeight * baseScale * c.zoom <= height);
+      // Preserve fine trackpad motion and give large wheel ticks more travel.
+      const gain = event.deltaMode === 0 && Math.max(Math.abs(dx), Math.abs(dy)) >= 80 ? 1.5 : 1;
       apply({
         zoom: c.zoom,
-        panX: c.panX - (across ? dx || dy : dx),
-        panY: c.panY - (across ? 0 : dy),
+        panX: c.panX - (across ? dx || dy : dx) * gain,
+        panY: c.panY - (across ? 0 : dy) * gain,
       });
     }
     node.addEventListener('wheel', wheel, { passive: false });
     return () => node.removeEventListener('wheel', wheel);
-  }, [height, horizontal, layout, baseScale, apply, zoomBy]);
+  }, [height, horizontal, layout, baseScale, apply, zoomBy, stopMomentum]);
+  const track = Math.max(0, height - (props.controlsBottom ?? 12) - 74);
+  const start = horizontal ? bounds.maxPanX : bounds.maxPanY;
+  const end = horizontal ? bounds.minPanX : bounds.minPanY;
   const thumb = scrollThumb(
-    Math.max(0, height - (props.controlsBottom ?? 12) - 74),
+    track,
     horizontal ? width : height,
     horizontal ? width + bounds.maxPanX - bounds.minPanX : layout.totalHeight * scale,
     horizontal ? originX : originY,
-    horizontal ? bounds.maxPanX : bounds.maxPanY,
-    horizontal ? bounds.minPanX : bounds.minPanY,
+    start,
+    end,
   );
-  return { surface, current, apply, pinch, thumb, baseScale, zoom, originX, originY };
+  function moveThumb(offset: number) {
+    stopMomentum();
+    const pan = panFromThumb(offset, track, thumb.height, start, end);
+    apply({ ...current.current, [horizontal ? 'panX' : 'panY']: pan });
+  }
+  return {
+    surface,
+    current,
+    apply,
+    pinch,
+    thumb,
+    moveThumb,
+    beginScroll,
+    sampleScroll,
+    coast,
+    baseScale,
+    zoom,
+    originX,
+    originY,
+  };
 }

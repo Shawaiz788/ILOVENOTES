@@ -48,9 +48,24 @@ export function scrollThumb(
 ) {
   'worklet';
   const travel = start - end;
-  if (track <= 0 || viewport <= 0 || extent <= viewport || travel <= 0)
+  if (track <= 44 || viewport <= 0 || extent <= viewport || travel <= 0)
     return { height: 0, offset: 0 };
-  const height = Math.min(track, Math.max(26, (track * viewport) / extent));
+  const height = Math.min(track - 1, Math.max(44, (track * viewport) / extent));
   const progress = Math.max(0, Math.min(1, (start - pan) / travel));
   return { height, offset: (track - height) * progress };
+}
+
+// The finger can grab anywhere along the thumb. Anchor to its initial offset
+// so the first movement never jumps the document to the finger's center.
+export function panFromThumb(
+  offset: number,
+  track: number,
+  height: number,
+  start: number,
+  end: number,
+) {
+  'worklet';
+  if (track <= height || height <= 0) return start;
+  const fraction = Math.max(0, Math.min(1, offset / (track - height)));
+  return start + (end - start) * fraction;
 }

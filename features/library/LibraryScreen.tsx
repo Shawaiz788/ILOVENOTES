@@ -15,6 +15,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  ChevronLeft,
   ChevronUp,
   BookOpen,
   ChevronDown,
@@ -48,9 +49,78 @@ import { CreateFolderModal } from './CreateFolderModal';
 import { CreateNotebookModal } from './CreateNotebookModal';
 import { useLibraryStore, type LibrarySection, type NotebookCardStyle } from './libraryStore';
 import { libraryMetrics, libraryPalette } from './libraryAppearance';
+import { folderLocation } from './folderLocation';
 import { LibrarySidebar } from './LibrarySidebar';
 import { Meet } from '../meet/Meet';
 import { NotebookActionSheet } from './NotebookActionSheet';
+
+function PdfDestination({
+  folders,
+  choose,
+}: {
+  folders: Folder[];
+  choose: (id: string | null | undefined) => void;
+}) {
+  const { palette } = useTheme();
+  const [id, setId] = useState<string | null>(null);
+  const location = useMemo(() => folderLocation(folders, id), [folders, id]);
+  const { path, children } = location ?? { path: [], children: [] };
+  const current = path[path.length - 1];
+  return (
+    <View style={{ width: '100%', flexShrink: 1, gap: spacing.sm }}>
+      {id !== null && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setId(current?.parentId ?? null)}
+          style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 4 }}
+        >
+          <ChevronLeft size={18} color={palette.accent} />
+          <Text numberOfLines={1} style={{ color: palette.accent, flex: 1 }}>
+            {path[path.length - 2]?.name ?? 'All notes'}
+          </Text>
+        </Pressable>
+      )}
+      <View style={{ borderRadius: 12, padding: 12, backgroundColor: palette.accentSoft, gap: 4 }}>
+        <Text style={{ color: palette.textSecondary, fontSize: 13 }}>Save in</Text>
+        <Text numberOfLines={3} ellipsizeMode="middle" style={{ color: palette.textPrimary, fontWeight: '600' }}>
+          {!location ? 'Folder unavailable' : current ?
+            ['All notes', ...path.map((folder) => folder.name)].join('  /  ') : 'All notes (no folder)'}
+        </Text>
+      </View>
+      {children.length > 0 && (
+        <>
+          <Text style={{ color: palette.textSecondary }}>{current ? 'Subfolders' : 'Folders'}</Text>
+          <FlatList
+            key={id ?? 'root'}
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            data={children}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open folder ${item.name}`}
+                onPress={() => setId(item.id)}
+                style={({ pressed }) => ({
+                  minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10,
+                  paddingHorizontal: 10, borderRadius: 12,
+                  backgroundColor: pressed ? palette.accentSoft : 'transparent',
+                })}
+              >
+                <FolderIcon size={18} color={item.color} />
+                <Text numberOfLines={2} style={{ color: palette.textPrimary, flex: 1 }}>{item.name}</Text>
+                <ChevronRight size={16} color={palette.textSecondary} />
+              </Pressable>
+            )}
+          />
+        </>
+      )}
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+        <AppButton variant="ghost" label="Cancel" onPress={() => choose(undefined)} />
+        <AppButton label="Import here" disabled={!location} onPress={() => choose(id)} />
+      </View>
+    </View>
+  );
+}
 
 function formatRelativeDate(epochMs: number): string {
   const diff = Date.now() - epochMs;
@@ -229,37 +299,16 @@ export function LibraryScreen() {
     onSearch: () => focused && searchInputRef.current?.focus(),
   });
 
-  // Folder breadcrumb chain when viewing nested folders
-  const folderBreadcrumbs = useMemo(() => {
-    if (activeSection !== 'folder' || !activeFolderId) return [];
-    const map = new Map(folders.map((f) => [f.id, f]));
-    const chain: Folder[] = [];
-    let curr = map.get(activeFolderId);
-    let guard = 0;
-    while (curr && guard < 10) {
-      chain.unshift(curr);
-      curr = curr.parentId ? map.get(curr.parentId) : undefined;
-      guard++;
-    }
-    return chain;
-  }, [activeSection, activeFolderId, folders]);
-
-  const activeFolder =
-    activeSection === 'folder' && activeFolderId
-      ? (folders.find((f) => f.id === activeFolderId) ?? null)
-      : null;
-
-  // Visible child folders inside current view
-  const childFolders = useMemo(() => {
-    if (searchQuery.trim()) return [];
-    if (activeSection === 'folder') {
-      return folders.filter((f) => f.parentId === activeFolderId);
-    }
-    if (activeSection === 'all') {
-      return folders.filter((f) => f.parentId === null);
-    }
-    return [];
-  }, [activeSection, activeFolderId, folders, searchQuery]);
+  const location = useMemo(
+    () => folderLocation(folders, activeSection === 'folder' ? activeFolderId : null),
+    [folders, activeSection, activeFolderId],
+  );
+  const folderBreadcrumbs = location?.path ?? [];
+  const activeFolder = folderBreadcrumbs[folderBreadcrumbs.length - 1] ?? null;
+  const childFolders =
+    !searchQuery.trim() && (activeSection === 'folder' || activeSection === 'all')
+      ? (location?.children ?? [])
+      : [];
 
   // Visible & sorted notebooks
   const visibleNotebooks = useMemo(() => {
@@ -660,7 +709,7 @@ export function LibraryScreen() {
             <View
               style={[
                 styles.importPanel,
-                { width: 380, maxHeight: '80%', backgroundColor: palette.bgSurface },
+                { width: 440, maxHeight: '88%', backgroundColor: palette.bgSurface },
               ]}
             >
               <Text
@@ -670,7 +719,7 @@ export function LibraryScreen() {
                   fontSize: 18,
                 }}
               >
-                {openingFile ? 'Importing PDF' : 'Choose a folder'}
+                {openingFile ? 'Importing PDF' : 'Import PDF'}
               </Text>
               <Text numberOfLines={2} style={{ color: palette.textSecondary }}>
                 {pendingPdf.name}
@@ -678,47 +727,7 @@ export function LibraryScreen() {
               {openingFile ? (
                 <ActivityIndicator color={palette.accent} />
               ) : (
-                <>
-                  <FlatList
-                    style={{ width: '100%', flexGrow: 0 }}
-                    data={[null, ...folders]}
-                    keyExtractor={(item) => item?.id ?? 'root'}
-                    renderItem={({ item }) => {
-                      const path = [];
-                      let folder = item;
-                      while (folder && path.length < folders.length) {
-                        path.unshift(folder.name);
-                        const parent = folder.parentId;
-                        folder = folders.find((f) => f.id === parent) ?? null;
-                      }
-                      return (
-                        <Pressable
-                          onPress={() => void chooseDestination(item?.id ?? null)}
-                          style={({ pressed }) => ({
-                            minHeight: 48,
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 10,
-                            paddingHorizontal: 10,
-                            borderRadius: 12,
-                            backgroundColor: pressed ? palette.accentSoft : 'transparent',
-                          })}
-                        >
-                          <FolderIcon size={18} color={palette.accent} />
-                          <Text style={{ color: palette.textPrimary, flex: 1 }}>
-                            {path.join(' / ') || 'All notes (no folder)'}
-                          </Text>
-                        </Pressable>
-                      );
-                    }}
-                  />
-                  <Pressable
-                    style={{ minHeight: 44, justifyContent: 'center' }}
-                    onPress={() => void chooseDestination(undefined)}
-                  >
-                    <Text style={{ color: palette.accent }}>Cancel</Text>
-                  </Pressable>
-                </>
+                <PdfDestination key={pendingPdf.uri} folders={folders} choose={chooseDestination} />
               )}
             </View>
           </View>

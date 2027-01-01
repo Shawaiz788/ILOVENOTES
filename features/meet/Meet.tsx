@@ -17,6 +17,7 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
+  ChevronDown,
   ChevronRight,
   Mic,
   MicOff,
@@ -99,7 +100,8 @@ export function Meet({
 }) {
   const { palette: p, isDark } = useTheme();
   const insets = useSafeAreaInsets();
-  const [safety, setSafety] = useState<Safety | null>(null);
+  const [safety, setSafety] = useState<Safety | null | undefined>(undefined);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [showSafety, toggleSafety] = useState(false);
   const [visible, show] = useState(false);
   const [role, selectRole] = useState<'Host' | 'Join' | null>(null);
@@ -146,8 +148,10 @@ export function Meet({
         if (active) setSafety(value);
       })
       .catch(() => {
-        if (active)
+        if (active) {
+          setSafety(null);
           useMeet.setState({ error: 'Meet needs local storage. Please check available space.' });
+        }
       });
     if (!useMeet.getState().lastMeeting) {
       void notesDb
@@ -173,6 +177,7 @@ export function Meet({
   const start = (request: Start) => {
     if (!safety) return;
     toggleSafety(false);
+    setRulesOpen(false);
     show(true);
     setCopied(false);
     setConfirm(false);
@@ -182,12 +187,17 @@ export function Meet({
     }
     void notesDb.setSetting(nameKey, name.trim()).catch(() => {});
     selectRole('code' in request ? 'Join' : 'Host');
-    startRoom(request, name, 'code' in request && save, { ...safety, version, platform: Platform.OS });
-    setSafety(null);
+    startRoom(request, name, 'code' in request && save, {
+      ...safety,
+      version,
+      platform: Platform.OS,
+    });
+    setSafety(undefined);
   };
   const close = () => {
+    setRulesOpen(false);
     if (guest) {
-      setSafety(null);
+      setSafety(undefined);
       leave();
       selectRole('Join');
       input(null);
@@ -195,7 +205,7 @@ export function Meet({
       return;
     }
     if (!room) {
-      setSafety(null);
+      setSafety(undefined);
       leave();
       input(null);
       selectRole(null);
@@ -440,7 +450,13 @@ export function Meet({
                   <MeetingSafety />
                 </ScrollView>
               ) : boards.length ? (
-                <GuestPage boards={boards} focus={focus} edit={!voice} />
+                <GuestPage
+                  boards={boards}
+                  focus={focus}
+                  edit={!voice}
+                  followHost={state.followHost}
+                  onFollowHost={(followHost) => useMeet.setState({ followHost })}
+                />
               ) : (
                 <View style={styles.wait}>
                   {linked ? (
@@ -716,21 +732,52 @@ export function Meet({
                       <Text style={hint}>
                         Saved on this device. Anyone with the room code can preview your name.
                       </Text>
-                      <Text style={{ color: p.textPrimary, fontWeight: '700' }}>Meeting rules</Text>
-                      <Text style={hint}>
-                        Use a nickname and invite only people you trust. No harassment, hate,
-                        threats, sexual or violent content, spam, or sharing material without
-                        permission. Report or block anyone who breaks these rules. Violations can
-                        lead to removal or suspension.
-                      </Text>
-                      <Text style={hint}>
-                        Meet sends your name, a random installation ID and block list to the room
-                        service. People with the code can preview names. Participants can see each
-                        other’s network addresses, hear unmuted audio and keep copies of all shared
-                        pages. Hosting shares each notebook you open. See Settings for privacy
-                        details.
-                      </Text>
-                      {!safety ? (
+                      {safety === undefined ? null : safety ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityState={{ expanded: rulesOpen }}
+                          onPress={() => setRulesOpen((open) => !open)}
+                          style={{
+                            minHeight: 44,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                          }}
+                        >
+                          <Text style={{ color: p.textPrimary, fontWeight: '600' }}>
+                            Meeting rules
+                          </Text>
+                          {rulesOpen ? (
+                            <ChevronDown size={16} color={p.textSecondary} />
+                          ) : (
+                            <ChevronRight size={16} color={p.textSecondary} />
+                          )}
+                        </Pressable>
+                      ) : (
+                        <Text style={{ color: p.textPrimary, fontWeight: '700' }}>
+                          Meeting rules
+                        </Text>
+                      )}
+                      {(safety === null || rulesOpen) && (
+                        <>
+                          <Text style={hint}>
+                            Use a nickname and invite only people you trust. No harassment, hate,
+                            threats, sexual or violent content, spam, or sharing material without
+                            permission. Report or block anyone who breaks these rules. Violations
+                            can lead to removal or suspension.
+                          </Text>
+                          <Text style={hint}>
+                            Meet sends your name, a random installation ID and block list to the
+                            room service. People with the code can preview names. Participants can
+                            see each other’s network addresses, hear unmuted audio and keep copies
+                            of all shared pages. Hosting shares each notebook you open. See Settings
+                            for privacy details.
+                          </Text>
+                        </>
+                      )}
+                      {safety === undefined ? (
+                        <ActivityIndicator color={p.accent} />
+                      ) : !safety ? (
                         row(
                           'Agree and continue',
                           () => {

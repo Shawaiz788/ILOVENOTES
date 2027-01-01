@@ -1046,14 +1046,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const afterObjects = beforeObjects.map((obj) => {
         if (obj.id !== objectId || obj.type !== 'table') return obj;
         const payload = obj.payload as unknown as TableObjectPayload;
-        const nextCells = payload.cells.map((r, rIdx) =>
-          rIdx === row ? r.map((c, cIdx) => (cIdx === col ? text : c)) : r.slice(),
-        );
+        if (payload.cells[row]?.[col] === undefined || payload.cells[row]![col] === text) return obj;
+        const nextCells = payload.cells.slice();
+        nextCells[row] = nextCells[row]!.slice();
+        nextCells[row]![col] = text;
         return {
           ...obj,
           payload: { ...payload, cells: nextCells } as unknown as Record<string, unknown>,
         };
       });
+      if (afterObjects.every((obj, i) => obj === beforeObjects[i])) return;
       get().commitPageState(pageId, beforeStrokes, beforeObjects, beforeStrokes, afterObjects, 'Edit Table');
     },
 

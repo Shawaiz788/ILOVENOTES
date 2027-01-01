@@ -74,13 +74,13 @@ export interface MultiPageWorldLayout {
   totalHeight: number;
 }
 
-// Horizontal pan is measured from the start of the entire strip. Using
-// the focused sheet as a fit reference shifts every preceding page at once.
+// Multi-page strips need a stable scale. Changing it when crossing between
+// different PDF sizes rescales the entire distance already scrolled.
 export function pageFitScale(
   pages: PageMetadata[], index: number, mode: ViewMode,
   viewport: { width: number; height: number },
 ): number {
-  const page = pages[mode === 'horizontal' ? 0 : index] ?? pages[0];
+  const page = pages[mode === 'single' ? index : 0] ?? pages[0];
   if (!page || viewport.width <= 0 || viewport.height <= 0) return 1;
   const compact = viewport.width < 600;
   const width = Math.max(viewport.width - (compact ? 28 : 64), 120);
